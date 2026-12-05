@@ -12,6 +12,11 @@ typedef struct nt_font nt_font;
  * multiplied by scale (output scale, may be fractional). NULL on failure. */
 nt_font *nt_font_open(const char *family, double size_pt, double scale);
 void nt_font_close(nt_font *f);
+/* Startup skips fontconfig when a cached match is still valid and re-validates it on a
+ * background thread. Poll from the owner thread: returns 1 once that validation finished and
+ * chose different faces (the cache is already rewritten; the caller should re-open the font),
+ * else 0. Non-blocking. */
+int nt_font_check(nt_font *f);
 /* Change size/scale of an open font without re-matching (faces already chosen are kept).
  * Invalidates all glyph pointers previously returned. false on invalid arguments. */
 bool nt_font_set_size(nt_font *f, double size_pt, double scale);

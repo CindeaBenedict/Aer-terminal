@@ -63,3 +63,28 @@ governor powersave). Profiles: callgrind instruction counts on the first 8 MB of
 - Result (`docs/benchmarks/m3/startup-ab-01-overlap.json`, 30 interleaved rounds, launch → first
   committed frame, warm): median 45.2 → 29.7 ms, ratio 0.656 [0.570, 0.712]; p99 60.1 → 37.4 ms.
 - Next bottleneck: font discovery itself (fontconfig, 17–25 ms) is now the whole critical path.
+
+## E5 — font match cache with background re-validation — ACCEPTED
+- Bottleneck after E4: fontconfig init + 4 matches (17–25 ms) was the whole critical path.
+- Change: the resolved faces (file, index, synthesis flags per style) are cached in
+  `$XDG_CACHE_HOME/nt/font-match-v1`, keyed by the family and an FNV-1a stat signature (mtime ns,
+  size, inode) of the fontconfig config file/dirs, fontconfig cache dirs, user and system font
+  dirs, and the chosen files. On a hit, FreeType opens the files directly (≈ 2 ms) and a background
+  thread re-runs the full fontconfig match. If the answer differs (a change the signature cannot
+  see), `nt_font_check` rewrites the cache and the GUI re-opens the font live. Ownership hands over
+  only through `pthread_join`; the owner makes no fontconfig call while the thread runs (`fc_sync`
+  is called before fallback and emoji lookup and in close).
+- Verification: TSan GUI runs (clean); ASan/UBSan GUI runs; all suites under gcc/clang debug and
+  sanitizers. **Self-heal test**: a standalone `FONTCONFIG_FILE` was edited in place to prefer a
+  different family with identical size, inode and nanosecond mtime (signature unchanged). The next
+  start hit the stale entry, validation detected Liberation Mono instead of DejaVu Sans Mono,
+  rewrote the cache and re-rendered with the new face.
+- Result (`docs/benchmarks/m3/startup-ab-02-font-cache.json`, 30 interleaved rounds vs E4):
+  launch → first frame median 30.2 → 18.7 ms, ratio 0.619 [0.573, 0.703]; p99 40.5 → 30.0 ms.
+- Cumulative vs the M1 baseline: 45.2 → 18.7 ms median (−59 %).
+- Known limits: the first run after a config or font change pays the full fontconfig cost; a stale
+  hit shows the old face for one validation interval (≈ 20 ms) before switching. Memory is the same
+  as before (fontconfig still initialises, now off the critical path).
+- Next bottleneck: the compositor's configure latency for a new toplevel (GNOME Shell/Mutter);
+  nt now waits on it in most runs. Remaining client-side work: Wayland registry roundtrip (0.1–13 ms,
+  compositor-dependent) and the first render (≈ 3–6 ms at 1265×1538 device px).

@@ -5,9 +5,16 @@
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
 #include FT_SYNTHESIS_H
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define MAX_FALLBACK 16
 #define ARENA_CHUNK (256u * 1024u)
@@ -28,6 +35,15 @@ typedef struct entry {
 
 typedef struct chunk { struct chunk *next; size_t used; uint8_t data[]; } chunk;
 
+/* A resolved face: what fontconfig chose for one style. Plain data, no fontconfig/FreeType
+ * objects, so it can be produced on another thread and stored in the match cache. */
+typedef struct fdesc {
+    bool ok, synth_bold, synth_italic;
+    int index;
+    char path[PATH_MAX];
+} fdesc;
+typedef struct fmatch { fdesc st[4]; } fmatch; /* regular, bold, italic, bold-italic */
+
 struct nt_font {
     FT_Library lib;
     double px;
@@ -44,6 +60,17 @@ struct nt_font {
     size_t cap, count;
     chunk *arena;
     size_t arena_bytes;
+    char *family;            /* requested family (owned) */
+    fmatch used;             /* faces currently loaded */
+    /* Background validation of a cache hit. Ownership: the thread writes only vmatch, vok,
+     * vpattern and vdone; the owner reads them only after pthread_join (fc_sync). While the
+     * thread runs, the owner makes no fontconfig call. vpx and family are read-only for it. */
+    pthread_t vthread;
+    bool vthread_live, vok;
+    atomic_bool vdone;
+    double vpx;
+    fmatch vmatch;
+    FcPattern *vpattern;
 };
 
 static void size_face(const nt_font *f, FT_Face ft)
@@ -68,34 +95,231 @@ static bool open_face(nt_font *f, const char *path, int index, face *out)
     return true;
 }
 
-/* Match family with weight/slant; returns false if nothing usable. */
-static bool match_style(nt_font *f, const char *family, int weight, int slant, face *out,
-                        FcPattern **keep)
+/* Resolve family with weight/slant to a font file (fontconfig only; no FreeType). */
+static bool resolve_style(const char *family, int weight, int slant, double px, fdesc *d, FcPattern **keep)
 {
+    memset(d, 0, sizeof *d);
     FcPattern *p = FcNameParse((const FcChar8 *)family);
     if (!p) return false;
     FcPatternAddInteger(p, FC_WEIGHT, weight);
     FcPatternAddInteger(p, FC_SLANT, slant);
-    FcPatternAddDouble(p, FC_PIXEL_SIZE, f->px);
+    FcPatternAddDouble(p, FC_PIXEL_SIZE, px);
     FcConfigSubstitute(NULL, p, FcMatchPattern);
     FcDefaultSubstitute(p);
     FcResult r;
     FcPattern *m = FcFontMatch(NULL, p, &r);
-    bool ok = false;
     FcChar8 *file;
-    int idx = 0, got_w = weight, got_s = slant;
-    if (m && FcPatternGetString(m, FC_FILE, 0, &file) == FcResultMatch) {
-        FcPatternGetInteger(m, FC_INDEX, 0, &idx);
+    int got_w = weight, got_s = slant;
+    if (m && FcPatternGetString(m, FC_FILE, 0, &file) == FcResultMatch && strlen((const char *)file) < sizeof d->path) {
+        strcpy(d->path, (const char *)file);
+        FcPatternGetInteger(m, FC_INDEX, 0, &d->index);
         FcPatternGetInteger(m, FC_WEIGHT, 0, &got_w);
         FcPatternGetInteger(m, FC_SLANT, 0, &got_s);
-        ok = open_face(f, (const char *)file, idx, out);
-        out->synth_bold = ok && weight >= FC_WEIGHT_BOLD && got_w < FC_WEIGHT_DEMIBOLD;
-        out->synth_italic = ok && slant != FC_SLANT_ROMAN && got_s == FC_SLANT_ROMAN;
+        d->synth_bold = weight >= FC_WEIGHT_BOLD && got_w < FC_WEIGHT_DEMIBOLD;
+        d->synth_italic = slant != FC_SLANT_ROMAN && got_s == FC_SLANT_ROMAN;
+        d->ok = true;
     }
     if (m) FcPatternDestroy(m);
-    if (keep && ok) *keep = p;
+    if (keep && d->ok) *keep = p;
     else FcPatternDestroy(p);
-    return ok;
+    return d->ok;
+}
+
+/* All four styles. *keep receives the regular pattern (for fallback sorting). */
+static bool resolve_all(const char *family, double px, fmatch *m, FcPattern **keep)
+{
+    static const int w[4] = { FC_WEIGHT_REGULAR, FC_WEIGHT_BOLD, FC_WEIGHT_REGULAR, FC_WEIGHT_BOLD };
+    static const int sl[4] = { FC_SLANT_ROMAN, FC_SLANT_ROMAN, FC_SLANT_ITALIC, FC_SLANT_ITALIC };
+    memset(m, 0, sizeof *m);
+    *keep = NULL;
+    if (!FcInit()) return false;
+    if (!resolve_style(family, w[0], sl[0], px, &m->st[0], keep) &&
+        !resolve_style("monospace", w[0], sl[0], px, &m->st[0], keep)) return false;
+    for (int i = 1; i < 4; i++) resolve_style(family, w[i], sl[i], px, &m->st[i], NULL);
+    return true;
+}
+
+static bool fmatch_eq(const fmatch *a, const fmatch *b)
+{
+    for (int i = 0; i < 4; i++) {
+        const fdesc *x = &a->st[i], *y = &b->st[i];
+        if (x->ok != y->ok) return false;
+        if (x->ok && (x->index != y->index || x->synth_bold != y->synth_bold ||
+                      x->synth_italic != y->synth_italic || strcmp(x->path, y->path) != 0)) return false;
+    }
+    return true;
+}
+
+/* Open the resolved faces. Missing bold/italic faces are synthesized from regular. */
+static bool load_all(nt_font *f, const fmatch *m)
+{
+    if (!m->st[0].ok || !open_face(f, m->st[0].path, m->st[0].index, &f->styles[0])) return false;
+    for (int i = 1; i < 4; i++) {
+        const fdesc *d = &m->st[i];
+        face fc = { 0 };
+        if (d->ok && open_face(f, d->path, d->index, &fc)) {
+            fc.synth_bold = d->synth_bold;
+            fc.synth_italic = d->synth_italic;
+            f->styles[i] = fc;
+        } else {
+            f->styles[i] = (face){ NULL, i & 1, i >= 2 };
+        }
+    }
+    f->used = *m;
+    return true;
+}
+
+/* ---- match cache: $XDG_CACHE_HOME/nt/font-match-v1 ----
+ * Valid only while a stat signature of the fontconfig configuration, its cache directories, the
+ * user font directories and the chosen font files is unchanged. A hit is still re-validated by a
+ * full fontconfig match on a background thread (changes the signature cannot see, such as a font
+ * added in a sub-directory, self-heal: nt_font_check reports it and the cache is rewritten). */
+
+static uint64_t fnv(uint64_t h, const void *p, size_t n)
+{
+    const unsigned char *b = p;
+    for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 0x100000001b3ULL; }
+    return h;
+}
+
+static uint64_t sig_path(uint64_t h, const char *path)
+{
+    struct stat st;
+    h = fnv(h, path, strlen(path) + 1);
+    if (stat(path, &st) == 0) {
+        int64_t v[4] = { st.st_mtim.tv_sec, st.st_mtim.tv_nsec, (int64_t)st.st_size, (int64_t)st.st_ino };
+        h = fnv(h, v, sizeof v);
+    } else {
+        int e = errno;
+        h = fnv(h, &e, sizeof e);
+    }
+    return h;
+}
+
+static uint64_t sig_join(uint64_t h, const char *dir, const char *leaf)
+{
+    char p[PATH_MAX];
+    if (!dir || !*dir) return fnv(h, "-", 1);
+    int n = snprintf(p, sizeof p, "%s%s", dir, leaf);
+    return n > 0 && (size_t)n < sizeof p ? sig_path(h, p) : fnv(h, "!", 1);
+}
+
+static uint64_t match_sig(const char *family, const fmatch *m)
+{
+    const char *home = getenv("HOME"), *xc = getenv("XDG_CONFIG_HOME"), *xd = getenv("XDG_DATA_HOME"),
+               *xk = getenv("XDG_CACHE_HOME"), *fcf = getenv("FONTCONFIG_FILE"), *fcp = getenv("FONTCONFIG_PATH");
+    uint64_t h = fnv(0xcbf29ce484222325ULL, "nt-font-match-1", 16);
+    h = fnv(h, family, strlen(family) + 1);
+    h = fnv(h, fcf ? fcf : "", fcf ? strlen(fcf) + 1 : 1);
+    h = fnv(h, fcp ? fcp : "", fcp ? strlen(fcp) + 1 : 1);
+    h = sig_path(h, fcf && *fcf == '/' ? fcf : "/etc/fonts/fonts.conf");
+    h = sig_path(h, "/etc/fonts/conf.d");
+    h = sig_path(h, "/var/cache/fontconfig");
+    h = sig_path(h, "/usr/share/fonts");
+    h = sig_path(h, "/usr/local/share/fonts");
+    if (xc && *xc) { h = sig_join(h, xc, "/fontconfig"); h = sig_join(h, xc, "/fontconfig/fonts.conf"); h = sig_join(h, xc, "/fontconfig/conf.d"); }
+    else { h = sig_join(h, home, "/.config/fontconfig"); h = sig_join(h, home, "/.config/fontconfig/fonts.conf"); h = sig_join(h, home, "/.config/fontconfig/conf.d"); }
+    h = (xd && *xd) ? sig_join(h, xd, "/fonts") : sig_join(h, home, "/.local/share/fonts");
+    h = (xk && *xk) ? sig_join(h, xk, "/fontconfig") : sig_join(h, home, "/.cache/fontconfig");
+    h = sig_join(h, home, "/.fonts.conf");
+    h = sig_join(h, home, "/.fonts");
+    for (int i = 0; i < 4; i++) {
+        const fdesc *d = &m->st[i];
+        h = fnv(h, &d->ok, sizeof d->ok);
+        if (d->ok) h = sig_path(h, d->path);
+    }
+    return h;
+}
+
+static bool cache_path(char *out, size_t cap, bool mkdirs)
+{
+    const char *xk = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    char dir[PATH_MAX];
+    int n;
+    if (xk && *xk == '/') n = snprintf(dir, sizeof dir, "%s/nt", xk);
+    else if (home && *home == '/') n = snprintf(dir, sizeof dir, "%s/.cache/nt", home);
+    else return false;
+    if (n <= 0 || (size_t)n >= sizeof dir) return false;
+    if (mkdirs) {
+        char parent[PATH_MAX];
+        memcpy(parent, dir, (size_t)n + 1);
+        *strrchr(parent, '/') = 0;
+        if (mkdir(parent, 0700) < 0 && errno != EEXIST) return false;
+        if (mkdir(dir, 0700) < 0 && errno != EEXIST) return false;
+    }
+    n = snprintf(out, cap, "%s/font-match-v1", dir);
+    return n > 0 && (size_t)n < cap;
+}
+
+static bool cache_read(const char *family, fmatch *m)
+{
+    char path[PATH_MAX], line[PATH_MAX + 64];
+    if (!cache_path(path, sizeof path, false)) return false;
+    FILE *fp = fopen(path, "re");
+    if (!fp) return false;
+    unsigned long long sig = 0;
+    bool ok = fgets(line, sizeof line, fp) && strcmp(line, "nt-font-match 1\n") == 0 &&
+              fgets(line, sizeof line, fp) && sscanf(line, "sig %16llx", &sig) == 1 &&
+              fgets(line, sizeof line, fp) && strncmp(line, "family ", 7) == 0;
+    if (ok) {
+        line[strcspn(line, "\n")] = 0;
+        ok = strcmp(line + 7, family) == 0;
+    }
+    memset(m, 0, sizeof *m);
+    for (int i = 0; ok && i < 4; i++) {
+        int idx, has, sb, si, off = 0;
+        ok = fgets(line, sizeof line, fp) && strchr(line, '\n') &&
+             sscanf(line, "style %*d %d %d %d %d %n", &has, &idx, &sb, &si, &off) == 4 && off > 0;
+        if (!ok) break;
+        line[strcspn(line, "\n")] = 0;
+        fdesc *d = &m->st[i];
+        d->ok = has == 1;
+        d->index = idx;
+        d->synth_bold = sb == 1;
+        d->synth_italic = si == 1;
+        if (d->ok) {
+            size_t len = strlen(line + off);
+            ok = len > 0 && len < sizeof d->path && line[off] == '/';
+            if (ok) memcpy(d->path, line + off, len + 1);
+        }
+    }
+    fclose(fp);
+    return ok && m->st[0].ok && match_sig(family, m) == sig;
+}
+
+static void cache_write(const char *family, const fmatch *m)
+{
+    char path[PATH_MAX], tmp[PATH_MAX + 16];
+    if (strchr(family, '\n') || !cache_path(path, sizeof path, true)) return;
+    for (int i = 0; i < 4; i++) if (m->st[i].ok && strchr(m->st[i].path, '\n')) return;
+    int n = snprintf(tmp, sizeof tmp, "%s.%ld", path, (long)getpid());
+    if (n <= 0 || (size_t)n >= sizeof tmp) return;
+    FILE *fp = fopen(tmp, "we");
+    if (!fp) return;
+    fprintf(fp, "nt-font-match 1\nsig %016llx\nfamily %s\n", (unsigned long long)match_sig(family, m), family);
+    for (int i = 0; i < 4; i++) {
+        const fdesc *d = &m->st[i];
+        fprintf(fp, "style %d %d %d %d %d %s\n", i, d->ok, d->index, d->synth_bold, d->synth_italic, d->ok ? d->path : "");
+    }
+    if (fclose(fp) != 0 || rename(tmp, path) != 0) unlink(tmp);
+}
+
+static void *validate_main(void *arg)
+{
+    nt_font *f = arg;
+    f->vok = resolve_all(f->family, f->vpx, &f->vmatch, &f->vpattern);
+    atomic_store_explicit(&f->vdone, true, memory_order_release);
+    return NULL;
+}
+
+/* Before any fontconfig call by the owner: finish validation and adopt its pattern. */
+static void fc_sync(nt_font *f)
+{
+    if (!f->vthread_live) return;
+    pthread_join(f->vthread, NULL);
+    f->vthread_live = false;
+    if (!f->pattern) { f->pattern = f->vpattern; f->vpattern = NULL; }
+    if (f->vpattern) { FcPatternDestroy(f->vpattern); f->vpattern = NULL; }
 }
 
 static void compute_metrics(nt_font *f)
@@ -132,26 +356,40 @@ nt_font *nt_font_open(const char *family, double size_pt, double scale)
     nt_font *f = calloc(1, sizeof *f);
     if (!f) return NULL;
     f->px = size_pt * 96.0 / 72.0 * scale;
-    if (!FcInit() || FT_Init_FreeType(&f->lib)) { free(f); return NULL; }
-    if (!match_style(f, family, FC_WEIGHT_REGULAR, FC_SLANT_ROMAN, &f->styles[0], &f->pattern) &&
-        !match_style(f, "monospace", FC_WEIGHT_REGULAR, FC_SLANT_ROMAN, &f->styles[0], &f->pattern)) {
-        FT_Done_FreeType(f->lib);
-        free(f);
-        return NULL;
+    f->family = strdup(family);
+    if (!f->family || FT_Init_FreeType(&f->lib)) { free(f->family); free(f); return NULL; }
+    fmatch *m = malloc(sizeof *m);
+    bool ok = false;
+    if (m && cache_read(family, m) && load_all(f, m)) {
+        /* Hit: faces open without fontconfig; validate in the background. */
+        f->vpx = f->px;
+        atomic_init(&f->vdone, false);
+        f->vthread_live = pthread_create(&f->vthread, NULL, validate_main, f) == 0;
+        ok = true;
+    } else if (m) {
+        for (int i = 0; i < 4; i++) if (f->styles[i].ft) FT_Done_Face(f->styles[i].ft);
+        memset(f->styles, 0, sizeof f->styles);
+        if (resolve_all(family, f->px, m, &f->pattern) && load_all(f, m)) {
+            cache_write(family, m);
+            ok = true;
+        }
     }
-    /* Bold/italic: real faces if available, else synthesized from regular. */
-    static const int w[4] = { 0, FC_WEIGHT_BOLD, FC_WEIGHT_REGULAR, FC_WEIGHT_BOLD };
-    static const int s[4] = { 0, FC_SLANT_ROMAN, FC_SLANT_ITALIC, FC_SLANT_ITALIC };
-    for (int i = 1; i < 4; i++) {
-        face fc = { 0 };
-        if (match_style(f, family, w[i], s[i], &fc, NULL)) f->styles[i] = fc;
-        else f->styles[i] = (face){ NULL, i & 1, i >= 2 };
-    }
+    free(m);
+    if (!ok) { nt_font_close(f); return NULL; }
     compute_metrics(f);
     f->cap = 1024;
     f->tab = calloc(f->cap, sizeof *f->tab);
     if (!f->tab) { nt_font_close(f); return NULL; }
     return f;
+}
+
+int nt_font_check(nt_font *f)
+{
+    if (!f->vthread_live || !atomic_load_explicit(&f->vdone, memory_order_acquire)) return 0;
+    fc_sync(f);
+    if (!f->vok || fmatch_eq(&f->vmatch, &f->used)) return 0;
+    cache_write(f->family, &f->vmatch);
+    return 1;
 }
 
 /* Re-size every face already opened (no fontconfig matching), drop all cached glyphs. */
@@ -174,12 +412,14 @@ bool nt_font_set_size(nt_font *f, double size_pt, double scale)
 void nt_font_close(nt_font *f)
 {
     if (!f) return;
+    fc_sync(f);
+    free(f->family);
     for (int i = 0; i < 4; i++) if (f->styles[i].ft) FT_Done_Face(f->styles[i].ft);
     for (int i = 0; i < f->nfallback; i++) FT_Done_Face(f->fallback[i].ft);
     if (f->emoji) FT_Done_Face(f->emoji);
     if (f->fallback_set) FcFontSetDestroy(f->fallback_set);
     if (f->pattern) FcPatternDestroy(f->pattern);
-    FT_Done_FreeType(f->lib);
+    if (f->lib) FT_Done_FreeType(f->lib);
     for (chunk *c = f->arena, *n; c; c = n) { n = c->next; free(c); }
     free(f->tab);
     free(f);
@@ -206,6 +446,8 @@ static uint8_t *arena_alloc(nt_font *f, size_t n)
 /* Open the next fontconfig fallback font that covers cp (fonts are opened lazily, once). */
 static FT_Face open_fallback(nt_font *f, uint32_t cp)
 {
+    fc_sync(f);
+    if (!f->pattern) return NULL;
     if (!f->fallback_set) {
         FcResult r;
         f->fallback_set = FcFontSort(NULL, f->pattern, FcTrue, NULL, &r);
@@ -242,10 +484,14 @@ static FT_Face emoji_face(nt_font *f)
 {
     if (f->emoji_tried) return f->emoji;
     f->emoji_tried = true;
+    fc_sync(f);
+    fdesc *d = malloc(sizeof *d);
     face fc = { 0 };
-    if (match_style(f, "emoji", FC_WEIGHT_REGULAR, FC_SLANT_ROMAN, &fc, NULL) && FT_HAS_COLOR(fc.ft))
+    if (d && FcInit() && resolve_style("emoji", FC_WEIGHT_REGULAR, FC_SLANT_ROMAN, f->px, d, NULL) &&
+        open_face(f, d->path, d->index, &fc) && FT_HAS_COLOR(fc.ft))
         f->emoji = fc.ft;
     else if (fc.ft) FT_Done_Face(fc.ft);
+    free(d);
     return f->emoji;
 }
 

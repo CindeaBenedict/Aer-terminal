@@ -833,6 +833,10 @@ int nt_gui_main(const char *const *cmd)
     watch_config(g);
 
     while (!g->quit) {
+        if (g->font && nt_font_check(g->font)) { /* cached font match was stale: re-open */
+            g->font_reopen = true;
+            if (open_font(g, g->font_scale)) { layout(g); mark_all(g); }
+        }
         if (g->want_draw) render(g);
         if (nt_win_prepare(g->win) < 0) break;
         wl_readable = false;
