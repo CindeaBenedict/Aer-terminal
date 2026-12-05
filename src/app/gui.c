@@ -291,7 +291,8 @@ static void copy_selection(gui *g)
 {
     sel_pt a, b;
     if (!sel_norm(g, &a, &b)) return;
-    size_t cap = (size_t)(b.line - a.line + 1) * ((size_t)g->cols * 4 + 1) + 1, n = 0;
+    /* Per cell: base + NT_MAX_MARKS marks, 4 UTF-8 bytes each. */
+    size_t cap = (size_t)(b.line - a.line + 1) * ((size_t)g->cols * 4 * (1 + NT_MAX_MARKS) + 1) + 1, n = 0;
     if (cap > (64u << 20)) return;
     char *out = malloc(cap);
     if (!out) return;
@@ -305,7 +306,10 @@ static void copy_selection(gui *g)
             if (r[x].flags & NT_CELL_WIDE_SPACER) continue;
             uint32_t cp = r[x].cp ? r[x].cp : ' ';
             n += nt_utf8_encode(cp, out + n);
-            if (cp != ' ') keep = n;
+            uint32_t mk[NT_MAX_MARKS];
+            size_t nm = nt_term_marks(g->s.term, &r[x], mk, NT_MAX_MARKS);
+            for (size_t i = 0; i < nm && i < NT_MAX_MARKS; i++) n += nt_utf8_encode(mk[i], out + n);
+            if (cp != ' ' || nm) keep = n;
         }
         bool wrapped = r && len > 0 && len == g->cols && (r[len - 1].flags & NT_CELL_WRAPPED);
         if (line != b.line && !wrapped) { n = keep; out[n++] = '\n'; }
@@ -390,6 +394,11 @@ static void draw_titlebar(gui *g, nt_canvas *cv)
     draw_text(g, cv, tx, (h - m->ch) / 2 + m->ascent, g->title, fg, avail);
 }
 
+static size_t term_marks(void *ctx, const nt_cell *c, uint32_t *out, size_t cap)
+{
+    return nt_term_marks(ctx, c, out, cap);
+}
+
 static void render_frame(gui *g);
 static void render(gui *g)
 {
@@ -436,7 +445,7 @@ static void render_frame(gui *g)
     int cfg_style = nt_cfg_e(&g->cfg, NT_SET_CURSOR_STYLE);
     if (cur.style == NT_CURSOR_BLOCK && !cur.blink && cfg_style != NT_CURSOR_BLOCK) cur.style = (uint8_t)cfg_style;
 
-    nt_render_ctx rc = { cv, m, &g->pal, ox, oy, alpha, nt_font_glyph, g->font };
+    nt_render_ctx rc = { cv, m, &g->pal, ox, oy, alpha, nt_font_glyph, g->font, term_marks, g->s.term };
     for (int y = 0; y < g->rows; y++) {
         if (last != 0 && g->row_mod[y] <= last) continue;
         nt_span sp;

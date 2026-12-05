@@ -41,6 +41,9 @@ typedef struct nt_render_ctx {
     uint8_t bg_alpha;        /* 255 = opaque */
     nt_glyph_fn glyph;
     void *glyph_ctx;
+    /* Optional: combining marks of a cell (e.g. nt_term_marks); NULL = none drawn. */
+    size_t (*marks)(void *ctx, const nt_cell *c, uint32_t *out, size_t cap);
+    void *marks_ctx;
 } nt_render_ctx;
 
 /* Optional per-row highlight range [x0, x1) e.g. selection or search match. */

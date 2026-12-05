@@ -30,9 +30,14 @@ All 7 nt runs beat all 7 kitty runs in every workload (exact Mann-Whitney p ≈ 
 Holm-significant across 4). Caveats: kitty renders on the GPU with default repaint/input delays;
 nt renders on the CPU. A drain time measures how fast the terminal consumes output, not how many
 intermediate frames it shows (both coalesce). Not equal features: kitty has ligatures/shaping;
-nt has no shaping yet (M2). **Unicode caveat:** nt currently drops combining marks (documented M2
-gap) while kitty renders them; the `unicode` workload contains them, so that row is not a
-matched-feature comparison until grapheme storage lands.
+nt has no shaping yet (M2); the first `unicode` row above predates nt's combining-mark support
+(nt dropped marks then) and is superseded by the matched re-run below.
+
+### Re-run with combining marks rendered by both (after E6 + marks, `drain-nt-vs-kitty-marks.json`)
+| Workload | nt median | kitty median | time ratio [95 % CI] | Result |
+|---|---|---|---|---|
+| unicode | 309.2 ms | 611.4 ms | 0.506 [0.473, 0.538] | nt faster |
+| ascii | 295.9 ms | 536.9 ms | 0.551 [0.500, 0.587] | nt faster |
 
 ## Startup and idle memory
 - M1 (`docs/benchmarks/m1/RESULTS.md`): launch → command executed: nt 31.5 ms, Ptyxis 147 ms,

@@ -60,7 +60,7 @@ void nt_grid_mark_all_dirty(nt_term *t) { memset(t->dirty, 1, t->rows); }
 static bool cell_blank(const nt_cell *c)
 {
     return (c->cp == 0 || c->cp == ' ') && c->fg == 0 && c->bg == 0 && c->attrs == 0 &&
-           !(c->flags & NT_CELL_WRAPPED);
+           !(c->flags & NT_CELL_WRAPPED) && NT_CELL_MARK_ID(c) == 0;
 }
 
 /* Length of row[0..n) without trailing blank cells. An all-zero cell is blank (nt_cell has no
@@ -290,11 +290,100 @@ static void wrap_now(nt_term *t)
     nt_grid_linefeed(t);
 }
 
+/* ---- combining marks ---- */
+
+static uint32_t mark_hash(const uint32_t *cp, uint32_t n)
+{
+    uint32_t h = 2166136261u ^ n;
+    for (uint32_t i = 0; i < n; i++) { h ^= cp[i]; h *= 16777619u; }
+    return h;
+}
+
+/* Id of the sequence cp[0..n), interning it if new. 0 if the table is full or memory is short. */
+static unsigned mark_intern(nt_marks *m, const uint32_t *cp, uint32_t n)
+{
+    if (!m->hash) {
+        m->hash = calloc(NT_MARK_HASH, sizeof *m->hash);
+        if (!m->hash) return 0;
+    }
+    uint32_t i = mark_hash(cp, n) & (NT_MARK_HASH - 1u);
+    for (;;) { /* terminates: at most NT_MARK_IDS < NT_MARK_HASH slots are used */
+        unsigned id = m->hash[i];
+        if (id == 0) break;
+        const nt_markseq *e = &m->seq[id - 1];
+        if (e->n == n && memcmp(e->cp, cp, n * sizeof *cp) == 0) return id;
+        i = (i + 1) & (NT_MARK_HASH - 1u);
+    }
+    if (m->n == NT_MARK_IDS) return 0;
+    if (m->n == m->cap) {
+        unsigned nc = m->cap ? m->cap * 2 : 16;
+        if (nc > NT_MARK_IDS) nc = NT_MARK_IDS;
+        nt_markseq *ns = realloc(m->seq, nc * sizeof *ns);
+        if (!ns) return 0;
+        m->seq = ns;
+        m->cap = nc;
+    }
+    nt_markseq *e = &m->seq[m->n];
+    memset(e, 0, sizeof *e);
+    memcpy(e->cp, cp, n * sizeof *cp);
+    e->n = n;
+    m->hash[i] = (uint16_t)++m->n;
+    return m->n;
+}
+
+void nt_marks_free(nt_marks *m)
+{
+    free(m->seq);
+    free(m->hash);
+    memset(m, 0, sizeof *m);
+}
+
+/* Attach a zero-width code point to the character left of the cursor (the cell just printed,
+ * or the lead half of a wide character). Dropped at column 0 with nothing printed, on an empty
+ * cell, beyond NT_MAX_MARKS marks, or when the id table is full. */
+static void attach_mark(nt_term *t, uint32_t cp)
+{
+    uint16_t x;
+    if (t->pending_wrap) x = t->cx;
+    else if (t->cx > 0) x = (uint16_t)(t->cx - 1);
+    else return;
+    nt_cell *row = cur_rows(t)[t->cy];
+    if ((row[x].flags & NT_CELL_WIDE_SPACER) && x > 0) x--;
+    nt_cell *c = &row[x];
+    if (c->cp == 0) return;
+    uint32_t seq[NT_MAX_MARKS];
+    uint32_t n = 0;
+    unsigned id = NT_CELL_MARK_ID(c);
+    if (id) {
+        const nt_markseq *e = &t->marks.seq[id - 1];
+        n = e->n;
+        memcpy(seq, e->cp, n * sizeof *seq);
+    }
+    if (n == NT_MAX_MARKS) return;
+    seq[n++] = cp;
+    unsigned nid = mark_intern(&t->marks, seq, n);
+    if (!nid) return;
+    c->flags = (uint16_t)((c->flags & ((1u << NT_CELL_MARK_SHIFT) - 1u)) | (nid << NT_CELL_MARK_SHIFT));
+    t->dirty[t->cy] = 1;
+}
+
+size_t nt_term_marks(const nt_term *t, const nt_cell *c, uint32_t *out, size_t cap)
+{
+    unsigned id = NT_CELL_MARK_ID(c);
+    if (id == 0 || id > t->marks.n) return 0;
+    const nt_markseq *e = &t->marks.seq[id - 1];
+    for (size_t i = 0; i < e->n && i < cap; i++) out[i] = e->cp[i];
+    return e->n;
+}
+
 void nt_grid_print(nt_term *t, uint32_t cp)
 {
     int w = nt_wcwidth(cp);
-    /* Zero-width marks are dropped in M1 (no grapheme side table yet; documented gap). */
-    if (w <= 0) return;
+    if (w == 0) {
+        attach_mark(t, cp);
+        return;
+    }
+    if (w < 0) return;
     if (w == 2 && t->cols < 2) return;
     if (t->pending_wrap) {
         if (t->modes & NT_MODE_AUTOWRAP) wrap_now(t);

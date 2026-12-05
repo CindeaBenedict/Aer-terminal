@@ -204,6 +204,71 @@ static void test_sb_model(void)
     CHECK(iters > 0 && bad == 0);
 }
 
+static void test_marks(void)
+{
+    uint32_t mk_[4];
+    nt_term *t = mk(6, 3);
+    feed(t, "e\xcc\x81x"); /* e + U+0301, then x */
+    const nt_cell *r = nt_term_row(t, 0);
+    CHECK(r[0].cp == 'e' && nt_term_marks(t, &r[0], mk_, 4) == 1 && mk_[0] == 0x301);
+    CHECK(r[1].cp == 'x' && NT_CELL_MARK_ID(&r[1]) == 0);
+    CHECK(nt_term_get_cursor(t).x == 2);
+    /* identical sequences share one id */
+    feed(t, "a\xcc\x81");
+    r = nt_term_row(t, 0);
+    CHECK(NT_CELL_MARK_ID(&r[2]) == NT_CELL_MARK_ID(&r[0]) && t->marks.n == 1);
+    /* at most NT_MAX_MARKS marks per cell, in order */
+    feed(t, "\r\no\xcc\x80\xcc\x81\xcc\x82\xcc\x83");
+    r = nt_term_row(t, 1);
+    CHECK(nt_term_marks(t, &r[0], mk_, 4) == 3 && mk_[0] == 0x300 && mk_[1] == 0x301 && mk_[2] == 0x302);
+    /* overwriting a cell drops its marks */
+    feed(t, "\rZ");
+    r = nt_term_row(t, 1);
+    CHECK(r[0].cp == 'Z' && NT_CELL_MARK_ID(&r[0]) == 0);
+    /* mark at column 0 with nothing before it: dropped, cursor unchanged */
+    feed(t, "\r\n\xcc\x81");
+    r = nt_term_row(t, 2);
+    CHECK(NT_CELL_MARK_ID(&r[0]) == 0 && nt_term_get_cursor(t).x == 0);
+    nt_term_free(t);
+
+    /* wide char: mark goes to the lead cell; pending-wrap: mark goes to the last column */
+    t = mk(4, 2);
+    feed(t, "\xe6\x97\xa5\xcc\x81"); /* U+65E5 + U+0301 */
+    r = nt_term_row(t, 0);
+    CHECK((r[0].flags & NT_CELL_WIDE) && nt_term_marks(t, &r[0], mk_, 4) == 1 && NT_CELL_MARK_ID(&r[1]) == 0);
+    feed(t, "\rabcd\xcc\x88");
+    r = nt_term_row(t, 0);
+    CHECK(r[3].cp == 'd' && nt_term_marks(t, &r[3], mk_, 4) == 1 && mk_[0] == 0x308);
+    nt_term_free(t);
+
+    /* marks survive scrolling into history; a marked blank is not trimmed */
+    t = nt_term_new(4, 1, 1u << 16);
+    feed(t, "ab \xcc\x81\r\nz");
+    CHECK(nt_term_history_lines(t) == 1);
+    uint16_t len;
+    const nt_cell *h = nt_term_history_row(t, 0, &len);
+    CHECK(h && len == 3 && h[2].cp == ' ' && nt_term_marks(t, &h[2], mk_, 4) == 1 && mk_[0] == 0x301);
+    nt_term_free(t);
+
+    /* id table bounded: 4095 distinct sequences, then new ones are dropped, existing still work */
+    t = mk(4, 2);
+    unsigned made = 0;
+    for (uint32_t m1 = 0x300; m1 < 0x370 && made < NT_MARK_IDS + 50; m1++)
+        for (uint32_t m2 = 0x300; m2 < 0x370 && made < NT_MARK_IDS + 50; m2++, made++) {
+            char b[16];
+            int n = snprintf(b, sizeof b, "\ra%c%c%c%c", 0xc0 | (int)(m1 >> 6), 0x80 | (int)(m1 & 0x3f),
+                             0xc0 | (int)(m2 >> 6), 0x80 | (int)(m2 & 0x3f));
+            nt_term_feed(t, (const uint8_t *)b, (size_t)n);
+        }
+    CHECK(t->marks.n == NT_MARK_IDS);
+    r = nt_term_row(t, 0);
+    CHECK(nt_term_marks(t, &r[0], mk_, 4) <= 1); /* last pair dropped: at most the first mark */
+    feed(t, "\re\xcc\x81");
+    r = nt_term_row(t, 0);
+    CHECK(nt_term_marks(t, &r[0], mk_, 4) == 1 && mk_[0] == 0x301); /* interned early: still found */
+    nt_term_free(t);
+}
+
 static void test_basic_wrap(void)
 {
     nt_term *t = mk(5, 3);
@@ -960,6 +1025,7 @@ int main(void)
     test_wcwidth_exhaustive();
     test_row_trim();
     test_sb_model();
+    test_marks();
     test_basic_wrap();
     test_autowrap_off();
     test_cursor_moves();

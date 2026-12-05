@@ -25,6 +25,12 @@ enum nt_cell_flag {
     NT_CELL_WIDE_SPACER = 1u << 1, /* right half of a wide character; cp = 0 */
     NT_CELL_WRAPPED = 1u << 2,     /* set on the LAST cell of a row that soft-wrapped */
 };
+/* Combining marks: flags bits 4..15 hold a mark-sequence id (0 = none) into the terminal's
+ * interned table; cp stays the base character. Read the marks with nt_term_marks(). */
+#define NT_CELL_MARK_SHIFT 4u
+#define NT_CELL_MARK_ID(c) ((unsigned)((c)->flags >> NT_CELL_MARK_SHIFT))
+#define NT_MAX_MARKS 3u      /* marks kept per cell; further marks are dropped */
+#define NT_MARK_IDS 4095u    /* distinct mark sequences per terminal; when full, new ones are dropped */
 
 typedef struct nt_cell {
     uint32_t cp;    /* Unicode scalar; 0 = empty (rendered as blank) */
@@ -92,6 +98,9 @@ unsigned nt_term_take_bell(nt_term *t);
  * *len receives the stored cell count (trailing blanks trimmed; may be < cols). */
 size_t nt_term_history_lines(const nt_term *t);
 const nt_cell *nt_term_history_row(const nt_term *t, size_t idx, uint16_t *len);
+/* Combining marks attached to cell c (visible or history row of t), in input order. Returns the
+ * count (0..NT_MAX_MARKS), writing at most cap code points to out. */
+size_t nt_term_marks(const nt_term *t, const nt_cell *c, uint32_t *out, size_t cap);
 
 /* Unicode column width of a scalar: 0 (combining/zero-width), 1, or 2. -1 for C0/C1 controls. */
 int nt_wcwidth(uint32_t cp);

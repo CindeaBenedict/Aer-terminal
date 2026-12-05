@@ -77,7 +77,7 @@ static void on_signal(void *ctx, int fd, uint32_t ev)
 
 static void dump_screen(const nt_term *t, FILE *out)
 {
-    char line[NT_TERM_MAX_DIM * 4 + 2];
+    char line[NT_TERM_MAX_DIM * 4 * (1 + NT_MAX_MARKS) + 2];
     for (uint16_t y = 0; y < nt_term_rows(t); y++) {
         const nt_cell *row = nt_term_row(t, y);
         size_t len = 0, keep = 0;
@@ -85,7 +85,10 @@ static void dump_screen(const nt_term *t, FILE *out)
             if (row[x].flags & NT_CELL_WIDE_SPACER) continue;
             uint32_t cp = row[x].cp ? row[x].cp : ' ';
             len += nt_utf8_encode(cp, line + len);
-            if (cp != ' ') keep = len;
+            uint32_t mk[NT_MAX_MARKS];
+            size_t nm = nt_term_marks(t, &row[x], mk, NT_MAX_MARKS);
+            for (size_t i = 0; i < nm && i < NT_MAX_MARKS; i++) len += nt_utf8_encode(mk[i], line + len);
+            if (cp != ' ' || nm) keep = len;
         }
         line[keep] = '\n';
         fwrite(line, 1, keep + 1, out);

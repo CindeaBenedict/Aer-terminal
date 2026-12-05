@@ -28,6 +28,7 @@ void nt_term_free(nt_term *t)
     nt_grid_free(&t->grid[0]);
     nt_grid_free(&t->grid[1]);
     nt_sb_clear(&t->sb);
+    nt_marks_free(&t->marks);
     free(t->dirty);
     free(t->tabs);
     free(t);

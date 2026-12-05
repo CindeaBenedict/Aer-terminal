@@ -109,3 +109,18 @@ governor powersave). Profiles: callgrind instruction counts on the first 8 MB of
   budget in real memory by malloc overhead; the new one is bounded exactly).
 - Trade-off: at most B/256 lines are retained (32 768 for 8 MiB). Floods of very short lines keep
   fewer lines than before; for lines averaging ≥ 15 cells, retention is limited by cells as before.
+
+## F1 — combining marks (correctness feature, not an optimisation)
+- Gap: zero-width code points were dropped (M1), which also made the `unicode` comparison with
+  kitty unmatched.
+- Change: a 12-bit mark-sequence id in `nt_cell.flags` bits 4..15 into a per-terminal interned
+  table (≤ 3 marks per cell, ≤ 4095 distinct sequences, ≤ 64 KiB + 16 KiB hash); `cp` stays the
+  base, so readers that ignore marks degrade to the base. Rendered without shaping (pen heuristic),
+  copied/dumped as base + marks.
+- Verification: `test_marks` (attachment, wide lead, pending wrap, overwrite, column 0, interning,
+  history, bounded table); headless dump round-trips decomposed input byte-exactly; screenshot;
+  gcc/clang debug + ASan/UBSan; 90 s fuzz (689 k runs) clean.
+- Cost (`ab-05-combining-marks.json`): no significant change on any workload; CIs are wide
+  (desktop load), so this means no detected regression, not a measured zero.
+- Known limits: no shaping, so stacked marks overlap and spacing marks (Mc, such as Devanagari
+  vowel sign I) are not reordered; ZWJ emoji sequences render as separate emoji.

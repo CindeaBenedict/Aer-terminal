@@ -324,6 +324,20 @@ void nt_render_row(const nt_render_ctx *r, int y, const nt_cell *row, int cols,
             }
         }
         int cells = (c->flags & NT_CELL_WIDE) ? 2 : 1;
+        if (NT_CELL_MARK_ID(c) && r->marks && r->glyph && !(c->attrs & NT_ATTR_HIDDEN)) {
+            /* No shaping: a zero-advance mark with a negative left bearing is designed for the pen
+             * position after its base; otherwise it is placed at the cell origin. */
+            uint32_t mk[NT_MAX_MARKS];
+            size_t n = r->marks(r->marks_ctx, c, mk, NT_MAX_MARKS);
+            unsigned style = (c->attrs & NT_ATTR_BOLD ? NT_STYLE_BOLD : 0u) |
+                             (c->attrs & NT_ATTR_ITALIC ? NT_STYLE_ITALIC : 0u);
+            for (size_t i = 0; i < n && i < NT_MAX_MARKS; i++) {
+                const nt_glyph *g = r->glyph(r->glyph_ctx, mk[i], style);
+                if (!g || !g->alpha) continue;
+                int pen = g->left < 0 ? px + cells * m->cw : px;
+                nt_blend_mask(&band, pen + g->left, m->ascent - g->top, g, fgc);
+            }
+        }
         if (c->attrs & NT_ATTR_UNDERLINE)
             nt_fill(&band, px, m->underline_y, cells * m->cw, m->line, fgc, 255);
         if (c->attrs & NT_ATTR_STRIKE)

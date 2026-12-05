@@ -58,7 +58,7 @@ static void test_row_basic(void)
     nt_palette p;
     nt_palette_init(&p, NT_THEME_DARK);
     memset(buf, 0, sizeof buf);
-    nt_render_ctx r = { &cv, &M, &p, 2, 4, 255, fake_glyph, NULL };
+    nt_render_ctx r = { &cv, &M, &p, 2, 4, 255, fake_glyph, NULL, NULL, NULL };
     nt_cell row[4] = {
         cell('A', NT_COLOR_DEFAULT, NT_COLOR_DEFAULT, 0),
         cell('A', NT_COLOR_RGB(255, 0, 0), NT_COLOR_PALETTE(4), NT_ATTR_UNDERLINE),
@@ -85,7 +85,7 @@ static void test_opacity_and_spans(void)
     nt_palette p;
     nt_palette_init(&p, NT_THEME_DARK);
     memset(buf, 0, sizeof buf);
-    nt_render_ctx r = { &cv, &M, &p, 0, 0, 128, fake_glyph, NULL };
+    nt_render_ctx r = { &cv, &M, &p, 0, 0, 128, fake_glyph, NULL, NULL, NULL };
     nt_cell row[3] = { cell(0, 0, 0, 0), cell(0, 0, NT_COLOR_RGB(10, 20, 30), 0), cell(0, 0, 0, 0) };
     nt_span sel = { 2, 3, p.selection };
     nt_cursor cur = { 0 };

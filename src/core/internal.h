@@ -35,6 +35,17 @@ typedef struct nt_scrollback {
     size_t budget, used;
 } nt_scrollback;
 
+/* Interned combining-mark sequences: id i (1..n) -> seq[i-1]. Grows to at most NT_MARK_IDS
+ * entries (64 KiB) and is never shrunk during the terminal's life, so ids in scrollback stay
+ * valid. Open-addressing hash of 8192 uint16 slots (load <= 0.5). */
+typedef struct nt_markseq { uint32_t cp[NT_MAX_MARKS]; uint32_t n; } nt_markseq;
+typedef struct nt_marks {
+    nt_markseq *seq;
+    uint16_t *hash; /* NT_MARK_HASH slots, 0 = empty, else id */
+    unsigned n, cap;
+} nt_marks;
+#define NT_MARK_HASH 8192u
+
 typedef struct nt_saved {
     uint16_t x, y;
     uint32_t fg, bg;
@@ -94,6 +105,7 @@ struct nt_term {
     bool title_changed;
     unsigned bell;
     nt_unsupported unsup;
+    nt_marks marks;
 };
 
 /* parser.c */
@@ -112,6 +124,7 @@ int nt_grid_alloc(nt_grid *g, uint16_t cols, uint16_t rows);
 void nt_grid_free(nt_grid *g);
 void nt_grid_print_ascii(nt_term *t, const uint8_t *s, size_t n);
 void nt_grid_print(nt_term *t, uint32_t cp);
+void nt_marks_free(nt_marks *m);
 uint32_t nt_dec_graphics(uint8_t c); /* DEC special graphics -> Unicode (identity outside 0x5f..0x7e) */
 void nt_grid_linefeed(nt_term *t);   /* IND */
 void nt_grid_reverse_index(nt_term *t);
