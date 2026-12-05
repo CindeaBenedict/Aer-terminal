@@ -1,0 +1,637 @@
+/* Sequence semantics: executes parsed C0/ESC/CSI/OSC actions against the terminal state.
+ *
+ * Answers sent back to the child (permission surface, ADR-0002): DA1, DA2, DSR 5, DSR 6 (CPR) and
+ * DECRQM. DECRQM replies Pm=0 ("not recognised") for modes we do not implement; this echoes only
+ * the numeric mode id. No title/clipboard/colour/font query is ever answered.
+ *
+ * Recognised but unimplemented sequences are counted/recorded via nt_note_unsupported(); they
+ * never change terminal state. Known unsupported in M1: charset designation other than ASCII
+ * (ESC ( 0 line drawing!), SO/SI, DECALN, DECSTR, mouse modes, 2026, OSC other than 0/1/2, DCS,
+ * SGR 53/58 etc., ANSI modes other than 4/20, DECSLRM/left-right margins, DECXCPR. */
+#include <stdio.h>
+#include <string.h>
+
+#include "internal.h"
+
+void nt_note_unsupported(nt_term *t, char kind, uint8_t priv, uint8_t inter, uint8_t final, uint16_t p0)
+{
+    nt_unsupported *u = &t->unsup;
+    if (u->count != UINT64_MAX) u->count++;
+    u->kind = kind;
+    u->priv = priv;
+    u->inter = inter;
+    u->final = final;
+    u->first_param = p0;
+}
+
+/* ---- responses ---- */
+
+void nt_resp_push(nt_term *t, const char *s, size_t n)
+{
+    if (n > NT_RESP_MAX - t->resp_len) return; /* all-or-nothing; bounded */
+    for (size_t i = 0; i < n; i++) t->resp[(t->resp_head + t->resp_len + i) % NT_RESP_MAX] = (uint8_t)s[i];
+    t->resp_len += n;
+}
+
+#define RESP_FMT(t, fmt, a, b)                                          \
+    do {                                                                \
+        char buf_[48];                                                  \
+        int n_ = snprintf(buf_, sizeof buf_, fmt, (a), (b));            \
+        if (n_ > 0 && (size_t)n_ < sizeof buf_) nt_resp_push((t), buf_, (size_t)n_); \
+    } while (0)
+
+/* ---- cursor helpers ---- */
+
+static void cursor_to(nt_term *t, uint32_t x, uint32_t y)
+{
+    if (x >= t->cols) x = (uint32_t)t->cols - 1;
+    if (y >= t->rows) y = (uint32_t)t->rows - 1;
+    t->cx = (uint16_t)x;
+    t->cy = (uint16_t)y;
+    t->pending_wrap = false;
+}
+
+static void cursor_home(nt_term *t) { cursor_to(t, 0, (t->modes & NT_MODE_ORIGIN) ? t->top : 0u); }
+
+static void cursor_save(nt_term *t, int slot)
+{
+    nt_saved *s = &t->saved[slot];
+    s->x = t->cx;
+    s->y = t->cy;
+    s->fg = t->pen_fg;
+    s->bg = t->pen_bg;
+    s->attrs = t->pen_attrs;
+    s->wrap = t->pending_wrap;
+    s->origin = (t->modes & NT_MODE_ORIGIN) != 0;
+}
+
+static void cursor_restore(nt_term *t, int slot)
+{
+    const nt_saved *s = &t->saved[slot];
+    t->cx = s->x < t->cols ? s->x : (uint16_t)(t->cols - 1);
+    t->cy = s->y < t->rows ? s->y : (uint16_t)(t->rows - 1);
+    t->pen_fg = s->fg;
+    t->pen_bg = s->bg;
+    t->pen_attrs = s->attrs;
+    t->pending_wrap = s->wrap;
+    if (s->origin) t->modes |= NT_MODE_ORIGIN;
+    else t->modes &= ~(uint32_t)NT_MODE_ORIGIN;
+}
+
+static void tab_forward(nt_term *t, unsigned n)
+{
+    uint16_t x = t->cx;
+    while (n--) {
+        do x++;
+        while (x < t->cols && !t->tabs[x]);
+        if (x >= t->cols) {
+            x = (uint16_t)(t->cols - 1);
+            break;
+        }
+    }
+    t->cx = x;
+    t->pending_wrap = false;
+}
+
+static void tab_back(nt_term *t, unsigned n)
+{
+    uint16_t x = t->cx;
+    while (n-- && x > 0) {
+        do x--;
+        while (x > 0 && !t->tabs[x]);
+    }
+    t->cx = x;
+    t->pending_wrap = false;
+}
+
+/* ---- reset ---- */
+
+void nt_reset_state(nt_term *t)
+{
+    t->cur = 0;
+    t->pen_fg = t->pen_bg = 0;
+    t->pen_attrs = 0;
+    t->modes = NT_MODE_AUTOWRAP | NT_MODE_CURSOR_VISIBLE;
+    t->cursor_style = NT_CURSOR_BLOCK;
+    t->cursor_blink = false;
+    t->top = 0;
+    t->bot = (uint16_t)(t->rows - 1);
+    memset(t->saved, 0, sizeof t->saved);
+    for (int s = 0; s < 2; s++) memset(t->grid[s].cells, 0, (size_t)t->cols * t->rows * sizeof(nt_cell));
+    nt_tabs_reset(t);
+    t->cx = t->cy = 0;
+    t->pending_wrap = false;
+    nt_grid_mark_all_dirty(t);
+}
+
+/* ---- C0 ---- */
+
+void nt_do_execute(nt_term *t, uint8_t c)
+{
+    switch (c) {
+    case 0x07:
+        if (t->bell < UINT32_MAX) t->bell++;
+        break;
+    case 0x08:
+        if (t->cx > 0) t->cx--;
+        t->pending_wrap = false;
+        break;
+    case 0x09: tab_forward(t, 1); break;
+    case 0x0a:
+    case 0x0b:
+    case 0x0c:
+        if (t->modes & NT_MODE_LNM) t->cx = 0;
+        nt_grid_linefeed(t);
+        break;
+    case 0x0d:
+        t->cx = 0;
+        t->pending_wrap = false;
+        break;
+    case 0x0e:
+    case 0x0f: nt_note_unsupported(t, 'E', 0, 0, c, 0); break;
+    default: break; /* NUL, ENQ, etc. ignored */
+    }
+}
+
+/* ---- ESC ---- */
+
+void nt_do_esc(nt_term *t, uint8_t inter0, uint8_t ninter, uint8_t final)
+{
+    if (ninter == 0) {
+        switch (final) {
+        case '7': cursor_save(t, t->cur); return;
+        case '8': cursor_restore(t, t->cur); return;
+        case 'D': nt_grid_linefeed(t); return;
+        case 'E':
+            t->cx = 0;
+            nt_grid_linefeed(t);
+            return;
+        case 'M': nt_grid_reverse_index(t); return;
+        case 'c': nt_reset_state(t); return;
+        case 'H': t->tabs[t->cx] = 1; return;
+        case '=': t->modes |= NT_MODE_KEYPAD_APP; return;
+        case '>': t->modes &= ~(uint32_t)NT_MODE_KEYPAD_APP; return;
+        case '\\': return; /* ST without open string */
+        default: break;
+        }
+    } else if (ninter == 1 && (inter0 == '(' || inter0 == ')') && final == 'B') {
+        return; /* designate ASCII: the only charset we have */
+    }
+    nt_note_unsupported(t, 'E', 0, inter0, final, 0);
+}
+
+/* ---- modes ---- */
+
+static int mode_state(const nt_term *t, bool priv, unsigned id)
+{
+    uint32_t bit = 0;
+    if (!priv) {
+        if (id == 4) bit = NT_MODE_INSERT;
+        else if (id == 20) bit = NT_MODE_LNM;
+    } else {
+        switch (id) {
+        case 1: bit = NT_MODE_CURSOR_KEYS_APP; break;
+        case 6: bit = NT_MODE_ORIGIN; break;
+        case 7: bit = NT_MODE_AUTOWRAP; break;
+        case 25: bit = NT_MODE_CURSOR_VISIBLE; break;
+        case 47:
+        case 1047:
+        case 1049: bit = NT_MODE_ALT_SCREEN; break;
+        case 2004: bit = NT_MODE_BRACKETED_PASTE; break;
+        default: break;
+        }
+    }
+    if (!bit) return 0;
+    return (t->modes & bit) ? 1 : 2;
+}
+
+static void switch_screen(nt_term *t, int to, bool clear_alt)
+{
+    if (t->cur != to) {
+        t->cur = to;
+        if (to) t->modes |= NT_MODE_ALT_SCREEN;
+        else t->modes &= ~(uint32_t)NT_MODE_ALT_SCREEN;
+        t->top = 0;
+        t->bot = (uint16_t)(t->rows - 1);
+        t->pending_wrap = false;
+        nt_grid_mark_all_dirty(t);
+    }
+    if (to && clear_alt) nt_grid_clear_screen(t, 2);
+}
+
+static void mode_set(nt_term *t, bool priv, unsigned id, bool on)
+{
+    uint32_t bit = 0;
+    if (!priv) {
+        if (id == 4) bit = NT_MODE_INSERT;
+        else if (id == 20) bit = NT_MODE_LNM;
+    } else {
+        switch (id) {
+        case 1: bit = NT_MODE_CURSOR_KEYS_APP; break;
+        case 6:
+            bit = NT_MODE_ORIGIN;
+            break;
+        case 7: bit = NT_MODE_AUTOWRAP; break;
+        case 25: bit = NT_MODE_CURSOR_VISIBLE; break;
+        case 2004: bit = NT_MODE_BRACKETED_PASTE; break;
+        case 47:
+            switch_screen(t, on ? 1 : 0, false);
+            return;
+        case 1047:
+            if (!on && t->cur == 1) nt_grid_clear_screen(t, 2);
+            switch_screen(t, on ? 1 : 0, true);
+            return;
+        case 1049:
+            if (on && t->cur == 0) {
+                cursor_save(t, 0);
+                switch_screen(t, 1, true);
+            } else if (!on && t->cur == 1) {
+                switch_screen(t, 0, false);
+                cursor_restore(t, 0);
+            }
+            return;
+        default: break;
+        }
+    }
+    if (!bit) {
+        nt_note_unsupported(t, 'M', priv ? '?' : 0, 0, on ? 'h' : 'l', (uint16_t)id);
+        return;
+    }
+    if (on) t->modes |= bit;
+    else t->modes &= ~bit;
+    if (bit == NT_MODE_ORIGIN) cursor_home(t);
+}
+
+/* ---- SGR ---- */
+
+static void sgr(nt_term *t)
+{
+    nt_parser *p = &t->p;
+    if (p->nparams == 0) {
+        t->pen_fg = t->pen_bg = 0;
+        t->pen_attrs = 0;
+        return;
+    }
+    for (unsigned i = 0; i < p->nparams; i++) {
+        unsigned v = p->params[i];
+        if (p->sub_mask & (1u << i)) continue; /* orphan sub-parameter */
+        /* count colon sub-parameters attached to this parameter */
+        unsigned nsub = 0;
+        while (i + 1 + nsub < p->nparams && (p->sub_mask & (1u << (i + 1 + nsub)))) nsub++;
+        if (v == 38 || v == 48) {
+            uint32_t col = 0;
+            bool ok = false;
+            unsigned used = nsub;
+            if (nsub > 0) { /* colon form: 38:5:n / 38:2:[cs:]r:g:b */
+                const uint16_t *q = p->params + i + 1;
+                if (q[0] == 5 && nsub >= 2 && q[1] <= 255) {
+                    col = NT_COLOR_PALETTE(q[1]);
+                    ok = true;
+                } else if (q[0] == 2 && nsub >= 4) {
+                    unsigned o = nsub >= 5 ? 2 : 1;
+                    if (q[o] <= 255 && q[o + 1] <= 255 && q[o + 2] <= 255) {
+                        col = NT_COLOR_RGB(q[o], q[o + 1], q[o + 2]);
+                        ok = true;
+                    }
+                }
+            } else if (i + 2 < p->nparams && p->params[i + 1] == 5) { /* 38;5;n */
+                used = 2;
+                if (p->params[i + 2] <= 255) {
+                    col = NT_COLOR_PALETTE(p->params[i + 2]);
+                    ok = true;
+                }
+            } else if (i + 4 < p->nparams && p->params[i + 1] == 2) { /* 38;2;r;g;b */
+                used = 4;
+                if (p->params[i + 2] <= 255 && p->params[i + 3] <= 255 && p->params[i + 4] <= 255) {
+                    col = NT_COLOR_RGB(p->params[i + 2], p->params[i + 3], p->params[i + 4]);
+                    ok = true;
+                }
+            } else {
+                used = p->nparams - i - 1; /* malformed: swallow the rest */
+            }
+            if (ok) {
+                if (v == 38) t->pen_fg = col;
+                else t->pen_bg = col;
+            } else {
+                nt_note_unsupported(t, 'S', 0, 0, 'm', (uint16_t)v);
+            }
+            i += used;
+            continue;
+        }
+        if (v == 4 && nsub > 0) { /* 4:0 none, 4:n styled underline -> plain underline */
+            if (p->params[i + 1] == 0) t->pen_attrs &= (uint16_t)~NT_ATTR_UNDERLINE;
+            else t->pen_attrs |= NT_ATTR_UNDERLINE;
+            i += nsub;
+            continue;
+        }
+        i += nsub;
+        switch (v) {
+        case 0:
+            t->pen_fg = t->pen_bg = 0;
+            t->pen_attrs = 0;
+            break;
+        case 1: t->pen_attrs |= NT_ATTR_BOLD; break;
+        case 2: t->pen_attrs |= NT_ATTR_DIM; break;
+        case 3: t->pen_attrs |= NT_ATTR_ITALIC; break;
+        case 4:
+        case 21: t->pen_attrs |= NT_ATTR_UNDERLINE; break;
+        case 5:
+        case 6: t->pen_attrs |= NT_ATTR_BLINK; break;
+        case 7: t->pen_attrs |= NT_ATTR_INVERSE; break;
+        case 8: t->pen_attrs |= NT_ATTR_HIDDEN; break;
+        case 9: t->pen_attrs |= NT_ATTR_STRIKE; break;
+        case 22: t->pen_attrs &= (uint16_t)~(NT_ATTR_BOLD | NT_ATTR_DIM); break;
+        case 23: t->pen_attrs &= (uint16_t)~NT_ATTR_ITALIC; break;
+        case 24: t->pen_attrs &= (uint16_t)~NT_ATTR_UNDERLINE; break;
+        case 25: t->pen_attrs &= (uint16_t)~NT_ATTR_BLINK; break;
+        case 27: t->pen_attrs &= (uint16_t)~NT_ATTR_INVERSE; break;
+        case 28: t->pen_attrs &= (uint16_t)~NT_ATTR_HIDDEN; break;
+        case 29: t->pen_attrs &= (uint16_t)~NT_ATTR_STRIKE; break;
+        case 39: t->pen_fg = NT_COLOR_DEFAULT; break;
+        case 49: t->pen_bg = NT_COLOR_DEFAULT; break;
+        default:
+            if (v >= 30 && v <= 37) t->pen_fg = NT_COLOR_PALETTE(v - 30);
+            else if (v >= 40 && v <= 47) t->pen_bg = NT_COLOR_PALETTE(v - 40);
+            else if (v >= 90 && v <= 97) t->pen_fg = NT_COLOR_PALETTE(v - 90 + 8);
+            else if (v >= 100 && v <= 107) t->pen_bg = NT_COLOR_PALETTE(v - 100 + 8);
+            else nt_note_unsupported(t, 'S', 0, 0, 'm', (uint16_t)v);
+            break;
+        }
+    }
+}
+
+/* ---- CSI ---- */
+
+static unsigned arg(const nt_parser *p, unsigned i, unsigned def)
+{
+    return (i < p->nparams && p->params[i] != 0) ? p->params[i] : def;
+}
+
+static void decrqm(nt_term *t, bool priv, unsigned id)
+{
+    unsigned pm = (unsigned)mode_state(t, priv, id);
+    if (priv) {
+        char buf[32];
+        int n = snprintf(buf, sizeof buf, "\x1b[?%u;%u$y", id, pm);
+        if (n > 0) nt_resp_push(t, buf, (size_t)n);
+    } else {
+        RESP_FMT(t, "\x1b[%u;%u$y", id, pm);
+    }
+}
+
+static void csi_plain(nt_term *t, uint8_t f)
+{
+    nt_parser *p = &t->p;
+    unsigned n = arg(p, 0, 1);
+    uint32_t x = t->cx, y = t->cy;
+    switch (f) {
+    case '@': t->pending_wrap = false; nt_grid_insert_cells(t, (uint16_t)n); return;
+    case 'P': t->pending_wrap = false; nt_grid_delete_cells(t, (uint16_t)n); return;
+    case 'A': {
+        uint32_t lim = t->cy >= t->top ? t->top : 0u;
+        cursor_to(t, x, y > lim + n ? y - n : lim);
+        return;
+    }
+    case 'B': {
+        uint32_t lim = t->cy <= t->bot ? t->bot : (uint32_t)t->rows - 1;
+        cursor_to(t, x, y + n > lim ? lim : y + n);
+        return;
+    }
+    case 'C': cursor_to(t, x + n, y); return;
+    case 'D': cursor_to(t, x > n ? x - n : 0u, y); return;
+    case 'E':
+    case 'F': {
+        csi_plain(t, f == 'E' ? 'B' : 'A');
+        t->cx = 0;
+        return;
+    }
+    case 'G':
+    case '`': cursor_to(t, arg(p, 0, 1) - 1u, y); return;
+    case 'H':
+    case 'f': {
+        uint32_t row = arg(p, 0, 1) - 1u, col = arg(p, 1, 1) - 1u;
+        if (t->modes & NT_MODE_ORIGIN) {
+            row += t->top;
+            if (row > t->bot) row = t->bot;
+        }
+        cursor_to(t, col, row);
+        return;
+    }
+    case 'I': tab_forward(t, n); return;
+    case 'Z': tab_back(t, n); return;
+    case 'd': {
+        uint32_t row = arg(p, 0, 1) - 1u;
+        if (t->modes & NT_MODE_ORIGIN) {
+            row += t->top;
+            if (row > t->bot) row = t->bot;
+        }
+        cursor_to(t, x, row);
+        return;
+    }
+    case 'J': {
+        unsigned m = p->nparams ? p->params[0] : 0;
+        t->pending_wrap = false;
+        if (m <= 2) nt_grid_clear_screen(t, (int)m);
+        else if (m == 3) nt_sb_clear(&t->sb);
+        else nt_note_unsupported(t, 'C', 0, 0, f, (uint16_t)m);
+        return;
+    }
+    case 'K': {
+        unsigned m = p->nparams ? p->params[0] : 0;
+        t->pending_wrap = false;
+        if (m == 0) nt_grid_erase(t, t->cy, t->cx, t->cols);
+        else if (m == 1) nt_grid_erase(t, t->cy, 0, (uint16_t)(t->cx + 1));
+        else if (m == 2) nt_grid_erase(t, t->cy, 0, t->cols);
+        else nt_note_unsupported(t, 'C', 0, 0, f, (uint16_t)m);
+        return;
+    }
+    case 'L':
+        if (t->cy >= t->top && t->cy <= t->bot) {
+            nt_grid_scroll_down(t, t->cy, t->bot, (uint16_t)n);
+            t->cx = 0;
+        }
+        t->pending_wrap = false;
+        return;
+    case 'M':
+        if (t->cy >= t->top && t->cy <= t->bot) {
+            nt_grid_scroll_up(t, t->cy, t->bot, (uint16_t)n, false);
+            t->cx = 0;
+        }
+        t->pending_wrap = false;
+        return;
+    case 'S': nt_grid_scroll_up(t, t->top, t->bot, (uint16_t)n, true); return;
+    case 'T': nt_grid_scroll_down(t, t->top, t->bot, (uint16_t)n); return;
+    case 'X': {
+        uint32_t e = x + n > t->cols ? t->cols : x + n;
+        t->pending_wrap = false;
+        nt_grid_erase(t, t->cy, t->cx, (uint16_t)e);
+        return;
+    }
+    case 'g': {
+        unsigned m = p->nparams ? p->params[0] : 0;
+        if (m == 0) t->tabs[t->cx] = 0;
+        else if (m == 3) memset(t->tabs, 0, t->cols);
+        else nt_note_unsupported(t, 'C', 0, 0, f, (uint16_t)m);
+        return;
+    }
+    case 'h':
+    case 'l':
+        for (unsigned i = 0; i < p->nparams; i++) mode_set(t, false, p->params[i], f == 'h');
+        return;
+    case 'm': sgr(t); return;
+    case 'n': {
+        unsigned m = p->nparams ? p->params[0] : 0;
+        if (m == 5) {
+            nt_resp_push(t, "\x1b[0n", 4);
+        } else if (m == 6) {
+            unsigned row = t->cy + 1u;
+            if (t->modes & NT_MODE_ORIGIN) row = t->cy >= t->top ? t->cy - t->top + 1u : 1u;
+            RESP_FMT(t, "\x1b[%u;%uR", row, t->cx + 1u);
+        } else {
+            nt_note_unsupported(t, 'C', 0, 0, f, (uint16_t)m);
+        }
+        return;
+    }
+    case 'c':
+        if (p->nparams == 0 || p->params[0] == 0) nt_resp_push(t, "\x1b[?62;22c", 9);
+        else nt_note_unsupported(t, 'C', 0, 0, f, p->params[0]);
+        return;
+    case 'r': {
+        uint32_t top = arg(p, 0, 1), bot = p->nparams > 1 && p->params[1] ? p->params[1] : t->rows;
+        if (bot > t->rows) bot = t->rows;
+        if (top >= bot) return; /* invalid: ignored, like xterm */
+        t->top = (uint16_t)(top - 1);
+        t->bot = (uint16_t)(bot - 1);
+        cursor_home(t);
+        return;
+    }
+    case 's':
+        if (p->nparams == 0) cursor_save(t, t->cur);
+        else nt_note_unsupported(t, 'C', 0, 0, f, p->params[0]); /* DECSLRM */
+        return;
+    case 'u':
+        if (p->nparams == 0) cursor_restore(t, t->cur);
+        else nt_note_unsupported(t, 'C', 0, 0, f, p->params[0]);
+        return;
+    default: nt_note_unsupported(t, 'C', 0, 0, f, p->nparams ? p->params[0] : 0); return;
+    }
+}
+
+void nt_do_csi(nt_term *t, uint8_t f)
+{
+    nt_parser *p = &t->p;
+    uint16_t p0 = p->nparams ? p->params[0] : 0;
+    if (p->priv == 0 && p->ninter == 0) {
+        csi_plain(t, f);
+    } else if (p->priv == '?' && p->ninter == 0 && (f == 'h' || f == 'l')) {
+        for (unsigned i = 0; i < p->nparams; i++) mode_set(t, true, p->params[i], f == 'h');
+    } else if (p->priv == '>' && p->ninter == 0 && f == 'c' && p0 == 0) {
+        nt_resp_push(t, "\x1b[>0;0;0c", 9);
+    } else if (p->ninter == 1 && p->inter[0] == ' ' && p->priv == 0 && f == 'q') {
+        if (p0 <= 6) {
+            t->cursor_blink = (p0 <= 1) || (p0 % 2 == 1);
+            t->cursor_style = p0 == 0 ? (uint8_t)NT_CURSOR_BLOCK : (uint8_t)((p0 - 1) / 2);
+        } else {
+            nt_note_unsupported(t, 'C', 0, ' ', f, p0);
+        }
+    } else if (p->ninter == 1 && p->inter[0] == '$' && f == 'p' && (p->priv == 0 || p->priv == '?')) {
+        decrqm(t, p->priv == '?', p0);
+    } else {
+        nt_note_unsupported(t, 'C', p->priv, p->inter[0], f, p0);
+    }
+}
+
+/* ---- OSC ---- */
+
+static uint32_t utf8_next(const uint8_t *s, size_t n, size_t *pos)
+{
+    uint8_t c = s[(*pos)++];
+    uint32_t cp;
+    unsigned need;
+    uint8_t lo = 0x80, hi = 0xbf;
+    if (c < 0x80) return c;
+    if (c >= 0xc2 && c <= 0xdf) {
+        need = 1;
+        cp = c & 0x1fu;
+    } else if (c >= 0xe0 && c <= 0xef) {
+        need = 2;
+        cp = c & 0x0fu;
+        if (c == 0xe0) lo = 0xa0;
+        if (c == 0xed) hi = 0x9f;
+    } else if (c >= 0xf0 && c <= 0xf4) {
+        need = 3;
+        cp = c & 0x07u;
+        if (c == 0xf0) lo = 0x90;
+        if (c == 0xf4) hi = 0x8f;
+    } else {
+        return 0xfffd;
+    }
+    while (need--) {
+        if (*pos < n && s[*pos] >= lo && s[*pos] <= hi) {
+            cp = (cp << 6) | (s[*pos] & 0x3fu);
+            (*pos)++;
+            lo = 0x80;
+            hi = 0xbf;
+        } else {
+            return 0xfffd;
+        }
+    }
+    return cp;
+}
+
+static bool title_forbidden(uint32_t cp)
+{
+    return cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0x200b && cp <= 0x200f) ||
+           (cp >= 0x2028 && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0xfeff;
+}
+
+static size_t utf8_put(char *o, uint32_t cp)
+{
+    if (cp < 0x80) { o[0] = (char)cp; return 1; }
+    if (cp < 0x800) { o[0] = (char)(0xc0 | (cp >> 6)); o[1] = (char)(0x80 | (cp & 0x3f)); return 2; }
+    if (cp < 0x10000) {
+        o[0] = (char)(0xe0 | (cp >> 12));
+        o[1] = (char)(0x80 | ((cp >> 6) & 0x3f));
+        o[2] = (char)(0x80 | (cp & 0x3f));
+        return 3;
+    }
+    o[0] = (char)(0xf0 | (cp >> 18));
+    o[1] = (char)(0x80 | ((cp >> 12) & 0x3f));
+    o[2] = (char)(0x80 | ((cp >> 6) & 0x3f));
+    o[3] = (char)(0x80 | (cp & 0x3f));
+    return 4;
+}
+
+void nt_do_osc(nt_term *t)
+{
+    nt_parser *p = &t->p;
+    size_t i = 0, n = p->osc_len;
+    unsigned ps = 0;
+    while (i < n && p->osc[i] >= '0' && p->osc[i] <= '9' && ps < 100000) ps = ps * 10 + (unsigned)(p->osc[i++] - '0');
+    if (i >= n || p->osc[i] != ';' || i == 0) {
+        nt_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
+        return;
+    }
+    i++;
+    if (ps == 1) return; /* icon name: ignored by design */
+    if (ps != 0 && ps != 2) {
+        nt_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
+        return;
+    }
+    char nt[NT_TITLE_MAX + 1];
+    size_t len = 0;
+    while (i < n) {
+        uint32_t cp = utf8_next(p->osc, n, &i);
+        if (title_forbidden(cp)) continue;
+        char enc[4];
+        size_t el = utf8_put(enc, cp);
+        if (len + el > NT_TITLE_MAX) break;
+        memcpy(nt + len, enc, el);
+        len += el;
+    }
+    nt[len] = 0;
+    if (strcmp(nt, t->title) != 0) {
+        memcpy(t->title, nt, len + 1);
+        t->title_changed = true;
+    }
+}

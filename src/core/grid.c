@@ -1,0 +1,389 @@
+/* Grid, scrolling, erase, scrollback and resize. No parsing here. */
+#include <stdlib.h>
+#include <string.h>
+
+#include "internal.h"
+
+static inline nt_cell blank_cell(const nt_term *t)
+{
+    nt_cell c = {0, 0, t->pen_bg, 0, 0};
+    return c;
+}
+
+static inline nt_cell **cur_rows(const nt_term *t) { return t->grid[t->cur].rows; }
+
+static void fill_cells(nt_cell *p, size_t n, nt_cell v)
+{
+    if (v.bg == 0) {
+        memset(p, 0, n * sizeof *p);
+        return;
+    }
+    for (size_t i = 0; i < n; i++) p[i] = v;
+}
+
+/* ---- allocation ---- */
+
+int nt_grid_alloc(nt_grid *g, uint16_t cols, uint16_t rows)
+{
+    size_t n;
+    g->cells = NULL;
+    g->rows = NULL;
+    if (cols == 0 || rows == 0 || cols > NT_TERM_MAX_DIM || rows > NT_TERM_MAX_DIM) return -1;
+    if (__builtin_mul_overflow((size_t)cols, (size_t)rows, &n)) return -1;
+    g->cells = calloc(n, sizeof(nt_cell));
+    g->rows = malloc((size_t)rows * sizeof(nt_cell *));
+    if (!g->cells || !g->rows) {
+        nt_grid_free(g);
+        return -1;
+    }
+    for (size_t y = 0; y < rows; y++) g->rows[y] = g->cells + y * cols;
+    return 0;
+}
+
+void nt_grid_free(nt_grid *g)
+{
+    free(g->cells);
+    free(g->rows);
+    g->cells = NULL;
+    g->rows = NULL;
+}
+
+void nt_tabs_reset(nt_term *t)
+{
+    for (size_t i = 0; i < t->cols; i++) t->tabs[i] = (i % 8 == 0);
+}
+
+void nt_grid_mark_all_dirty(nt_term *t) { memset(t->dirty, 1, t->rows); }
+
+/* ---- scrollback ---- */
+
+static bool cell_blank(const nt_cell *c)
+{
+    return (c->cp == 0 || c->cp == ' ') && c->fg == 0 && c->bg == 0 && c->attrs == 0 &&
+           !(c->flags & NT_CELL_WRAPPED);
+}
+
+static void sb_evict_oldest(nt_scrollback *sb)
+{
+    nt_sbline *l = &sb->lines[sb->head];
+    sb->used -= (size_t)l->cap * sizeof(nt_cell);
+    free(l->cells);
+    l->cells = NULL;
+    l->len = l->cap = 0;
+    sb->head = (sb->head + 1) % sb->ncap;
+    sb->count--;
+}
+
+static bool sb_grow(nt_scrollback *sb, size_t cost)
+{
+    size_t newcap = sb->ncap ? sb->ncap * 2 : 16;
+    size_t maxcap = sb->budget / sizeof(nt_sbline);
+    if (newcap > maxcap) newcap = maxcap;
+    if (newcap <= sb->ncap) return false;
+    size_t extra = (newcap - sb->ncap) * sizeof(nt_sbline);
+    if (sb->used + extra + cost > sb->budget) return false;
+    nt_sbline *n = calloc(newcap, sizeof *n);
+    if (!n) return false;
+    for (size_t i = 0; i < sb->count; i++) n[i] = sb->lines[(sb->head + i) % sb->ncap];
+    free(sb->lines);
+    sb->lines = n;
+    sb->head = 0;
+    sb->ncap = newcap;
+    sb->used += extra;
+    return true;
+}
+
+void nt_sb_clear(nt_scrollback *sb)
+{
+    for (size_t i = 0; i < sb->count; i++) free(sb->lines[(sb->head + i) % sb->ncap].cells);
+    free(sb->lines);
+    sb->lines = NULL;
+    sb->head = sb->count = sb->ncap = 0;
+    sb->used = 0;
+}
+
+void nt_sb_push(nt_term *t, const nt_cell *row)
+{
+    nt_scrollback *sb = &t->sb;
+    if (sb->budget == 0) return;
+    size_t len = t->cols;
+    while (len > 0 && cell_blank(&row[len - 1])) len--;
+    size_t cost = len * sizeof(nt_cell);
+    if (sb->count == sb->ncap && !sb_grow(sb, cost)) {
+        if (sb->count == 0) return;
+        sb_evict_oldest(sb);
+    }
+    while (sb->used + cost > sb->budget && sb->count > 0) sb_evict_oldest(sb);
+    if (sb->used + cost > sb->budget) return;
+    nt_cell *copy = NULL;
+    if (len > 0) {
+        copy = malloc(cost);
+        if (!copy) return;
+        memcpy(copy, row, cost);
+    }
+    nt_sbline *l = &sb->lines[(sb->head + sb->count) % sb->ncap];
+    l->cells = copy;
+    l->len = l->cap = (uint16_t)len;
+    sb->count++;
+    sb->used += cost;
+}
+
+/* ---- erase / blank helpers ---- */
+
+void nt_grid_erase(nt_term *t, uint16_t y, uint16_t x0, uint16_t x1)
+{
+    if (x1 > t->cols) x1 = t->cols;
+    if (y >= t->rows || x0 >= x1) return;
+    nt_cell *row = cur_rows(t)[y];
+    if (x0 > 0 && (row[x0].flags & NT_CELL_WIDE_SPACER)) x0--;
+    if (x1 < t->cols && (row[x1 - 1].flags & NT_CELL_WIDE)) x1++;
+    fill_cells(row + x0, (size_t)(x1 - x0), blank_cell(t));
+    t->dirty[y] = 1;
+}
+
+void nt_grid_clear_screen(nt_term *t, int which)
+{
+    if (which == 0) {
+        nt_grid_erase(t, t->cy, t->cx, t->cols);
+        for (uint16_t y = (uint16_t)(t->cy + 1); y < t->rows; y++) nt_grid_erase(t, y, 0, t->cols);
+    } else if (which == 1) {
+        for (uint16_t y = 0; y < t->cy; y++) nt_grid_erase(t, y, 0, t->cols);
+        nt_grid_erase(t, t->cy, 0, (uint16_t)(t->cx + 1));
+    } else {
+        for (uint16_t y = 0; y < t->rows; y++) nt_grid_erase(t, y, 0, t->cols);
+    }
+}
+
+void nt_grid_insert_cells(nt_term *t, uint16_t n)
+{
+    nt_cell *row = cur_rows(t)[t->cy];
+    uint16_t x = t->cx;
+    if (n > t->cols - x) n = (uint16_t)(t->cols - x);
+    if (n == 0) return;
+    nt_cell b = blank_cell(t);
+    if (x > 0 && (row[x].flags & NT_CELL_WIDE_SPACER)) row[x - 1] = row[x] = b;
+    memmove(row + x + n, row + x, (size_t)(t->cols - x - n) * sizeof *row);
+    fill_cells(row + x, n, b);
+    if (row[t->cols - 1].flags & NT_CELL_WIDE) row[t->cols - 1] = b;
+    t->dirty[t->cy] = 1;
+}
+
+void nt_grid_delete_cells(nt_term *t, uint16_t n)
+{
+    nt_cell *row = cur_rows(t)[t->cy];
+    uint16_t x = t->cx;
+    if (n > t->cols - x) n = (uint16_t)(t->cols - x);
+    if (n == 0) return;
+    nt_cell b = blank_cell(t);
+    if (x > 0 && (row[x].flags & NT_CELL_WIDE_SPACER)) row[x - 1] = row[x] = b;
+    memmove(row + x, row + x + n, (size_t)(t->cols - x - n) * sizeof *row);
+    fill_cells(row + t->cols - n, n, b);
+    if (x + n < t->cols && (row[x].flags & NT_CELL_WIDE_SPACER)) row[x] = b;
+    t->dirty[t->cy] = 1;
+}
+
+/* ---- scrolling ---- */
+
+static void reverse_ptrs(nt_cell **a, size_t n)
+{
+    for (size_t i = 0, j = n; i + 1 < j; i++, j--) {
+        nt_cell *tmp = a[i];
+        a[i] = a[j - 1];
+        a[j - 1] = tmp;
+    }
+}
+
+void nt_grid_scroll_up(nt_term *t, uint16_t top, uint16_t bot, uint16_t n, bool to_history)
+{
+    nt_cell **r = cur_rows(t);
+    size_t height = (size_t)bot - top + 1;
+    if (n > height) n = (uint16_t)height;
+    if (n == 0) return;
+    if (to_history && t->cur == 0 && top == 0)
+        for (uint16_t i = 0; i < n; i++) nt_sb_push(t, r[i]);
+    if (n == 1) {
+        nt_cell *first = r[top];
+        memmove(r + top, r + top + 1, (height - 1) * sizeof *r);
+        r[bot] = first;
+    } else {
+        reverse_ptrs(r + top, n);
+        reverse_ptrs(r + top + n, height - n);
+        reverse_ptrs(r + top, height);
+    }
+    nt_cell b = blank_cell(t);
+    for (size_t i = height - n; i < height; i++) fill_cells(r[top + i], t->cols, b);
+    memset(t->dirty + top, 1, height);
+}
+
+void nt_grid_scroll_down(nt_term *t, uint16_t top, uint16_t bot, uint16_t n)
+{
+    nt_cell **r = cur_rows(t);
+    size_t height = (size_t)bot - top + 1;
+    if (n > height) n = (uint16_t)height;
+    if (n == 0) return;
+    if (n == 1) {
+        nt_cell *last = r[bot];
+        memmove(r + top + 1, r + top, (height - 1) * sizeof *r);
+        r[top] = last;
+    } else {
+        reverse_ptrs(r + top, height - n);
+        reverse_ptrs(r + top + (height - n), n);
+        reverse_ptrs(r + top, height);
+    }
+    nt_cell b = blank_cell(t);
+    for (size_t i = 0; i < n; i++) fill_cells(r[top + i], t->cols, b);
+    memset(t->dirty + top, 1, height);
+}
+
+void nt_grid_linefeed(nt_term *t)
+{
+    t->pending_wrap = false;
+    if (t->cy == t->bot) nt_grid_scroll_up(t, t->top, t->bot, 1, true);
+    else if (t->cy + 1 < t->rows) t->cy++;
+}
+
+void nt_grid_reverse_index(nt_term *t)
+{
+    t->pending_wrap = false;
+    if (t->cy == t->top) nt_grid_scroll_down(t, t->top, t->bot, 1);
+    else if (t->cy > 0) t->cy--;
+}
+
+/* ---- printing ---- */
+
+/* Blank any wide-character partner that overwriting [x, x+w) would orphan. */
+static void fix_halves(nt_term *t, nt_cell *row, uint16_t x, uint16_t w)
+{
+    nt_cell b = blank_cell(t);
+    if (x > 0 && (row[x].flags & NT_CELL_WIDE_SPACER)) row[x - 1] = b;
+    if (x + w < t->cols && (row[x + w - 1].flags & NT_CELL_WIDE)) row[x + w] = b;
+}
+
+static void wrap_now(nt_term *t)
+{
+    cur_rows(t)[t->cy][t->cols - 1].flags |= NT_CELL_WRAPPED;
+    t->cx = 0;
+    nt_grid_linefeed(t);
+}
+
+void nt_grid_print(nt_term *t, uint32_t cp)
+{
+    int w = nt_wcwidth(cp);
+    /* Zero-width marks are dropped in M1 (no grapheme side table yet; documented gap). */
+    if (w <= 0) return;
+    if (w == 2 && t->cols < 2) return;
+    if (t->pending_wrap) {
+        if (t->modes & NT_MODE_AUTOWRAP) wrap_now(t);
+        t->pending_wrap = false;
+    }
+    if (t->cx + w > t->cols) { /* wide char with one column left */
+        if (!(t->modes & NT_MODE_AUTOWRAP)) return;
+        nt_cell *last = cur_rows(t)[t->cy] + t->cx;
+        fix_halves(t, cur_rows(t)[t->cy], t->cx, 1);
+        *last = blank_cell(t);
+        wrap_now(t);
+    }
+    if (t->modes & NT_MODE_INSERT) nt_grid_insert_cells(t, (uint16_t)w);
+    nt_cell *row = cur_rows(t)[t->cy];
+    fix_halves(t, row, t->cx, (uint16_t)w);
+    nt_cell c = {cp, t->pen_fg, t->pen_bg, t->pen_attrs, (uint16_t)(w == 2 ? NT_CELL_WIDE : 0)};
+    row[t->cx] = c;
+    if (w == 2) {
+        c.cp = 0;
+        c.flags = NT_CELL_WIDE_SPACER;
+        row[t->cx + 1] = c;
+    }
+    t->dirty[t->cy] = 1;
+    t->cx = (uint16_t)(t->cx + w);
+    if (t->cx >= t->cols) {
+        t->cx = (uint16_t)(t->cols - 1);
+        t->pending_wrap = true;
+    }
+}
+
+void nt_grid_print_ascii(nt_term *t, const uint8_t *s, size_t n)
+{
+    while (n) {
+        if (t->pending_wrap || (t->modes & NT_MODE_INSERT)) {
+            nt_grid_print(t, *s++);
+            n--;
+            continue;
+        }
+        nt_cell *row = cur_rows(t)[t->cy];
+        size_t span = t->cols - t->cx;
+        if (span > n) span = n;
+        uint16_t x = t->cx;
+        fix_halves(t, row, x, (uint16_t)span);
+        nt_cell c = {0, t->pen_fg, t->pen_bg, t->pen_attrs, 0};
+        for (size_t k = 0; k < span; k++) {
+            c.cp = s[k];
+            row[x + k] = c;
+        }
+        t->dirty[t->cy] = 1;
+        s += span;
+        n -= span;
+        if (x + span >= t->cols) {
+            t->cx = (uint16_t)(t->cols - 1);
+            t->pending_wrap = true;
+        } else {
+            t->cx = (uint16_t)(x + span);
+        }
+    }
+}
+
+/* ---- resize (no reflow in M1) ---- */
+
+int nt_grid_resize(nt_term *t, uint16_t cols, uint16_t rows)
+{
+    if (cols == 0 || rows == 0 || cols > NT_TERM_MAX_DIM || rows > NT_TERM_MAX_DIM) return -1;
+    nt_grid ng[2] = {{NULL, NULL}, {NULL, NULL}};
+    uint8_t *dirty = malloc(rows);
+    uint8_t *tabs = malloc(cols);
+    if (!dirty || !tabs || nt_grid_alloc(&ng[0], cols, rows) || nt_grid_alloc(&ng[1], cols, rows)) {
+        free(dirty);
+        free(tabs);
+        nt_grid_free(&ng[0]);
+        nt_grid_free(&ng[1]);
+        return -1;
+    }
+    /* Commit point: nothing below can fail. */
+    uint16_t ocols = t->cols, orows = t->rows;
+    uint16_t refy = t->cur == 0 ? t->cy : t->saved[0].y;
+    uint16_t shift = refy >= rows ? (uint16_t)(refy - rows + 1) : 0;
+    if (shift > orows) shift = orows;
+    for (uint16_t y = 0; y < shift; y++) nt_sb_push(t, t->grid[0].rows[y]);
+    uint16_t mc = ocols < cols ? ocols : cols;
+    for (int s = 0; s < 2; s++) {
+        uint16_t sh = s == 0 ? shift : 0;
+        for (uint16_t y = 0; y + sh < orows && y < rows; y++) {
+            nt_cell *dst = ng[s].rows[y];
+            memcpy(dst, t->grid[s].rows[y + sh], (size_t)mc * sizeof *dst);
+            if (cols != ocols) {
+                for (uint16_t x = 0; x < mc; x++) dst[x].flags &= (uint16_t)~NT_CELL_WRAPPED;
+                if (cols < ocols && (dst[mc - 1].flags & NT_CELL_WIDE)) dst[mc - 1] = (nt_cell){0, 0, 0, 0, 0};
+            }
+        }
+        nt_grid_free(&t->grid[s]);
+        t->grid[s] = ng[s];
+    }
+    for (size_t i = 0; i < cols; i++) tabs[i] = i < ocols ? t->tabs[i] : (i % 8 == 0);
+    free(t->tabs);
+    t->tabs = tabs;
+    free(t->dirty);
+    t->dirty = dirty;
+    t->cols = cols;
+    t->rows = rows;
+    t->top = 0;
+    t->bot = (uint16_t)(rows - 1);
+    if (t->cur == 0) t->cy = t->cy >= shift ? (uint16_t)(t->cy - shift) : 0;
+    else t->saved[0].y = t->saved[0].y >= shift ? (uint16_t)(t->saved[0].y - shift) : 0;
+    if (t->cx >= cols) t->cx = (uint16_t)(cols - 1);
+    if (t->cy >= rows) t->cy = (uint16_t)(rows - 1);
+    for (int s = 0; s < 2; s++) {
+        if (t->saved[s].x >= cols) t->saved[s].x = (uint16_t)(cols - 1);
+        if (t->saved[s].y >= rows) t->saved[s].y = (uint16_t)(rows - 1);
+    }
+    t->pending_wrap = false;
+    nt_grid_mark_all_dirty(t);
+    return 0;
+}
