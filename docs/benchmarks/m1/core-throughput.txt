@@ -1,0 +1,55 @@
+date: 2026-12-05T21:02:19Z
+kernel: Linux 7.0.0-44-generic x86_64
+os: Ubuntu 26.04.1 LTS
+cpu: Intel(R) Core(TM) Ultra 9 285H (16 cpus)
+governor: powersave
+mem: 30Gi
+perf_event_paranoid: 4
+gpu: 0000:00:02.0 VGA compatible controller: Intel Corporation Arrow Lake-P [Arc Pro 130T/140T] (rev 03)
+gpu: 0000:01:00.0 VGA compatible controller: NVIDIA Corporation GB203M / GN22-X9 [GeForce RTX 5080 Max-Q / Mobile] (rev a1)
+session: wayland wayland=wayland-0 x11=:0 desktop=GNOME
+tool gcc              gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+tool clang            Ubuntu clang version 21.1.8 (6ubuntu1)
+tool cmake            cmake version 4.2.3
+tool ninja            1.13.2
+tool gdb              GNU gdb (Ubuntu 17.1-2ubuntu1) 17.1
+tool valgrind         valgrind-3.26.0
+tool perf             perf version 7.0.14
+tool heaptrack        heaptrack 1.5.0
+tool hyperfine        hyperfine 1.19.0
+tool clang-tidy       Ubuntu LLVM version 21.1.8
+tool cppcheck         Cppcheck 2.19.0
+tool wayland-scanner  MISSING
+tool afl-fuzz         MISSING
+pkg  wayland-client   MISSING (dev files)
+pkg  wayland-cursor   MISSING (dev files)
+pkg  wayland-protocols MISSING (dev files)
+pkg  xkbcommon        MISSING (dev files)
+pkg  freetype2        MISSING (dev files)
+pkg  fontconfig       MISSING (dev files)
+pkg  harfbuzz         MISSING (dev files)
+pkg  pixman-1         MISSING (dev files)
+pkg  utf8proc         MISSING (dev files)
+pkg  xcb              MISSING (dev files)
+term foot             MISSING
+term st               MISSING
+term alacritty        MISSING
+term kitty            present
+term ghostty          MISSING
+term wezterm          MISSING
+term gnome-terminal   present
+term ptyxis           present
+term xterm            MISSING
+term vttest           MISSING
+term tmux             present
+font monospace: JetBrainsMonoNerdFont-Regular.ttf: "JetBrainsMono Nerd Font" "Regular"
+cc run1 bytes=67108923 seconds=0.3395 MiB/s=188.5 history_lines=9227
+cc run2 bytes=67108923 seconds=0.3304 MiB/s=193.7 history_lines=9227
+cc run3 bytes=67108923 seconds=0.3224 MiB/s=198.5 history_lines=9227
+cc run4 bytes=67108923 seconds=0.3412 MiB/s=187.6 history_lines=9227
+cc run5 bytes=67108923 seconds=0.3364 MiB/s=190.2 history_lines=9227
+clang run1 bytes=67108923 seconds=0.3124 MiB/s=204.8 history_lines=9227
+clang run2 bytes=67108923 seconds=0.3130 MiB/s=204.5 history_lines=9227
+clang run3 bytes=67108923 seconds=0.3110 MiB/s=205.8 history_lines=9227
+clang run4 bytes=67108923 seconds=0.3173 MiB/s=201.7 history_lines=9227
+clang run5 bytes=67108923 seconds=0.3093 MiB/s=206.9 history_lines=9227

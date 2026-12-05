@@ -1,24 +1,42 @@
 # Engineering status
-- Current milestone: M1 — in progress (owner goal of 2026-12-05 accepted ADRs 0001–0005 and authorized local commits)
-- Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005)
-- Base commit: 3ca1835 (M0), interface 03d9fe8
-- Current task: M1.1 core (nt-terminal, worktree from 03d9fe8, owns src/core, tests/core, fuzz) ∥ M1.2 pty/headless (lead, owns src/pty, src/app, tests/pty, tests/app, include/)
-- Active agents/worktrees: nt-terminal M1.1 (background worktree)
-- Verified tests: toolchain smoke only — GCC 15.2 and Clang 21.1 compile C17 with `openpty`, ASan+UBSan and TSan builds run (scratch test, 2026-12-05); clang libFuzzer+ASan/UBSan runs. `tools/nt-validate.py`: 10 agents, 40 skills OK. No project code or tests exist yet.
-- Verified benchmarks: PTY ceiling only — `docs/benchmarks/m0/pty-ceiling.json` (~166 MiB/s via `script`, 15 runs, governor powersave). No terminal or competitor measurements yet.
-- Open blockers:
-  1. **Wayland build deps missing** (no sudo by contract): owner must install dev packages, e.g. `libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev` (M2 later: `libharfbuzz-dev libxcb1-dev libxkbcommon-x11-dev`). Blocks M1.3 only.
-  3. `perf_event_paranoid=4` blocks `perf` (owner sysctl if profiling wanted; not needed before M3).
-- Known risks: C memory safety in parser/grid (mitigate: no-alloc parser, fuzzing, sanitizers); GNOME lacks server-side decorations (own minimal CSD required); HiDPI 2560×1600 repaint cost (damage tracking mandatory); terminal response echo-back injection (response allowlist); scrollback memory vs PSS goal (byte budget); few competitors installed (kitty, GNOME Terminal, Ptyxis only); licence entries in ADR-0005 unverified; repo root contains `native-terminal-claude-kit/` and `.zip` which should not be committed.
-- Next: owner reviews ADRs and M1 slice; authorizes initial commit and dev-package install; then `/nt-next` starts M1.1.
+- Current milestone: M1 — headless vertical slice done; GUI (M1.3) **blocked** on missing dev packages
+- Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
+- Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
+- Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
 
-## Proposed M1 slice (not started)
-| Task | Scope | Owner | Blocked? |
-|---|---|---|---|
-| M1.1 core | CMake skeleton, `nt_core`: UTF-8 decoder, parser (ADR-0002 scope), grid (ADR-0003), unit + split-byte tests, fuzz target, throughput harness | nt-terminal | no (needs commit for worktree; else serial) |
-| M1.2 pty | `nt_pty` spawn/lifecycle/bounded I/O, epoll loop, `nt --headless` dumping grid; PTY lifecycle tests | nt-terminal (after M1.1) | no |
-| M1.3 window | xdg-shell, wl_shm, xkbcommon, FreeType/fontconfig glyph cache, damage render, resize, minimal CSD | nt-linux | **yes — dev packages** |
-| M1.4 gate | real GNOME session check, startup/PSS baseline vs kitty/GNOME Terminal/Ptyxis, nt-qa sanitizer pass, nt-security review of parser/responses | lead + nt-qa/nt-security | after M1.3 |
+## Done and verified (2026-12-05)
+| Area | What | Evidence |
+|---|---|---|
+| M1.1 core | `nt_core`: resumable VT parser (ADR-0002 scope), UTF-8 decoder, grid w/ row ring, alt screen, scroll regions, wide chars, byte-budgeted scrollback, response allowlist, OSC title sanitization, DEC special graphics (G0/G1, SO/SI) | `test_core` 770 checks; split-at-every-byte equivalence; `fuzz_term` 60 s / 1.33 M runs clean (worker run) |
+| M1.2 pty/headless | `nt_pty` (posix_openpt, setsid, CLOEXEC, close_range of inherited fds, bounded write queue), epoll loop, `nt --headless` | `test_pty` 7 lifecycle tests (exit status, env/size, resize, 200 KiB write w/ EAGAIN, fd hygiene, SIGHUP on close, exec failure); `headless_echo` integration |
+| Config | Schema-driven settings (X-macro), validation, reset, comment-preserving atomic save | `test_config`; `fuzz_config` 60 s / 4.87 M runs clean |
+| Render | CPU primitives, row renderer (runs, inverse, dim, underline/strike, cursor styles, spans, opacity), procedural box drawing/blocks, dark/light tokens | `test_render` incl. WCAG contrast assertions |
+| Layout | Pane tree: split, close, directional focus/swap, resize, zoom, balance, text serialization | `test_layout` |
+
+Gate (`tools/nt-check.sh`, all 6 suites): gcc 15.2 debug ✔, clang 21.1 debug ✔, gcc ASan/UBSan ✔, clang ASan/UBSan ✔, release gcc/clang build ✔; zero warnings with project warning set.
+
+## Benchmarks (governor powersave; raw files in docs/benchmarks/)
+- Core parse throughput (Release, 120×40, 8 MiB scrollback, 64 MiB workload): gcc 188–199 MiB/s, clang 202–207 MiB/s — `m1/core-throughput.txt`
+- End-to-end headless `nt --headless -- cat W`: 582 ± 65 ms (~110 MiB/s) vs raw PTY relay 394 ± 18 ms — `m1/headless-e2e.json`. Single-threaded parse is serialized after reads; candidate M3 work, not yet profiled (perf blocked, see below).
+- Headless peak RSS 7.6 MiB (4 MiB scrollback budget filled). Binary 62 KiB, stripped 54 KiB, deps: libc only.
+- Not measured yet: GUI startup, first frame, PSS idle, input latency, competitors.
+
+## Open blockers
+1. **GUI build deps missing** (no sudo by contract). Owner to run:
+   `sudo apt install libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev`
+   Later (M2): `libharfbuzz-dev libxcb1-dev libxkbcommon-x11-dev libxcb-shm0-dev`. Optional: `lua5.4 liblua5.4-dev` (plugins), `libqrencode-dev` (QR; or we implement QR encoding ourselves), `foot alacritty xterm vttest` (comparisons/conformance).
+   Blocks: M1.3 window and everything visual (settings, palette, AI UI, visual verification).
+2. `kernel.perf_event_paranoid=4` blocks `perf`; owner may set `sudo sysctl kernel.perf_event_paranoid=1` for M3 profiling.
+3. `~/.local/bin/ollama` is not a working binary (prints "Not: not found"; likely a failed download). Local-AI verification (M7) needs a working Ollama or llama.cpp install by the owner. Not touched.
+4. Agent CLIs: only Claude Code 2.1.337 installed; OpenCode/Codex/Gemini CLI absent (adapters can be built, verified only against Claude Code + fixtures).
+
+## Known gaps / risks
+Combining marks dropped (no grapheme table yet, M2); no reflow on resize (M2); mouse modes, 2026 sync output, OSC 8/52/7/133 unsupported yet (M2); DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
+
+## Next actions
+1. On dev packages: M1.3 window (nt-linux): xdg-shell + wl_shm + xkbcommon + fontconfig/FreeType glyph cache feeding `nt_render_row`; minimal CSD; config wiring for all 10 schema settings; then M1.4 gate (GNOME check, startup/PSS vs kitty/GNOME Terminal/Ptyxis).
+2. Unblocked meanwhile: M2 core items (combining marks, reflow, mouse modes, OSC 8/52/133, search API), M5 agent adapter core (process/worktree management, verified with Claude Code), M9 plugin C ABI (dlopen).
 
 ## Work log
-- 2026-12-05 M0 (lead, serial, no commit): environment inventory (`tools/nt-env.sh`, `docs/benchmarks/m0/environment.txt`); ADR-0001..0005 drafted; benchmark methodology + PTY ceiling baseline (`docs/benchmarks/METHODOLOGY.md`, `docs/benchmarks/m0/`). CMake skeleton deferred to M1.1 (a skeleton without sources would only be a placeholder). nt-architect/nt-performance delegation skipped: no committed base. Reviewer verdict: none yet — ADRs need owner review.
+- 2026-12-05 M0 (lead): environment inventory, ADR-0001..0005, PTY ceiling baseline. Commit 3ca1835.
+- 2026-12-05 M1 (lead + nt-terminal worktree): interface 03d9fe8; pty/headless 386ed76; config 2191b96; render b3c191d; layout c61c442; core merged 9ce5523 after lead review (parser state machine reviewed line-by-line); integration fixes (inherited-fd leak found by CTest, dash printf escapes); DEC graphics charset. Reviewer verdict: lead review only; independent nt-qa/nt-security review pending for M1 gate.
