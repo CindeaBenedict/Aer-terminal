@@ -1,5 +1,5 @@
 # Engineering status
-- Current milestone: M1 — GUI working on Wayland (M1.3 done); M1.4 gate partly done (baselines recorded; interactive owner check and independent review pending)
+- Current milestone: M3 (profile-driven optimisation) in progress under the owner goal of 2026-12-05 (performance-first, verified, competitive). M1.4 gate items still open: owner interactive check, independent nt-qa/nt-security review.
 - Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
@@ -23,21 +23,45 @@ Gate (`tools/nt-check.sh`, all 6 suites): gcc 15.2 debug ✔, clang 21.1 debug �
 - GUI startup / idle PSS vs kitty, GNOME Terminal, Ptyxis: `docs/benchmarks/m1/RESULTS.md`. nt first frame p50 49.4 ms (target <10 ms NOT met); idle PSS 6.6 MiB total, ≈2.9 MiB core excl. window buffers. Competitors 32–84 MiB.
 - Not measured yet: input latency, idle CPU/wakeups, matched-feature throughput in-window, foot/Alacritty/Ghostty/st (not installed).
 
+## M3 progress (2026-12-05, lead, serial work, no worktrees)
+Method: benchmark suite v1 (`docs/performance/SUITE.md`), interleaved A/B with bootstrap CI +
+Holm (`tools/bench/ab.py`, `startup_ab.py`), log `docs/performance/EXPERIMENTS.md`, competitive DB
+`docs/performance/COMPETITIVE.md`, raw data `docs/benchmarks/m3/`.
+| Exp | Change | Result | Commit |
+|---|---|---|---|
+| E1 | O(1) two-stage wcwidth table (exhaustively equivalent) | unicode +21.9 %, mixed +12.6 % | 7442728 |
+| E2 | word-wise trailing-blank trim on scrollback push | ascii +11.8 % | 7442728 |
+| E3 | SSE2 printable-run scan | +3.7 % n.s. → rejected, reverted | — |
+| E4 | startup: font discovery overlaps compositor configure; lazy Compose; resize w/o re-match | first frame 45.2 → 29.7 ms | 4748968 |
+| E5 | font match cache + background fontconfig re-validation (self-healing, TSan clean) | 29.7 → 18.7 ms (cum. −59 %) | 446299a |
+| C1 | in-window drain vs kitty 0.45 (32 MiB ×4 workloads) | nt time 0.55–0.58× kitty, all CIs < 1 | f87f79e |
+Findings: in-process parse ≈ 270 MiB/s steady state, short runs page-fault/frequency bound;
+in-window 88–126 MiB/s (pump ≈ 85 %, render ≈ 15 % of nt CPU time). Formal verification not
+started: tools absent (blocker 5).
+
 ## Open blockers
 1. GUI deps installed by owner 2026-12-05 (resolved). Later (M2 X11/shaping): `libharfbuzz-dev libxcb1-dev libxkbcommon-x11-dev libxcb-shm0-dev`. Optional: `lua5.4 liblua5.4-dev` (plugins), `libqrencode-dev` (QR; or we implement QR encoding ourselves), `foot alacritty xterm vttest` (comparisons/conformance).
    No input-injection tool (ydotool/wtype) or compositor screenshot API usable on GNOME: interactive checks need the owner; visual checks use NT_SCREENSHOT frame dumps.
 2. `kernel.perf_event_paranoid=4` blocks `perf`; owner may set `sudo sysctl kernel.perf_event_paranoid=1` for M3 profiling.
 3. `~/.local/bin/ollama` is not a working binary (prints "Not: not found"; likely a failed download). Local-AI verification (M7) needs a working Ollama or llama.cpp install by the owner. Not touched.
 4. Agent CLIs: only Claude Code 2.1.337 installed; OpenCode/Codex/Gemini CLI absent (adapters can be built, verified only against Claude Code + fixtures).
+5. Formal verification tools absent: no frama-c, cbmc, z3, alt-ergo (and no opam/pip). Needs owner install, e.g. `sudo apt install frama-c-base cbmc z3 alt-ergo` (package names to confirm). Until then no proof is claimed; invariants are checked by exhaustive/differential/property tests only.
+6. Competitors foot, Alacritty, Ghostty, st, WezTerm, zt not installed and not buildable without packages (meson, cargo, zig, pixman, X11/Xft, EGL dev). Owner may `sudo apt install foot alacritty xterm` (+ others) for the competitive gate; until then only kitty/GNOME Terminal/Ptyxis comparisons exist.
+7. CPU governor is `powersave` and cannot be changed without sudo; A/B ratios are used for decisions, absolute numbers are conservative.
 
 ## Known gaps / risks
 Combining marks dropped (no grapheme table yet, M2); no reflow on resize (M2); mouse modes, 2026 sync output, OSC 8/52/7/133 unsupported yet (M2); DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
 
-## Next actions
+## Next actions (M3, resume here)
+0. Idle CPU/wakeups (nt vs kitty), then the core resource model + property test of the scrollback
+   budget invariant; then scrollback page arena / compact cells (EXPERIMENTS "Open bottlenecks").
+
+## Next actions (M1/M2 carry-over)
 1. M1.4 gate: owner interactive check (typing, vim/htop, resize, selection+copy/paste, scroll, close button); independent nt-qa + nt-security review of PTY/parser/clipboard paths; then M2 (X11, keybindings config, mouse reporting, OSC 8/52/133, search, reflow, combining marks) and M3 startup/memory work (fontconfig cost, double font open, idle buffer release).
 2. Unblocked meanwhile: M2 core items (combining marks, reflow, mouse modes, OSC 8/52/133, search API), M5 agent adapter core (process/worktree management, verified with Claude Code), M9 plugin C ABI (dlopen).
 
 ## Work log
 - 2026-12-05 M0 (lead): environment inventory, ADR-0001..0005, PTY ceiling baseline. Commit 3ca1835.
 - 2026-12-05 M1 (lead + nt-terminal worktree): interface 03d9fe8; pty/headless 386ed76; config 2191b96; render b3c191d; layout c61c442; core merged 9ce5523 after lead review (parser state machine reviewed line-by-line); integration fixes (inherited-fd leak found by CTest, dash printf escapes); DEC graphics charset. Reviewer verdict: lead review only; independent nt-qa/nt-security review pending for M1 gate.
+- 2026-12-05 M3 (lead): E1–E5 + kitty drain comparison, commits 7442728..f87f79e; gates gcc/clang debug+ASan/UBSan green each commit, fuzz 60 s clean after grid change, TSan GUI clean after E5.
 - 2026-12-05 M1.3 (lead): GUI 49a74d2; owner installed Wayland/font dev packages; bugs found+fixed during bring-up: configure-before-assign crash, oversized colour emoji, monochrome emoji preference, Wayland global leaks (ASan). Baselines in docs/benchmarks/m1/RESULTS.md.
