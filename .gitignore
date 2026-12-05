@@ -7,3 +7,4 @@ bench-out/
 crash-*
 leak-*
 timeout-*
+.claude/worktrees/
