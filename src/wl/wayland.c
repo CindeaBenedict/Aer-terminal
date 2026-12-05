@@ -79,6 +79,7 @@ struct nt_win {
     struct xkb_state *xstate;
     struct xkb_compose_table *ctable;
     struct xkb_compose_state *cstate;
+    bool compose_tried;
     int repeat_rate, repeat_delay, tfd;
     uint32_t repeat_key;
     uint32_t last_serial;   /* most recent input serial (move/resize/selection) */
@@ -179,6 +180,8 @@ static void frame_done(void *data, struct wl_callback *cb, uint32_t t)
 }
 static const struct wl_callback_listener frame_listener = { frame_done };
 
+static void ensure_compose(nt_win *w);
+
 void nt_win_commit(nt_win *w, uint64_t frame_id)
 {
     if (!w->cur) return;
@@ -197,6 +200,10 @@ void nt_win_commit(nt_win *w, uint64_t frame_id)
     wl_callback_add_listener(w->frame_cb, &frame_listener, w);
     wl_surface_commit(w->surf);
     w->cur = NULL;
+    if (!w->compose_tried) {
+        wl_display_flush(w->dpy); /* frame reaches the compositor before the deferred work */
+        ensure_compose(w);
+    }
 }
 
 bool nt_win_frame_pending(const nt_win *w) { return w->frame_cb != NULL; }
@@ -346,8 +353,20 @@ static void kb_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct 
     if (w->h.focus) w->h.focus(w->h.ud, false);
 }
 
+/* The locale's Compose table costs ~5 ms to compile: done after the first frame is committed
+ * (or at the first key press if that comes earlier), never on the first-frame path. */
+static const char *compose_locale(void);
+static void ensure_compose(nt_win *w)
+{
+    if (w->compose_tried) return;
+    w->compose_tried = true;
+    w->ctable = xkb_compose_table_new_from_locale(w->xkb, compose_locale(), XKB_COMPOSE_COMPILE_NO_FLAGS);
+    if (w->ctable) w->cstate = xkb_compose_state_new(w->ctable, XKB_COMPOSE_STATE_NO_FLAGS);
+}
+
 static void emit_key(nt_win *w, uint32_t key)
 {
+    ensure_compose(w);
     xkb_keycode_t code = key + 8;
     xkb_keysym_t sym = xkb_state_key_get_one_sym(w->xstate, code);
     char text[64];
@@ -703,8 +722,6 @@ nt_win *nt_win_open(const nt_win_handler *hd, const char *app_id, const char *ti
         nt_win_destroy(w);
         return NULL;
     }
-    w->ctable = xkb_compose_table_new_from_locale(w->xkb, compose_locale(), XKB_COMPOSE_COMPILE_NO_FLAGS);
-    if (w->ctable) w->cstate = xkb_compose_state_new(w->ctable, XKB_COMPOSE_STATE_NO_FLAGS);
     if (w->seat && w->ddm) {
         w->ddev = wl_data_device_manager_get_data_device(w->ddm, w->seat);
         wl_data_device_add_listener(w->ddev, &dd_listener, w);
@@ -729,8 +746,17 @@ nt_win *nt_win_open(const nt_win_handler *hd, const char *app_id, const char *ti
         zxdg_toplevel_decoration_v1_set_mode(w->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
     }
     wl_surface_commit(w->surf);
-    wl_display_roundtrip(w->dpy); /* initial configure (and preferred scale if sent) */
+    /* No roundtrip here: the initial configure arrives through the caller's event loop, so the
+     * compositor's configure latency overlaps the caller's own startup work (font discovery). */
+    wl_display_flush(w->dpy);
     return w;
+}
+
+void nt_win_set_size_hint(nt_win *w, int width, int height)
+{
+    if (w->configured || width <= 0 || height <= 0) return;
+    w->st.w = width;
+    w->st.h = height;
 }
 
 void nt_win_destroy(nt_win *w)

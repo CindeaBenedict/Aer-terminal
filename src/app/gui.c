@@ -80,6 +80,7 @@ typedef struct gui {
     char title[256];
     nt_cell *tmp_row;      /* history row expansion */
     const char *const *cmd; /* -e command, or NULL for the configured shell */
+    bool font_reopen;       /* next open_font must re-match the family */
 } gui;
 
 static double now_ms(void)
@@ -87,6 +88,18 @@ static double now_ms(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+/* NT_TRACE_STARTUP: phase timestamps (ms since nt_gui_main entry) on stderr. */
+static int trace_on = -1;
+static double trace_t0;
+static void trace(const char *what)
+{
+    if (trace_on < 0) {
+        trace_on = getenv("NT_TRACE_STARTUP") != NULL;
+        trace_t0 = now_ms();
+    }
+    if (trace_on) fprintf(stderr, "nt: %-22s %7.2f ms\n", what, now_ms() - trace_t0);
 }
 
 static void mark_all(gui *g)
@@ -114,10 +127,18 @@ static int scaled(gui *g, int logical) { return (int)lround(logical * (g->font_s
 
 static void layout(gui *g);
 
+/* Re-sizes the open font (scale/zoom change: no fontconfig matching) unless a full re-open is
+ * needed (first open, family change). */
 static bool open_font(gui *g, double scale)
 {
     double size = nt_cfg_n(&g->cfg, NT_SET_FONT_SIZE) + g->font_size;
     if (size < 4) size = 4;
+    if (g->font && !g->font_reopen) {
+        if (!nt_font_set_size(g->font, size, scale)) return false;
+        g->font_scale = scale;
+        return true;
+    }
+    g->font_reopen = false;
     nt_font *f = nt_font_open(nt_cfg_s(&g->cfg, NT_SET_FONT_FAMILY), size, scale);
     if (!f) { fprintf(stderr, "nt: cannot open font '%s'\n", nt_cfg_s(&g->cfg, NT_SET_FONT_FAMILY)); return false; }
     nt_font_close(g->font);
@@ -132,6 +153,7 @@ static void apply_config(gui *g, bool initial)
     double opacity = nt_cfg_n(&g->cfg, NT_SET_OPACITY);
     if (g->win) nt_win_set_translucent(g->win, opacity < 1.0);
     if (!initial) {
+        g->font_reopen = true; /* family may have changed */
         open_font(g, g->font_scale);
         layout(g);
         mark_all(g);
@@ -398,6 +420,12 @@ static void render(gui *g)
         }
     }
     nt_win_commit(g->win, ++g->frame);
+    if (g->frame == 1) trace("first frame committed");
+    if (g->frame == 1 && getenv("NT_TRACE_STARTUP")) {
+        struct timespec t;
+        clock_gettime(CLOCK_REALTIME, &t);
+        fprintf(stderr, "nt: first-frame-realtime-ns %lld\n", (long long)t.tv_sec * 1000000000LL + t.tv_nsec);
+    }
 }
 
 /* ---- session / terminal updates ---- */
@@ -487,7 +515,9 @@ static void on_configure(void *ud, const nt_win_state *st)
 {
     gui *g = ud;
     g->wst = *st;
+    trace("configure");
     if (!g->font || fabs(st->scale - g->font_scale) > 1e-6) open_font(g, st->scale);
+    trace("configure: font ready");
     g->configured = true;
     layout(g);
 }
@@ -761,30 +791,38 @@ int nt_gui_main(const char *const *cmd)
     sigprocmask(SIG_BLOCK, &mask, NULL);
     signal(SIGPIPE, SIG_IGN);
 
+    trace("enter");
     if (nt_config_init(&g->cfg) < 0) return 1;
     if (nt_config_default_path(g->cfg_path, sizeof g->cfg_path) == 0)
         nt_config_load(&g->cfg, g->cfg_path, cfg_report, g);
     apply_config(g, true);
     if (nt_loop_init(&g->loop) < 0) return 1;
 
-    /* Initial geometry from 1x metrics: 100x30 cells. */
-    if (!open_font(g, 1.0)) return 1;
-    const nt_metrics *m = nt_font_metrics(g->font);
-    int pad = (int)nt_cfg_i(&g->cfg, NT_SET_PADDING);
-    int w = 100 * m->cw + 2 * pad, h = 30 * m->ch + 2 * pad + TITLEBAR_LOGICAL;
+    trace("config loaded");
     g->cols = 100;
     g->rows = 30;
     g->row_mod = calloc(g->rows, sizeof *g->row_mod);
     g->tmp_row = calloc(g->cols, sizeof *g->tmp_row);
     if (!g->row_mod || !g->tmp_row) return 1;
 
-    /* Start the shell before creating the window: its startup overlaps ours. */
+    /* Startup is ordered so waits overlap work: the shell starts first; the window requests are
+     * sent without waiting for the compositor's configure; font discovery (fontconfig, ~15-20 ms)
+     * runs while the compositor prepares that configure; the event loop then receives it. */
     if (!start_session(g)) return 1;
+    trace("session started");
 
     nt_win_handler hd = { g, on_configure, on_close, on_key, on_focus, on_pointer, on_scroll,
                           on_frame, on_paste, on_watch };
-    g->win = nt_win_open(&hd, "dev.nt.terminal", "nt", w, h, nt_cfg_n(&g->cfg, NT_SET_OPACITY) < 1.0);
+    g->win = nt_win_open(&hd, "dev.nt.terminal", "nt", 800, 600, nt_cfg_n(&g->cfg, NT_SET_OPACITY) < 1.0);
     if (!g->win) { fprintf(stderr, "nt: cannot connect to a Wayland compositor\n"); nt_session_stop(&g->s); return 1; }
+    trace("window requested");
+
+    /* Initial geometry from 1x metrics: 100x30 cells. */
+    if (!open_font(g, 1.0)) { nt_session_stop(&g->s); nt_win_destroy(g->win); return 1; }
+    trace("font opened (1x)");
+    const nt_metrics *m = nt_font_metrics(g->font);
+    int pad = (int)nt_cfg_i(&g->cfg, NT_SET_PADDING);
+    nt_win_set_size_hint(g->win, 100 * m->cw + 2 * pad, 30 * m->ch + 2 * pad + TITLEBAR_LOGICAL);
 
     g->sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
     g->blink_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
@@ -793,7 +831,6 @@ int nt_gui_main(const char *const *cmd)
     nt_loop_add(&g->loop, nt_win_fd(g->win), EPOLLIN, on_wl, g);
     nt_loop_add(&g->loop, nt_win_timer_fd(g->win), EPOLLIN, on_wl_timer, g);
     watch_config(g);
-    if (getenv("NT_TRACE_STARTUP")) fprintf(stderr, "nt: window created at %.2f ms\n", now_ms());
 
     while (!g->quit) {
         if (g->want_draw) render(g);

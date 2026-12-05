@@ -46,10 +46,8 @@ struct nt_font {
     size_t arena_bytes;
 };
 
-static bool open_face(nt_font *f, const char *path, int index, face *out)
+static void size_face(const nt_font *f, FT_Face ft)
 {
-    FT_Face ft;
-    if (FT_New_Face(f->lib, path, index, &ft)) return false;
     if (FT_IS_SCALABLE(ft)) {
         FT_Set_Char_Size(ft, 0, (FT_F26Dot6)lround(f->px * 64.0), 72, 72);
     } else if (ft->num_fixed_sizes > 0) { /* bitmap font: nearest strike */
@@ -59,6 +57,13 @@ static bool open_face(nt_font *f, const char *path, int index, face *out)
                 fabs(f26(ft->available_sizes[best].y_ppem) - f->px)) best = i;
         FT_Select_Size(ft, best);
     }
+}
+
+static bool open_face(nt_font *f, const char *path, int index, face *out)
+{
+    FT_Face ft;
+    if (FT_New_Face(f->lib, path, index, &ft)) return false;
+    size_face(f, ft);
     out->ft = ft;
     return true;
 }
@@ -147,6 +152,23 @@ nt_font *nt_font_open(const char *family, double size_pt, double scale)
     f->tab = calloc(f->cap, sizeof *f->tab);
     if (!f->tab) { nt_font_close(f); return NULL; }
     return f;
+}
+
+/* Re-size every face already opened (no fontconfig matching), drop all cached glyphs. */
+bool nt_font_set_size(nt_font *f, double size_pt, double scale)
+{
+    if (!(size_pt > 0) || !(scale > 0)) return false;
+    f->px = size_pt * 96.0 / 72.0 * scale;
+    for (int i = 0; i < 4; i++) if (f->styles[i].ft) size_face(f, f->styles[i].ft);
+    for (int i = 0; i < f->nfallback; i++) size_face(f, f->fallback[i].ft);
+    if (f->emoji) size_face(f, f->emoji);
+    for (chunk *c = f->arena, *n; c; c = n) { n = c->next; free(c); }
+    f->arena = NULL;
+    f->arena_bytes = 0;
+    memset(f->tab, 0, f->cap * sizeof *f->tab);
+    f->count = 0;
+    compute_metrics(f);
+    return true;
 }
 
 void nt_font_close(nt_font *f)

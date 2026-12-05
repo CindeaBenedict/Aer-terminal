@@ -43,6 +43,9 @@ typedef struct nt_win_handler {
 nt_win *nt_win_open(const nt_win_handler *hd, const char *app_id, const char *title, int width,
                     int height, bool translucent);
 void nt_win_destroy(nt_win *w);
+/* Returns before the initial configure: it is delivered by nt_win_dispatch. Until then the
+ * initial logical size may be replaced (e.g. once font metrics are known). */
+void nt_win_set_size_hint(nt_win *w, int width, int height);
 
 /* Event loop integration. */
 int nt_win_fd(const nt_win *w);        /* display connection fd: poll for input */

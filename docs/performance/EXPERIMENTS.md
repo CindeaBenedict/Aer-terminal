@@ -46,3 +46,20 @@ governor powersave). Profiles: callgrind instruction counts on the first 8 MB of
 3. End-to-end: in-process parse (≈ 270 MiB/s) already exceeds the measured PTY relay ceiling
    (≈ 166 MiB/s, M0). So `cat`-in-window throughput is bounded by read/parse serialisation and
    rendering, not by the parser. Measure in-window before further core micro-optimisation.
+
+## E4 — startup: overlap font discovery with the compositor's configure; no double font open — ACCEPTED
+- Measurement (internal NT_TRACE_STARTUP phases, Release clang): fontconfig init + 4 matches
+  16–21 ms, then Wayland connect/registry 0.1–13 ms, Compose table compile 3.5–5 ms, **blocking
+  wait for the initial configure 14–24 ms**, font re-opened at the fractional scale 3–6 ms,
+  first render 3 ms. All serial.
+- Change: `nt_win_open` sends the toplevel requests and flushes without a roundtrip; font
+  discovery runs while the compositor prepares the configure, which the event loop then delivers;
+  the Compose table compiles after the first commit (or at the first key, if earlier); a
+  scale change resizes the already-matched faces (`nt_font_set_size`, 0.04 ms) instead of
+  re-running fontconfig.
+- Verification: gcc/clang debug + ASan/UBSan suites; GUI under ASan/UBSan with emoji, CJK,
+  bold/italic output (clean, fontconfig-internal leak suppression only); frame dump inspected at
+  scale 1.25.
+- Result (`docs/benchmarks/m3/startup-ab-01-overlap.json`, 30 interleaved rounds, launch → first
+  committed frame, warm): median 45.2 → 29.7 ms, ratio 0.656 [0.570, 0.712]; p99 60.1 → 37.4 ms.
+- Next bottleneck: font discovery itself (fontconfig, 17–25 ms) is now the whole critical path.
