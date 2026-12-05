@@ -29,7 +29,15 @@ Configuration: 120×40, 8 MiB scrollback budget, Release, 64 KiB feed chunks.
   cannot be changed without sudo; absolute numbers are therefore conservative and noisy, and
   only interleaved A/B ratios are used for decisions.
 
-## End-to-end and competitor metrics (not yet automated)
+## Hybrid CPU placement (measured, `docs/benchmarks/m3/render-core-types.txt`)
+The Core Ultra 9 285H has 6 P-cores (CPUs 0–5), 8 E-cores (6–13) and 2 low-power E-cores
+(14–15). The same warm render takes 0.32 ms (P), 0.45 ms (E) and 1.53 ms (LP-E). Unpinned
+processes that slept are often placed on E-cores. Rules: decisions use interleaved A/B ratios
+(placement noise is random across arms); absolute numbers state whether they were pinned; for
+low-variance diagnostics pin with `taskset -c 0-5`; competitor comparisons run unpinned (the user's
+real condition) unless both sides are pinned identically.
+
+## End-to-end and competitor metrics
 Startup to first frame, idle PSS, `cat`-in-window drain time, and input latency against kitty
 (installed), with foot/Alacritty/Ghostty/st/WezTerm/zt pending installation (STATUS blockers).
 Method: `docs/benchmarks/METHODOLOGY.md`.

@@ -1,0 +1,7 @@
+# bench_render ascii, 300 warm frames, pinned with taskset (2 runs each)
+cpus 0-5: canvas=1100x750 cold_ms=4.182 warm_ms_per_frame=0.3107 checksum=1d832465ad9831bb
+cpus 0-5: canvas=1100x750 cold_ms=3.877 warm_ms_per_frame=0.3373 checksum=1d832465ad9831bb
+cpus 6-13: canvas=1100x750 cold_ms=3.664 warm_ms_per_frame=0.4130 checksum=1d832465ad9831bb
+cpus 6-13: canvas=1100x750 cold_ms=4.219 warm_ms_per_frame=0.4850 checksum=1d832465ad9831bb
+cpus 14-15: canvas=1100x750 cold_ms=5.570 warm_ms_per_frame=1.5359 checksum=1d832465ad9831bb
+cpus 14-15: canvas=1100x750 cold_ms=5.331 warm_ms_per_frame=1.5365 checksum=1d832465ad9831bb

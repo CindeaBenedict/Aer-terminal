@@ -139,3 +139,10 @@ rasterisation (CJK outlines, colour-emoji bitmap downscaling). Pre-sorting fallb
 E7) would save ≈ 1 ms, so it is not pursued. Blend SIMD is not a priority either: a whole warm
 frame is ≈ 0.3 ms. Warm figures right after a 300 ms sleep read higher (0.41–0.54 ms) because
 the powersave governor clocks down; that is not a renderer effect.
+
+## Measurement — hybrid core placement (`docs/benchmarks/m3/render-core-types.txt`)
+Warm full-frame render pinned: P-core 0.32 ms, E-core 0.45–0.47 ms, LP-E core 1.53 ms (≈ 5×).
+This explains the post-sleep "warm" slow-down in bench_render (the scheduler moved the process to
+an E-core) and part of the variance in the GUI latency tail. Candidate experiment E8: a
+utilisation-clamp hint (`sched_setattr` with `SCHED_FLAG_UTIL_CLAMP_MIN`) during output or input
+bursts, if permitted unprivileged, measured by output→commit p50/p99 and energy. Not started.
