@@ -92,9 +92,10 @@ const nt_cell *nt_term_history_row(const nt_term *t, size_t idx, uint16_t *len)
         if (len) *len = 0;
         return NULL;
     }
-    const nt_sbline *l = &t->sb.lines[(t->sb.head + idx) % t->sb.ncap];
-    if (len) *len = l->len;
-    return l->cells ? l->cells : none;
+    uint16_t l;
+    const nt_cell *c = nt_sb_line(&t->sb, idx, &l);
+    if (len) *len = l;
+    return c ? c : none;
 }
 
 const nt_unsupported *nt_term_unsupported(const nt_term *t) { return &t->unsup; }

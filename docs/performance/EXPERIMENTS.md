@@ -88,3 +88,24 @@ governor powersave). Profiles: callgrind instruction counts on the first 8 MB of
 - Next bottleneck: the compositor's configure latency for a new toplevel (GNOME Shell/Mutter);
   nt now waits on it in most runs. Remaining client-side work: Wayland registry roundtrip (0.1–13 ms,
   compositor-dependent) and the first render (≈ 3–6 ms at 1265×1538 device px).
+
+## E6 — circular scrollback arena with virtual positions — ACCEPTED
+- Bottleneck: per-line `malloc`/`free`/`memcpy` into cold memory on every scrolled line (≈ 14 %
+  of instructions on ascii, plus most D1 write misses); the budget did not count allocator overhead.
+- Change: one cell arena (ccap cells) and one index ring (nmax = max(1, B/256) entries), both
+  allocated at the first push; lines are addressed by monotonic virtual positions; a line that
+  would straddle the physical end starts at the next lap. Invariants and proof sketch:
+  `docs/verification/RESOURCE_MODEL.md`.
+- Verification: model-based invariant test `test_sb_model` (≈ 90 000 checked pushes, exact
+  content plus pairwise physical disjointness), mutation-tested (two seeded bugs both detected);
+  gcc/clang debug + ASan/UBSan; 60 s fuzz (969 k runs) clean.
+- Result (`ab-04-scrollback-arena.json`, 15 rounds): ascii 1.221 [1.180, 1.245], holdout 1.205
+  [1.176, 1.217], sgr 1.076 [1.060, 1.107], unicode 1.070 [1.063, 1.083]; scroll and mixed
+  +5.5 % / +4.1 % (significant, below the 5 % CI threshold). Absolute MiB/s in this run are about
+  half of earlier runs because of background desktop load (gnome-shell 49 % CPU, Firefox 33 %).
+  Interleaving keeps the ratios valid; absolute numbers from this run are not comparable to E1–E3.
+- Memory: 8 MiB budget, 32 MiB ascii flood: peak RSS (minus the 32 MiB input buffer) about
+  10.9 → 10.2 MiB. Adversarial 200 000 one-cell lines: 12.1 → 6.4 MiB (the old design exceeded its
+  budget in real memory by malloc overhead; the new one is bounded exactly).
+- Trade-off: at most B/256 lines are retained (32 768 for 8 MiB). Floods of very short lines keep
+  fewer lines than before; for lines averaging ≥ 15 cells, retention is limited by cells as before.

@@ -146,6 +146,64 @@ static void test_row_trim(void)
     CHECK(bad == 0);
 }
 
+/* Model-based test of the scrollback arena invariants (see nt_scrollback in internal.h). */
+static void test_sb_model(void)
+{
+    enum { MAXC = 70, HIST = 4096 };
+    static uint32_t pushed_id[HIST];
+    static uint16_t pushed_len[HIST];
+    uint64_t x = 0x243f6a8885a308d3u;
+    unsigned bad = 0, iters = 0;
+    static const size_t budgets[] = { 16, 40, 100, 256, 512, 1000, 1024, 4096, 6000, 65536 };
+    for (size_t bi = 0; bi < sizeof budgets / sizeof budgets[0]; bi++)
+        for (uint16_t cols = 1; cols <= MAXC; cols += 23) {
+            nt_term *t = nt_term_new(cols, 2, budgets[bi]);
+            if (!t) { bad++; continue; }
+            size_t npushed = 0; /* storable pushes recorded in the model */
+            nt_cell row[MAXC];
+            for (uint32_t id = 1; id <= 3000; id++) {
+                x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+                uint16_t len = (uint16_t)(x % (cols + 1u));
+                if (x % 5 == 0) len = 0;
+                memset(row, 0, sizeof row);
+                for (uint16_t k = 0; k < len; k++) row[k] = (nt_cell){ 'a' + k % 26, id, 0, 0, 0 };
+                nt_sb_push(t, row);
+                const nt_scrollback *sb = &t->sb;
+                bool storable = sb->lines && len <= sb->ccap;
+                if (storable) {
+                    pushed_id[npushed % HIST] = id;
+                    pushed_len[npushed % HIST] = len;
+                    npushed++;
+                }
+                iters++;
+                if (sb->used > sb->budget || sb->count > sb->nmax) bad++;
+                if (storable && sb->count == 0) bad++; /* newest storable line always kept */
+                if (sb->count > npushed || sb->count > HIST) { bad++; continue; }
+                if (sb->count && sb->tail - sb->lines[sb->head].start > sb->ccap) bad++;
+                for (size_t i = 0; i < sb->count; i++) { /* exact content of the newest count lines */
+                    size_t m = (npushed - sb->count + i) % HIST;
+                    uint16_t l;
+                    const nt_cell *c = nt_sb_line(sb, i, &l);
+                    if (l != pushed_len[m]) { bad++; continue; }
+                    for (uint16_t k = 0; k < l; k++)
+                        if (c[k].fg != pushed_id[m] || c[k].cp != (uint32_t)('a' + k % 26)) { bad++; break; }
+                }
+                if (id % 97 == 0) /* pairwise physical non-overlap of live lines */
+                    for (size_t i = 0; i < sb->count; i++)
+                        for (size_t j = i + 1; j < sb->count; j++) {
+                            const nt_sbline *a = &sb->lines[(sb->head + i) % sb->nmax];
+                            const nt_sbline *b = &sb->lines[(sb->head + j) % sb->nmax];
+                            if (!a->len || !b->len) continue;
+                            size_t pa = (size_t)(a->start % sb->ccap), pb = (size_t)(b->start % sb->ccap);
+                            if (pa + a->len > sb->ccap || pb + b->len > sb->ccap) bad++;
+                            if (pa < pb + b->len && pb < pa + a->len) bad++;
+                        }
+            }
+            nt_term_free(t);
+        }
+    CHECK(iters > 0 && bad == 0);
+}
+
 static void test_basic_wrap(void)
 {
     nt_term *t = mk(5, 3);
@@ -901,6 +959,7 @@ int main(void)
     test_wcwidth();
     test_wcwidth_exhaustive();
     test_row_trim();
+    test_sb_model();
     test_basic_wrap();
     test_autowrap_off();
     test_cursor_moves();

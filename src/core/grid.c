@@ -63,45 +63,6 @@ static bool cell_blank(const nt_cell *c)
            !(c->flags & NT_CELL_WRAPPED);
 }
 
-static void sb_evict_oldest(nt_scrollback *sb)
-{
-    nt_sbline *l = &sb->lines[sb->head];
-    sb->used -= (size_t)l->cap * sizeof(nt_cell);
-    free(l->cells);
-    l->cells = NULL;
-    l->len = l->cap = 0;
-    sb->head = (sb->head + 1) % sb->ncap;
-    sb->count--;
-}
-
-static bool sb_grow(nt_scrollback *sb, size_t cost)
-{
-    size_t newcap = sb->ncap ? sb->ncap * 2 : 16;
-    size_t maxcap = sb->budget / sizeof(nt_sbline);
-    if (newcap > maxcap) newcap = maxcap;
-    if (newcap <= sb->ncap) return false;
-    size_t extra = (newcap - sb->ncap) * sizeof(nt_sbline);
-    if (sb->used + extra + cost > sb->budget) return false;
-    nt_sbline *n = calloc(newcap, sizeof *n);
-    if (!n) return false;
-    for (size_t i = 0; i < sb->count; i++) n[i] = sb->lines[(sb->head + i) % sb->ncap];
-    free(sb->lines);
-    sb->lines = n;
-    sb->head = 0;
-    sb->ncap = newcap;
-    sb->used += extra;
-    return true;
-}
-
-void nt_sb_clear(nt_scrollback *sb)
-{
-    for (size_t i = 0; i < sb->count; i++) free(sb->lines[(sb->head + i) % sb->ncap].cells);
-    free(sb->lines);
-    sb->lines = NULL;
-    sb->head = sb->count = sb->ncap = 0;
-    sb->used = 0;
-}
-
 /* Length of row[0..n) without trailing blank cells. An all-zero cell is blank (nt_cell has no
  * padding: 4+4+4+2+2 bytes), so runs of cleared cells are skipped four at a time with word ORs
  * before the exact per-cell test. Equivalent to the per-cell loop (differential test in test_core). */
@@ -118,29 +79,77 @@ size_t nt_row_trim(const nt_cell *row, size_t n)
     return n;
 }
 
+/* Index share: one entry per 256 budget bytes (the arena then fills before the index when lines
+ * average >= 15 cells). At least one entry. */
+static bool sb_setup(nt_scrollback *sb)
+{
+    if (sb->lines) return true;
+    size_t nmax = sb->budget / 256u;
+    if (nmax == 0) nmax = 1;
+    if (sb->budget < nmax * sizeof(nt_sbline)) return false; /* budget < 16 bytes */
+    size_t ccap = (sb->budget - nmax * sizeof(nt_sbline)) / sizeof(nt_cell);
+    nt_sbline *lines = malloc(nmax * sizeof *lines);
+    nt_cell *cells = ccap ? malloc(ccap * sizeof *cells) : NULL;
+    if (!lines || (ccap && !cells)) {
+        free(lines);
+        free(cells);
+        return false;
+    }
+    sb->lines = lines;
+    sb->cells = cells;
+    sb->nmax = nmax;
+    sb->ccap = ccap;
+    sb->head = sb->count = 0;
+    sb->tail = 0;
+    sb->used = ccap * sizeof(nt_cell) + nmax * sizeof(nt_sbline);
+    return true;
+}
+
+static void sb_evict_oldest(nt_scrollback *sb)
+{
+    sb->head = sb->head + 1 == sb->nmax ? 0 : sb->head + 1;
+    sb->count--;
+}
+
+void nt_sb_clear(nt_scrollback *sb)
+{
+    free(sb->lines);
+    free(sb->cells);
+    sb->lines = NULL;
+    sb->cells = NULL;
+    sb->ccap = sb->nmax = sb->head = sb->count = 0;
+    sb->tail = 0;
+    sb->used = 0;
+}
+
+const nt_cell *nt_sb_line(const nt_scrollback *sb, size_t idx, uint16_t *len)
+{
+    const nt_sbline *l = &sb->lines[(sb->head + idx) % sb->nmax];
+    *len = l->len;
+    return l->len ? sb->cells + l->start % sb->ccap : NULL;
+}
+
+/* O(len) copy + amortised O(1) eviction; no allocation after the first call. */
 void nt_sb_push(nt_term *t, const nt_cell *row)
 {
     nt_scrollback *sb = &t->sb;
-    if (sb->budget == 0) return;
+    if (sb->budget == 0 || !sb_setup(sb)) return;
     size_t len = nt_row_trim(row, t->cols);
-    size_t cost = len * sizeof(nt_cell);
-    if (sb->count == sb->ncap && !sb_grow(sb, cost)) {
-        if (sb->count == 0) return;
-        sb_evict_oldest(sb);
+    if (len > sb->ccap) return; /* longer than the whole arena (tiny budgets only): not kept */
+    if (sb->count == sb->nmax) sb_evict_oldest(sb);
+    uint64_t start = sb->tail;
+    if (len) {
+        size_t phys = (size_t)(start % sb->ccap);
+        if (phys + len > sb->ccap) start += sb->ccap - phys; /* skip the tail of this lap */
     }
-    while (sb->used + cost > sb->budget && sb->count > 0) sb_evict_oldest(sb);
-    if (sb->used + cost > sb->budget) return;
-    nt_cell *copy = NULL;
-    if (len > 0) {
-        copy = malloc(cost);
-        if (!copy) return;
-        memcpy(copy, row, cost);
-    }
-    nt_sbline *l = &sb->lines[(sb->head + sb->count) % sb->ncap];
-    l->cells = copy;
-    l->len = l->cap = (uint16_t)len;
+    uint64_t end = start + len;
+    while (sb->count > 0 && end - sb->lines[sb->head].start > sb->ccap) sb_evict_oldest(sb);
+    if (len) memcpy(sb->cells + start % sb->ccap, row, len * sizeof(nt_cell));
+    size_t slot = sb->head + sb->count;
+    if (slot >= sb->nmax) slot -= sb->nmax;
+    sb->lines[slot] = (nt_sbline){ start, (uint16_t)len };
     sb->count++;
-    sb->used += cost;
+    sb->tail = end;
 }
 
 /* ---- erase / blank helpers ---- */

@@ -14,15 +14,25 @@ typedef struct nt_grid {
     nt_cell **rows; /* row-pointer ring: rotated on scroll, no cell copying */
 } nt_grid;
 
+/* Scrollback: one circular cell arena + one index ring, both allocated once (first push).
+ * Positions are virtual (monotonic uint64 cell counters); physical offset = pos % ccap. A line
+ * never straddles the physical end: if it would, its start skips to the next lap.
+ * Invariants (checked by test_sb_model): count <= nmax; the live lines are lines[head..head+count)
+ * in age order with non-decreasing starts; for every live line L, start(L) + len(L) <= tail and
+ * tail - start(oldest) <= ccap, hence live lines never overlap physically;
+ * used = ccap*sizeof(nt_cell) + nmax*sizeof(nt_sbline) <= budget (exact, constant after setup). */
 typedef struct nt_sbline {
-    nt_cell *cells;
-    uint16_t len, cap;
+    uint64_t start; /* virtual cell position */
+    uint16_t len;   /* cells; 0 = blank line */
 } nt_sbline;
 
 typedef struct nt_scrollback {
-    nt_sbline *lines; /* ring */
-    size_t head, count, ncap;
-    size_t budget, used; /* used = cell bytes (cap*sizeof) + ncap*sizeof(nt_sbline) */
+    nt_cell *cells;    /* arena, ccap cells */
+    nt_sbline *lines;  /* index ring, nmax entries */
+    size_t ccap, nmax;
+    size_t head, count;
+    uint64_t tail;     /* virtual end of the newest line */
+    size_t budget, used;
 } nt_scrollback;
 
 typedef struct nt_saved {
@@ -115,6 +125,7 @@ void nt_grid_mark_all_dirty(nt_term *t);
 void nt_sb_push(nt_term *t, const nt_cell *row);
 size_t nt_row_trim(const nt_cell *row, size_t n); /* length without trailing blank cells */
 void nt_sb_clear(nt_scrollback *sb);
+const nt_cell *nt_sb_line(const nt_scrollback *sb, size_t idx, uint16_t *len); /* idx < count */
 int nt_grid_resize(nt_term *t, uint16_t cols, uint16_t rows);
 void nt_tabs_reset(nt_term *t);
 

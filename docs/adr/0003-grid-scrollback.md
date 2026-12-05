@@ -15,3 +15,9 @@ Status: Proposed (M0) — awaiting owner approval
 
 ## Verification
 Unit tests for scroll regions, wide-char overwrite, wrap/autowrap edge (pending-wrap state), alt-screen swap, resize, scrollback eviction under budget; ASan/UBSan; memory measured with `smaps_rollup` during a fixed flood workload.
+
+## Amendment (M3, 2026-12-05): scrollback storage
+Per-line heap allocations were replaced by one circular cell arena plus one index ring, both
+sized from the byte budget at the first push (E6 in docs/performance/EXPERIMENTS.md). Same
+byte-budget semantics, now exact including allocator overhead; retention is capped at B/256
+lines. Invariants: docs/verification/RESOURCE_MODEL.md.
