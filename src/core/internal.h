@@ -30,6 +30,7 @@ typedef struct nt_saved {
     uint32_t fg, bg;
     uint16_t attrs;
     bool wrap, origin;
+    uint8_t g[2], gl; /* charsets (DECSC saves them) */
 } nt_saved;
 
 enum { PS_GROUND, PS_ESC, PS_ESC_INTER, PS_CSI_ENTRY, PS_CSI_PARAM, PS_CSI_INTER, PS_CSI_IGNORE,
@@ -68,6 +69,8 @@ struct nt_term {
     uint16_t top, bot; /* scroll region, inclusive */
     uint32_t pen_fg, pen_bg;
     uint16_t pen_attrs;
+    uint8_t g[2];  /* G0/G1 designation: 0 ASCII, 1 DEC special graphics */
+    uint8_t gl;    /* active set: 0 = G0 (SI), 1 = G1 (SO) */
     uint32_t modes;
     uint8_t cursor_style;
     bool cursor_blink;
@@ -99,6 +102,7 @@ int nt_grid_alloc(nt_grid *g, uint16_t cols, uint16_t rows);
 void nt_grid_free(nt_grid *g);
 void nt_grid_print_ascii(nt_term *t, const uint8_t *s, size_t n);
 void nt_grid_print(nt_term *t, uint32_t cp);
+uint32_t nt_dec_graphics(uint8_t c); /* DEC special graphics -> Unicode (identity outside 0x5f..0x7e) */
 void nt_grid_linefeed(nt_term *t);   /* IND */
 void nt_grid_reverse_index(nt_term *t);
 void nt_grid_scroll_up(nt_term *t, uint16_t top, uint16_t bot, uint16_t n, bool to_history);

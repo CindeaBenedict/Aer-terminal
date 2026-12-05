@@ -5,8 +5,8 @@
  * the numeric mode id. No title/clipboard/colour/font query is ever answered.
  *
  * Recognised but unimplemented sequences are counted/recorded via nt_note_unsupported(); they
- * never change terminal state. Known unsupported in M1: charset designation other than ASCII
- * (ESC ( 0 line drawing!), SO/SI, DECALN, DECSTR, mouse modes, 2026, OSC other than 0/1/2, DCS,
+ * never change terminal state. Known unsupported in M1: charsets other than ASCII and DEC
+ * special graphics, DECALN, DECSTR, mouse modes, 2026, OSC other than 0/1/2, DCS,
  * SGR 53/58 etc., ANSI modes other than 4/20, DECSLRM/left-right margins, DECXCPR. */
 #include <stdio.h>
 #include <string.h>
@@ -63,6 +63,9 @@ static void cursor_save(nt_term *t, int slot)
     s->attrs = t->pen_attrs;
     s->wrap = t->pending_wrap;
     s->origin = (t->modes & NT_MODE_ORIGIN) != 0;
+    s->g[0] = t->g[0];
+    s->g[1] = t->g[1];
+    s->gl = t->gl;
 }
 
 static void cursor_restore(nt_term *t, int slot)
@@ -76,6 +79,9 @@ static void cursor_restore(nt_term *t, int slot)
     t->pending_wrap = s->wrap;
     if (s->origin) t->modes |= NT_MODE_ORIGIN;
     else t->modes &= ~(uint32_t)NT_MODE_ORIGIN;
+    t->g[0] = s->g[0];
+    t->g[1] = s->g[1];
+    t->gl = s->gl;
 }
 
 static void tab_forward(nt_term *t, unsigned n)
@@ -114,6 +120,7 @@ void nt_reset_state(nt_term *t)
     t->modes = NT_MODE_AUTOWRAP | NT_MODE_CURSOR_VISIBLE;
     t->cursor_style = NT_CURSOR_BLOCK;
     t->cursor_blink = false;
+    t->g[0] = t->g[1] = t->gl = 0;
     t->top = 0;
     t->bot = (uint16_t)(t->rows - 1);
     memset(t->saved, 0, sizeof t->saved);
@@ -147,8 +154,8 @@ void nt_do_execute(nt_term *t, uint8_t c)
         t->cx = 0;
         t->pending_wrap = false;
         break;
-    case 0x0e:
-    case 0x0f: nt_note_unsupported(t, 'E', 0, 0, c, 0); break;
+    case 0x0e: t->gl = 1; break; /* SO: invoke G1 */
+    case 0x0f: t->gl = 0; break; /* SI: invoke G0 */
     default: break; /* NUL, ENQ, etc. ignored */
     }
 }
@@ -174,8 +181,9 @@ void nt_do_esc(nt_term *t, uint8_t inter0, uint8_t ninter, uint8_t final)
         case '\\': return; /* ST without open string */
         default: break;
         }
-    } else if (ninter == 1 && (inter0 == '(' || inter0 == ')') && final == 'B') {
-        return; /* designate ASCII: the only charset we have */
+    } else if (ninter == 1 && (inter0 == '(' || inter0 == ')') && (final == 'B' || final == '0')) {
+        t->g[inter0 == ')'] = final == '0'; /* designate ASCII or DEC special graphics */
+        return;
     }
     nt_note_unsupported(t, 'E', 0, inter0, final, 0);
 }

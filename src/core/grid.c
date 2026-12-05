@@ -301,8 +301,22 @@ void nt_grid_print(nt_term *t, uint32_t cp)
     }
 }
 
+uint32_t nt_dec_graphics(uint8_t c)
+{
+    static const uint16_t map[32] = {
+        0x00a0, 0x25c6, 0x2592, 0x2409, 0x240c, 0x240d, 0x240a, 0x00b0, 0x00b1, 0x2424, 0x240b,
+        0x2518, 0x2510, 0x250c, 0x2514, 0x253c, 0x23ba, 0x23bb, 0x2500, 0x23bc, 0x23bd, 0x251c,
+        0x2524, 0x2534, 0x252c, 0x2502, 0x2264, 0x2265, 0x03c0, 0x2260, 0x00a3, 0x00b7,
+    };
+    return c >= 0x5f && c <= 0x7e ? map[c - 0x5f] : c;
+}
+
 void nt_grid_print_ascii(nt_term *t, const uint8_t *s, size_t n)
 {
+    if (t->g[t->gl]) { /* DEC special graphics active: translate (rare, slow path is fine) */
+        for (size_t i = 0; i < n; i++) nt_grid_print(t, nt_dec_graphics(s[i]));
+        return;
+    }
     while (n) {
         if (t->pending_wrap || (t->modes & NT_MODE_INSERT)) {
             nt_grid_print(t, *s++);

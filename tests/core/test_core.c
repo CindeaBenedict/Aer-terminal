@@ -808,8 +808,24 @@ static void test_split_exact_utf8_and_osc(void)
     }
 }
 
+static void test_dec_graphics(void)
+{
+    nt_term *t = mk(10, 3);
+    feed(t, "\x1b(0lqk\x1b(Bq");          /* G0 = DEC graphics, then back to ASCII */
+    CHECK(cp(t, 0, 0) == 0x250c && cp(t, 1, 0) == 0x2500 && cp(t, 2, 0) == 0x2510);
+    CHECK(cp(t, 3, 0) == 'q');
+    feed(t, "\r\n\x1b)0a\x0ex\x0fx");     /* G1 = graphics via SO/SI */
+    CHECK(cp(t, 0, 1) == 'a' && cp(t, 1, 1) == 0x2502 && cp(t, 2, 1) == 'x');
+    feed(t, "\x1b(0\x1b" "7\x1b(B\x1b" "8j");  /* DECSC/DECRC keep the charset */
+    CHECK(cp(t, 3, 1) == 0x2518);
+    feed(t, "\x1b" "cj");                   /* RIS resets to ASCII */
+    CHECK(cp(t, 0, 0) == 'j');
+    nt_term_free(t);
+}
+
 int main(void)
 {
+    test_dec_graphics();
     test_wcwidth();
     test_basic_wrap();
     test_autowrap_off();
