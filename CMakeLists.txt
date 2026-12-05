@@ -27,5 +27,6 @@ enable_testing()
 add_subdirectory(src/core)
 # Settings schema/config file, PTY, event loop + front-ends.
 add_subdirectory(src/config)
+add_subdirectory(src/render)
 add_subdirectory(src/pty)
 add_subdirectory(src/app)
