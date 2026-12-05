@@ -530,7 +530,7 @@ void nt_do_csi(nt_term *t, uint8_t f)
     } else if (p->ninter == 1 && p->inter[0] == ' ' && p->priv == 0 && f == 'q') {
         if (p0 <= 6) {
             t->cursor_blink = (p0 <= 1) || (p0 % 2 == 1);
-            t->cursor_style = p0 == 0 ? (uint8_t)NT_CURSOR_BLOCK : (uint8_t)((p0 - 1) / 2);
+            t->cursor_style = (uint8_t)(p0 == 0 ? NT_CURSOR_BLOCK : (p0 - 1) / 2);
         } else {
             nt_note_unsupported(t, 'C', 0, ' ', f, p0);
         }

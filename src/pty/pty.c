@@ -35,6 +35,9 @@ static void child_exec(const char *slave_name, const char *const *argv, const ch
     if (ioctl(s, TIOCSCTTY, 0) < 0) _exit(127);
     if (dup2(s, 0) < 0 || dup2(s, 1) < 0 || dup2(s, 2) < 0) _exit(127);
     if (s > 2) close(s);
+    /* Do not leak descriptors we inherited (from a launcher, IDE or test runner) to the shell. */
+    if (close_range(3, ~0u, 0) < 0)
+        for (int fd = 3; fd < 1024; fd++) close(fd);
     if (cwd && chdir(cwd) < 0) { /* keep inherited cwd */ }
 
     setenv("TERM", term, 1);
