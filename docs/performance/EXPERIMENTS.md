@@ -124,3 +124,12 @@ governor powersave). Profiles: callgrind instruction counts on the first 8 MB of
   (desktop load), so this means no detected regression, not a measured zero.
 - Known limits: no shaping, so stacked marks overlap and spacing marks (Mc, such as Devanagari
   vowel sign I) are not reordered; ZWJ emoji sequences render as separate emoji.
+
+## Measurement — renderer cost (`bench_render`, `docs/benchmarks/m3/render-baseline.txt`)
+100×30 cells, monospace 11 pt at scale 1.25 (1100×750 px canvas), full redraw of every row:
+warm 0.27–0.30 ms per frame (ascii/sgr/unicode). Cold first frame (empty glyph cache):
+4.2 ms ascii, 5.3 ms sgr, **23.2 ms unicode**: the first CJK/emoji glyph runs fontconfig
+fallback sorting (`FcFontSort`) and opens fallback faces synchronously, a one-time output-latency
+spike. Next candidate (E7): prepare the fallback set on the background thread that already runs
+after startup, so the first wide/emoji glyph does not pay fontconfig. Blend SIMD is not a
+priority: the whole warm frame is about 0.3 ms.

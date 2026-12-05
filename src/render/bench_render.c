@@ -1,0 +1,59 @@
+/* bench_render FILE [FRAMES] [SCALE]: fill a 100x30 terminal with the first 64 KiB of FILE, then
+ * render every row FRAMES times into a canvas sized like the GUI's grid (font "monospace" 11 pt
+ * at SCALE, default 1.25). Prints the cold first frame (empty glyph cache) and warm frame times. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include "font.h"
+#include "nt/render.h"
+#include "nt/term.h"
+#include "nt/theme.h"
+
+static double now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+static size_t marks(void *ctx, const nt_cell *c, uint32_t *out, size_t cap) { return nt_term_marks(ctx, c, out, cap); }
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) { fprintf(stderr, "usage: bench_render FILE [FRAMES] [SCALE]\n"); return 2; }
+    int frames = argc > 2 ? atoi(argv[2]) : 500;
+    double scale = argc > 3 ? atof(argv[3]) : 1.25;
+    FILE *f = fopen(argv[1], "rb");
+    if (!f) { perror("open"); return 1; }
+    static uint8_t buf[65536];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    nt_term *t = nt_term_new(100, 30, 1u << 20);
+    nt_font *font = nt_font_open("monospace", 11, scale);
+    if (!t || !font || frames < 1) return 1;
+    nt_term_feed(t, buf, n);
+    const nt_metrics *m = nt_font_metrics(font);
+    nt_canvas cv = { NULL, 100 * m->cw, 30 * m->ch, 100 * m->cw };
+    cv.px = calloc((size_t)cv.w * (size_t)cv.h, sizeof *cv.px);
+    nt_palette pal;
+    nt_palette_init(&pal, NT_THEME_DARK);
+    if (!cv.px) return 1;
+    nt_render_ctx rc = { &cv, m, &pal, 0, 0, 255, nt_font_glyph, font, marks, t };
+    nt_cursor cur = nt_term_get_cursor(t);
+    double a = now_ms();
+    for (uint16_t y = 0; y < 30; y++) nt_render_row(&rc, y, nt_term_row(t, y), 100, NULL, 0, -1, cur, true);
+    double cold = now_ms() - a;
+    a = now_ms();
+    for (int i = 0; i < frames; i++)
+        for (uint16_t y = 0; y < 30; y++) nt_render_row(&rc, y, nt_term_row(t, y), 100, NULL, 0, -1, cur, true);
+    double warm = (now_ms() - a) / frames;
+    uint64_t sum = 0;
+    for (size_t i = 0; i < (size_t)cv.w * (size_t)cv.h; i++) sum = sum * 31u + cv.px[i];
+    printf("canvas=%dx%d cold_ms=%.3f warm_ms_per_frame=%.4f checksum=%016llx\n", cv.w, cv.h, cold, warm,
+           (unsigned long long)sum);
+    free(cv.px);
+    nt_font_close(font);
+    nt_term_free(t);
+    return 0;
+}

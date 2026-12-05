@@ -13,3 +13,8 @@ add_test(NAME input COMMAND test_input)
 
 add_test(NAME headless_echo COMMAND ${CMAKE_COMMAND} -DNT=$<TARGET_FILE:nt>
   -P ${PROJECT_SOURCE_DIR}/tests/app/headless.cmake)
+
+# Renderer benchmark (not a test): bench_render FILE [FRAMES] [SCALE].
+add_executable(bench_render ${PROJECT_SOURCE_DIR}/src/render/bench_render.c)
+target_include_directories(bench_render PRIVATE ${PROJECT_SOURCE_DIR}/src/font)
+target_link_libraries(bench_render PRIVATE nt_core nt_render nt_font nt_warnings)

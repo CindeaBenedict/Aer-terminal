@@ -1,0 +1,3 @@
+ascii: canvas=1100x750 cold_ms=3.813 warm_ms_per_frame=0.2761 checksum=1d832465ad9831bb
+sgr: canvas=1100x750 cold_ms=6.043 warm_ms_per_frame=0.2735 checksum=853869599c0244c7
+unicode: canvas=1100x750 cold_ms=26.117 warm_ms_per_frame=0.2978 checksum=b8e6a704ced2fced
