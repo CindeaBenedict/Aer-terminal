@@ -153,6 +153,34 @@ void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
         case PS_CSI_PARAM:
         case PS_CSI_INTER:
         case PS_CSI_IGNORE:
+            if ((p->state == PS_CSI_PARAM || p->state == PS_CSI_ENTRY) &&
+                ((unsigned)(c - '0') <= 9u || c == ';')) {
+                /* Fast path for digits and ';' (the bulk of SGR parameters); identical semantics
+                 * to the general branches below, with the accumulator kept in a register. */
+                uint32_t cur = p->cur;
+                bool have = p->have_cur;
+                for (;;) {
+                    if ((unsigned)(c - '0') <= 9u) {
+                        cur = cur * 10u + (uint32_t)(c - '0');
+                        if (cur > 65535u) cur = 65535u;
+                        have = true;
+                    } else if (c == ';') {
+                        p->cur = cur;
+                        param_push(p);
+                        p->cur_sub = false;
+                        cur = 0;
+                        have = false;
+                    } else {
+                        break;
+                    }
+                    if (++i == n) break;
+                    c = s[i];
+                }
+                p->cur = cur;
+                p->have_cur = have;
+                p->state = PS_CSI_PARAM;
+                break;
+            }
             if (c < 0x20) {
                 c0(t, c);
                 i++;

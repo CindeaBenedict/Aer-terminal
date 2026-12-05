@@ -157,3 +157,12 @@ latency only; compositor and display scan-out are not included. Collecting it ne
 and store stderr in `docs/benchmarks/m3/key-latency.txt`. The bound we can derive meanwhile
 from what is measured is key handling (µs, synchronous PTY write) + echo + output→commit
 (p50 ≈ 1.0 ms, p95 ≈ 1.5 ms, p99 frame-callback bound).
+
+## E7 — CSI parameter fast path — ACCEPTED
+Callgrind (sgr, 4 MiB): parser 64 % of instructions, per-byte state dispatch on parameter digits.
+Change: a tight loop over digits and ';' in CSI_ENTRY/PARAM with the accumulator in a register;
+same semantics (clamp at 65535, param_push on ';'). Verification: split-at-every-byte equivalence
+test and all core tests pass under gcc/clang ASan/UBSan. A/B (`ab-07-csi-fastpath.json`, 11 rounds;
+the base is the F1 build, without the review fixes, which do not touch the parser): sgr **+12.1 %
+[1.104, 1.143]**, p = 0.001; ascii and holdout show no change. Fuzzing this change is still
+pending (session ended).
