@@ -41,6 +41,13 @@ nt has no shaping yet (M2).
   (`docs/benchmarks/m3/startup-ab-0{1,2}-*.json`). Competitor first-frame times are not
   observable without compositor tracing; a re-run of the M1 comparison is pending.
 
+## Idle cost (`tools/bench/idle.sh`, raw `docs/benchmarks/m3/idle.txt`)
+Steady idle (child `sleep`, 16 s settle past both cursor-blink stop timeouts, 30 s window,
+counters summed over all threads): **nt 0 CPU ticks, 0 wakeups; kitty 0 ticks, 0 wakeups: tie.**
+While the cursor blinks (first 10 s after activity in nt, 15 s in kitty) both wake per blink
+toggle; focus at launch is not controllable on GNOME (focus-stealing prevention), so the blink phase
+is not compared.
+
 ## Open competitive gaps
 - No data against the most relevant fast terminals (foot, Alacritty, Ghostty, st). Superiority
   over them is **unknown**, not established.

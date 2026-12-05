@@ -1,0 +1,9 @@
+# steady idle (settle 16 s, 30 s window, all threads)
+nt pid=85773 seconds=30 cpu_ticks=0 (HZ=100) cpu_pct=0 wakeups=0 wakeups_per_s=0
+kitty pid=85835 seconds=30 cpu_ticks=0 (HZ=100) cpu_pct=0 wakeups=0 wakeups_per_s=0
+# early phase (settle 3 s, 10 s window) - focus state not controlled, not used for claims
+nt pid=85922 seconds=10 cpu_ticks=0 (HZ=100) cpu_pct=0 wakeups=0 wakeups_per_s=0
+kitty pid=85960 seconds=10 cpu_ticks=2 (HZ=100) cpu_pct=.200 wakeups=83 wakeups_per_s=8.30
+# earlier run, main-thread-only counters, settle 5 s (superseded method)
+nt pid=85191 seconds=30 cpu_ticks=0 (HZ=100) cpu_pct=0 wakeups=78 wakeups_per_s=2.60
+kitty pid=85239 seconds=30 cpu_ticks=6 (HZ=100) cpu_pct=.200 wakeups=342 wakeups_per_s=11.40
