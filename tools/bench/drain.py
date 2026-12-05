@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""In-window output throughput: time for `cat W` to drain inside each terminal, measured by the
+child shell (wall clock around cat; the terminal must consume the PTY for cat to finish).
+Usage: python3 -I tools/bench/drain.py OUT.json NT_BIN WORKLOAD... [--runs N] [--terms nt,kitty]
+
+Matched settings: 100x30 cells, font family "monospace" at 11 pt, scrollback ~ 8 MiB
+(kitty: scrollback_lines 10000; nt: 8 MiB byte budget), no user config for kitty (--config NONE).
+Rounds interleave terminals in random order. A cat drain time is a lower bound on processing;
+terminals that coalesce rendering (all tested ones do) may render fewer intermediate frames."""
+import json
+import os
+import random
+import statistics as st
+import subprocess
+import sys
+import tempfile
+import time
+
+args = sys.argv[1:]
+runs, terms = 10, ["nt", "kitty"]
+if "--runs" in args:
+    i = args.index("--runs"); runs = int(args[i + 1]); del args[i:i + 2]
+if "--terms" in args:
+    i = args.index("--terms"); terms = args[i + 1].split(","); del args[i:i + 2]
+out, nt, workloads = args[0], args[1], args[2:]
+rng = random.Random(11)
+
+
+def argv(term, script):
+    cmd = ["sh", "-c", script]
+    if term == "nt":
+        return [nt, "-e", *cmd]
+    if term == "kitty":
+        return ["kitty", "--config", "NONE", "-o", "font_family=monospace", "-o", "font_size=11",
+                "-o", "initial_window_width=100c", "-o", "initial_window_height=30c",
+                "-o", "remember_window_size=no", "-o", "scrollback_lines=10000",
+                "-o", "confirm_os_window_close=0", *cmd]
+    raise SystemExit(f"unknown terminal {term}")
+
+
+def once(term, w):
+    with tempfile.NamedTemporaryFile(delete=False) as tf:
+        res = tf.name
+    script = f't0=$(date +%s%N); cat "{w}"; t1=$(date +%s%N); echo $((t1-t0)) > "{res}"'
+    p = subprocess.Popen(argv(term, script), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p.wait(timeout=300)
+    try:
+        ns = int(open(res).read().strip())
+    finally:
+        os.unlink(res)
+    return ns / 1e6
+
+
+rep = {"runs": runs, "terms": terms, "results": {}}
+for w in workloads:
+    size = os.path.getsize(w)
+    name = os.path.basename(w)
+    data = {t: [] for t in terms}
+    for t in terms:
+        once(t, w)  # warm-up
+    for _ in range(runs):
+        order = terms[:]
+        rng.shuffle(order)
+        for t in order:
+            data[t].append(once(t, w))
+            time.sleep(0.3)
+    rep["results"][name] = {"bytes": size, "ms": data}
+    for t in terms:
+        ms = data[t]
+        print(f"{name:8} {t:6} median {st.median(ms):8.1f} ms  ({size / 1048576 / (st.median(ms) / 1000):6.1f} MiB/s)"
+              f"  min {min(ms):8.1f}  max {max(ms):8.1f}  sd {st.stdev(ms):6.1f}")
+json.dump(rep, open(out, "w"), indent=1)

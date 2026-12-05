@@ -93,6 +93,7 @@ static double now_ms(void)
 /* NT_TRACE_STARTUP: phase timestamps (ms since nt_gui_main entry) on stderr. */
 static int trace_on = -1;
 static double trace_t0;
+static struct { double render_ms, pump_ms; unsigned frames, full; size_t bytes; } stats;
 static void trace(const char *what)
 {
     if (trace_on < 0) {
@@ -365,9 +366,19 @@ static void draw_titlebar(gui *g, nt_canvas *cv)
     draw_text(g, cv, tx, (h - m->ch) / 2 + m->ascent, g->title, fg, avail);
 }
 
+static void render_frame(gui *g);
 static void render(gui *g)
 {
     if (!g->configured || !g->font || !g->session_started || nt_win_frame_pending(g->win)) return;
+    if (trace_on <= 0) { render_frame(g); return; }
+    double t = now_ms();
+    render_frame(g);
+    stats.render_ms += now_ms() - t;
+    stats.frames++;
+}
+
+static void render_frame(gui *g)
+{
     g->want_draw = false;
     uint64_t last;
     nt_canvas *cv = nt_win_begin(g->win, &last);
@@ -483,7 +494,10 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
     if (ev & EPOLLOUT) nt_pty_flush(&g->s.pty);
     if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR)) {
         bool more;
-        if (nt_session_pump(&g->s, &more)) { after_output(g); activity(g); }
+        double t = trace_on > 0 ? now_ms() : 0;
+        size_t got = nt_session_pump(&g->s, &more);
+        if (got) { after_output(g); activity(g); }
+        if (trace_on > 0) { stats.pump_ms += now_ms() - t; stats.bytes += got; }
     }
     if (g->s.eof) nt_loop_del(&g->loop, g->s.pty.master);
     else nt_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | (nt_pty_pending(&g->s.pty) ? EPOLLOUT : 0u));
@@ -845,6 +859,9 @@ int nt_gui_main(const char *const *cmd)
         if (g->s.eof && g->s.exited) break;
     }
 
+    if (trace_on > 0)
+        fprintf(stderr, "nt: stats frames=%u render_ms=%.2f pump_ms=%.2f bytes=%zu\n", stats.frames,
+                stats.render_ms, stats.pump_ms, stats.bytes);
     int st = g->s.pty.exit_status;
     bool exited = g->s.exited;
     nt_session_stop(&g->s); /* SIGHUP to the shell if still running */

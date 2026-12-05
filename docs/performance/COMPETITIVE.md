@@ -1,0 +1,47 @@
+# Competitive results database
+
+Every row cites raw data. Machine: Core Ultra 9 285H (6P+8E+2LPE), governor powersave, GNOME
+Shell 50.1 Wayland, scale 1.25, 30 GiB RAM, Ubuntu 26.04 (`docs/benchmarks/m3/env.txt`).
+A metric is "won" only with non-overlapping 95 % CIs or Holm-significant tests; anything else is
+reported as a tie or loss. No row is a general "fastest" claim.
+
+## Competitors
+| Terminal | Version | Status | Config used |
+|---|---|---|---|
+| kitty | 0.45.0 (distro package) | measured | `--config NONE` + overrides listed per test (no user config) |
+| GNOME Terminal | 3.58 | startup/PSS only (M1) | defaults |
+| Ptyxis | 50.1 | startup/PSS only (M1) | defaults |
+| foot, Alacritty, Ghostty, st, WezTerm, zt, xterm | — | **not measured**: not installed; building them needs meson / cargo / zig / pixman / X11 / EGL dev packages, which require owner approval (STATUS blockers) | — |
+
+## In-window output throughput (`tools/bench/drain.py`, 2026-12-05)
+Child-side wall time of `cat W` (32 MiB, suite v1) inside the terminal; 7 interleaved rounds +
+1 warm-up. Both 100×30 cells, family `monospace` 11 pt, scrollback ≈ 8 MiB (nt: 8 MiB budget;
+kitty: `scrollback_lines=10000`). nt build at commit after E5, Release clang.
+Raw: `docs/benchmarks/m3/drain-nt-vs-kitty-32mib.json`.
+
+| Workload | nt median | kitty median | time ratio nt/kitty [95 % CI] | Result |
+|---|---|---|---|---|
+| ascii | 333.7 ms (95.9 MiB/s) | 575.6 ms (55.6 MiB/s) | 0.580 [0.513, 0.621] | nt faster |
+| sgr | 280.0 ms (114.3 MiB/s) | 483.3 ms (66.2 MiB/s) | 0.579 [0.535, 0.626] | nt faster |
+| unicode | 364.6 ms (87.8 MiB/s) | 641.1 ms (49.9 MiB/s) | 0.569 [0.525, 0.619] | nt faster |
+| scroll | 253.8 ms (126.1 MiB/s) | 465.3 ms (68.8 MiB/s) | 0.545 [0.504, 0.564] | nt faster |
+
+All 7 nt runs beat all 7 kitty runs in every workload (exact Mann-Whitney p ≈ 0.0006 each,
+Holm-significant across 4). Caveats: kitty renders on the GPU with default repaint/input delays;
+nt renders on the CPU. A drain time measures how fast the terminal consumes output, not how many
+intermediate frames it shows (both coalesce). Not equal features: kitty has ligatures/shaping;
+nt has no shaping yet (M2).
+
+## Startup and idle memory
+- M1 (`docs/benchmarks/m1/RESULTS.md`): launch → command executed: nt 31.5 ms, Ptyxis 147 ms,
+  GNOME Terminal 606 ms, kitty 612 ms (p50). Idle PSS: nt 6.6 MiB (≈ 2.9 MiB excluding the
+  window's shared-memory buffer, which is shared with the compositor), GNOME Terminal 32 MiB,
+  kitty 73 MiB (GPU memory not included), Ptyxis 84 MiB.
+- M3 (E4+E5): nt launch → first committed frame 45.2 → 18.7 ms median
+  (`docs/benchmarks/m3/startup-ab-0{1,2}-*.json`). Competitor first-frame times are not
+  observable without compositor tracing; a re-run of the M1 comparison is pending.
+
+## Open competitive gaps
+- No data against the most relevant fast terminals (foot, Alacritty, Ghostty, st). Superiority
+  over them is **unknown**, not established.
+- Input latency (internal and end-to-end) not yet measured for any terminal.
