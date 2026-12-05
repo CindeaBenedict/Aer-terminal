@@ -48,6 +48,19 @@ nt has no shaping yet (M2); the first `unicode` row above predates nt's combinin
   (`docs/benchmarks/m3/startup-ab-0{1,2}-*.json`). Competitor first-frame times are not
   observable without compositor tracing; a re-run of the M1 comparison is pending.
 
+### Re-run after M3 (E1–E6 + marks), `tools/bench/startup.sh`, raw `docs/benchmarks/m3/startup-compare/`
+10 sequential runs each (p50, min–max), idle PSS ~4 s after launch (shell excluded):
+| Terminal | launch → command executed | launch → first frame | idle PSS |
+|---|---|---|---|
+| nt | 11.6 (11.0–13.3) ms* | 23.1 (18.4–51.3) ms | 4 790 kB (incl. its window buffer share) |
+| Ptyxis 50.1 | 144.2 (131.9–177.5) ms | n/a | 77 914 kB (ptyxis + agent) |
+| kitty 0.45 | 540.8 (530.2–662.0) ms | n/a | 71 577 kB (+ GPU memory, not measured) |
+| GNOME Terminal 3.58 | 588.9 (548.3–648.0) ms | n/a | 26 538 kB (server) |
+\* nt starts the shell before its window exists, so its "command executed" precedes its first
+frame. The conservative comparison is nt first frame (23.1 ms) against the others' command
+executed (≥ 144 ms). Single-run medians, no CI; the gaps are 6× or more, far beyond the run-to-run
+spread. The idle PSS stretch target (< 5 MiB) is now met including the window buffer (M1: 6.6 MiB).
+
 ## Idle cost (`tools/bench/idle.sh`, raw `docs/benchmarks/m3/idle.txt`)
 Steady idle (child `sleep`, 16 s settle past both cursor-blink stop timeouts, 30 s window,
 counters summed over all threads): **nt 0 CPU ticks, 0 wakeups; kitty 0 ticks, 0 wakeups: tie.**

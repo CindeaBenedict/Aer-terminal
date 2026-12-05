@@ -1,0 +1,9 @@
+nt pid 93718 nt pss_kb=4790
+nt total_pss_kb=4790
+kitty pid 94440 kitty pss_kb=71577
+kitty total_pss_kb=71577
+gnome-terminal pid 99157 gnome-terminal- pss_kb=26538
+gnome-terminal total_pss_kb=26538
+ptyxis pid 63268 ptyxis-agent pss_kb=1049
+ptyxis pid 63260 ptyxis pss_kb=76865
+ptyxis total_pss_kb=77914
