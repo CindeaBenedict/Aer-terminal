@@ -59,7 +59,7 @@ started: tools absent (blocker 5).
 Combining marks stored/rendered without shaping (stacked marks overlap, Mc not reordered, ZWJ not joined); no reflow on resize (M2); mouse modes, 2026 sync output, OSC 8/52/7/133 unsupported yet (M2); DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
 
 ## Next actions (M3, resume here)
-0. Next: input latency method (key → commit, internal p99), then compact cells (8 B + style table) if
+0. FIRST: 60 s fuzz_term on E7 parser fast path (not yet fuzzed). Owner: typing run for key->commit latency (EXPERIMENTS). Next: input latency method (key → commit, internal p99), then compact cells (8 B + style table) if
    profiling still shows parse/memory traffic dominant; E8 (util-clamp hint) is a candidate.
    Formal proofs wait on blocker 5 (`/nt-prove` skill has the procedure). Still open from review:
    L5 (fontconfig on two threads during font re-open), I4 (no fallback if thread creation fails).
