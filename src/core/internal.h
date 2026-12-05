@@ -113,6 +113,7 @@ void nt_grid_delete_cells(nt_term *t, uint16_t n);
 void nt_grid_clear_screen(nt_term *t, int which);
 void nt_grid_mark_all_dirty(nt_term *t);
 void nt_sb_push(nt_term *t, const nt_cell *row);
+size_t nt_row_trim(const nt_cell *row, size_t n); /* length without trailing blank cells */
 void nt_sb_clear(nt_scrollback *sb);
 int nt_grid_resize(nt_term *t, uint16_t cols, uint16_t rows);
 void nt_tabs_reset(nt_term *t);

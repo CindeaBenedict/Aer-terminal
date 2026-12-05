@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "internal.h"
+#include "wcwidth_tables.h"
 
 static int g_fail, g_checks;
 #define CHECK(c)                                                                  \
@@ -72,6 +73,77 @@ static void test_wcwidth(void)
     CHECK(nt_wcwidth(0x3b1) == 1);
     CHECK(nt_wcwidth(0xd800) == -1);
     CHECK(nt_wcwidth(0x110000) == -1);
+}
+
+/* Reference: the previous binary-search implementation over the reviewed range tables. */
+static int ref_in(const nt_wrange *r, size_t n, uint32_t cp)
+{
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (cp < r[mid].lo) hi = mid;
+        else if (cp > r[mid].hi) lo = mid + 1;
+        else return 1;
+    }
+    return 0;
+}
+
+static int ref_wcwidth(uint32_t cp)
+{
+    if (cp >= 0x20 && cp < 0x7f) return 1;
+    if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) return -1;
+    if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return -1;
+    if (cp < 0x300) return 1;
+    if (ref_in(nt_zero_ranges, sizeof nt_zero_ranges / sizeof nt_zero_ranges[0], cp)) return 0;
+    if (ref_in(nt_wide_ranges, sizeof nt_wide_ranges / sizeof nt_wide_ranges[0], cp)) return 2;
+    return 1;
+}
+
+/* Exhaustive equivalence over the whole 32-bit domain's interesting part: every scalar value,
+ * every surrogate, and boundary/out-of-range values. This is a complete check for cp <= 0x10FFFF. */
+static void test_wcwidth_exhaustive(void)
+{
+    unsigned bad = 0;
+    for (uint32_t cp = 0; cp <= 0x110000u; cp++)
+        if (nt_wcwidth(cp) != ref_wcwidth(cp)) bad++;
+    static const uint32_t edge[] = {0x110001u, 0x1fffffu, 0x7fffffffu, 0xfffffffeu, 0xffffffffu};
+    for (size_t i = 0; i < sizeof edge / sizeof edge[0]; i++)
+        if (nt_wcwidth(edge[i]) != -1) bad++;
+    CHECK(bad == 0);
+}
+
+/* Differential test: nt_row_trim against the plain per-cell loop on random rows whose tails mix
+ * zero cells, blank spaces, wrapped flags and coloured blanks. */
+static bool ref_blank(const nt_cell *c)
+{
+    return (c->cp == 0 || c->cp == ' ') && c->fg == 0 && c->bg == 0 && c->attrs == 0 &&
+           !(c->flags & NT_CELL_WRAPPED);
+}
+
+static void test_row_trim(void)
+{
+    uint64_t x = 0x9e3779b97f4a7c15u;
+    nt_cell row[67];
+    unsigned bad = 0;
+    for (int iter = 0; iter < 200000; iter++) {
+        size_t n = (size_t)(iter % 68);
+        for (size_t i = 0; i < n; i++) {
+            x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+            memset(&row[i], 0, sizeof row[i]);
+            unsigned r = (unsigned)(x % 16);
+            if (r == 0) row[i].cp = 'a';
+            else if (r == 1) row[i].cp = ' ';
+            else if (r == 2) row[i].bg = 3;
+            else if (r == 3) row[i].flags = NT_CELL_WRAPPED;
+            else if (r == 4) row[i].attrs = 1;
+            else if (r == 5) row[i].fg = 1;
+            else if (r == 6) row[i].flags = NT_CELL_WIDE_SPACER;
+        }
+        size_t want = n;
+        while (want > 0 && ref_blank(&row[want - 1])) want--;
+        if (nt_row_trim(row, n) != want) bad++;
+    }
+    CHECK(bad == 0);
 }
 
 static void test_basic_wrap(void)
@@ -827,6 +899,8 @@ int main(void)
 {
     test_dec_graphics();
     test_wcwidth();
+    test_wcwidth_exhaustive();
+    test_row_trim();
     test_basic_wrap();
     test_autowrap_off();
     test_cursor_moves();

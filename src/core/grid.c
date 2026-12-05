@@ -102,12 +102,27 @@ void nt_sb_clear(nt_scrollback *sb)
     sb->used = 0;
 }
 
+/* Length of row[0..n) without trailing blank cells. An all-zero cell is blank (nt_cell has no
+ * padding: 4+4+4+2+2 bytes), so runs of cleared cells are skipped four at a time with word ORs
+ * before the exact per-cell test. Equivalent to the per-cell loop (differential test in test_core). */
+size_t nt_row_trim(const nt_cell *row, size_t n)
+{
+    _Static_assert(sizeof(nt_cell) == 16, "nt_cell layout");
+    while (n >= 4) {
+        uint64_t w[8];
+        memcpy(w, row + n - 4, sizeof w);
+        if ((w[0] | w[1] | w[2] | w[3] | w[4] | w[5] | w[6] | w[7]) != 0) break;
+        n -= 4;
+    }
+    while (n > 0 && cell_blank(&row[n - 1])) n--;
+    return n;
+}
+
 void nt_sb_push(nt_term *t, const nt_cell *row)
 {
     nt_scrollback *sb = &t->sb;
     if (sb->budget == 0) return;
-    size_t len = t->cols;
-    while (len > 0 && cell_blank(&row[len - 1])) len--;
+    size_t len = nt_row_trim(row, t->cols);
     size_t cost = len * sizeof(nt_cell);
     if (sb->count == sb->ncap && !sb_grow(sb, cost)) {
         if (sb->count == 0) return;
