@@ -111,6 +111,13 @@ static void sb_evict_oldest(nt_scrollback *sb)
     sb->count--;
 }
 
+/* ED 3: forget all history but keep the arena (no free/malloc churn on repeated clears). */
+void nt_sb_reset(nt_scrollback *sb)
+{
+    sb->head = sb->count = 0;
+    sb->tail = 0;
+}
+
 void nt_sb_clear(nt_scrollback *sb)
 {
     free(sb->lines);
@@ -306,8 +313,11 @@ static unsigned mark_intern(nt_marks *m, const uint32_t *cp, uint32_t n)
         m->hash = calloc(NT_MARK_HASH, sizeof *m->hash);
         if (!m->hash) return 0;
     }
+    /* Probe length is capped: untrusted output could otherwise build one long collision run
+     * (the hash is unkeyed) and make every later lookup walk it. Past the cap the mark is dropped. */
     uint32_t i = mark_hash(cp, n) & (NT_MARK_HASH - 1u);
-    for (;;) { /* terminates: at most NT_MARK_IDS < NT_MARK_HASH slots are used */
+    for (unsigned probe = 0;; probe++) {
+        if (probe == NT_MARK_PROBES) return 0;
         unsigned id = m->hash[i];
         if (id == 0) break;
         const nt_markseq *e = &m->seq[id - 1];
@@ -354,6 +364,7 @@ static void attach_mark(nt_term *t, uint32_t cp)
     uint32_t seq[NT_MAX_MARKS];
     uint32_t n = 0;
     unsigned id = NT_CELL_MARK_ID(c);
+    if (id > t->marks.n) return; /* not reachable: ids only come from mark_intern */
     if (id) {
         const nt_markseq *e = &t->marks.seq[id - 1];
         n = e->n;

@@ -6,6 +6,7 @@
 #include FT_OUTLINE_H
 #include FT_SYNTHESIS_H
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -89,7 +90,8 @@ static void size_face(const nt_font *f, FT_Face ft)
 static bool open_face(nt_font *f, const char *path, int index, face *out)
 {
     FT_Face ft;
-    if (FT_New_Face(f->lib, path, index, &ft)) return false;
+    if (index < 0 || FT_New_Face(f->lib, path, index, &ft)) return false;
+    if (!ft->size) { FT_Done_Face(ft); return false; }
     size_face(f, ft);
     out->ft = ft;
     return true;
@@ -226,7 +228,11 @@ static uint64_t match_sig(const char *family, const fmatch *m)
     for (int i = 0; i < 4; i++) {
         const fdesc *d = &m->st[i];
         h = fnv(h, &d->ok, sizeof d->ok);
-        if (d->ok) h = sig_path(h, d->path);
+        if (d->ok) {
+            int v[3] = { d->index, d->synth_bold, d->synth_italic };
+            h = fnv(h, v, sizeof v);
+            h = sig_path(h, d->path);
+        }
     }
     return h;
 }
@@ -246,6 +252,10 @@ static bool cache_path(char *out, size_t cap, bool mkdirs)
         *strrchr(parent, '/') = 0;
         if (mkdir(parent, 0700) < 0 && errno != EEXIST) return false;
         if (mkdir(dir, 0700) < 0 && errno != EEXIST) return false;
+        /* Only write into a directory we own that nobody else can write. */
+        struct stat st;
+        if (lstat(dir, &st) < 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022))
+            return false;
     }
     n = snprintf(out, cap, "%s/font-match-v1", dir);
     return n > 0 && (size_t)n < cap;
@@ -255,8 +265,9 @@ static bool cache_read(const char *family, fmatch *m)
 {
     char path[PATH_MAX], line[PATH_MAX + 64];
     if (!cache_path(path, sizeof path, false)) return false;
-    FILE *fp = fopen(path, "re");
-    if (!fp) return false;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    FILE *fp = fd < 0 ? NULL : fdopen(fd, "r");
+    if (!fp) { if (fd >= 0) close(fd); return false; }
     unsigned long long sig = 0;
     bool ok = fgets(line, sizeof line, fp) && strcmp(line, "nt-font-match 1\n") == 0 &&
               fgets(line, sizeof line, fp) && sscanf(line, "sig %16llx", &sig) == 1 &&
@@ -269,7 +280,8 @@ static bool cache_read(const char *family, fmatch *m)
     for (int i = 0; ok && i < 4; i++) {
         int idx, has, sb, si, off = 0;
         ok = fgets(line, sizeof line, fp) && strchr(line, '\n') &&
-             sscanf(line, "style %*d %d %d %d %d %n", &has, &idx, &sb, &si, &off) == 4 && off > 0;
+             sscanf(line, "style %*1d %1d %9d %1d %1d %n", &has, &idx, &sb, &si, &off) == 4 && off > 0 &&
+             idx >= 0;
         if (!ok) break;
         line[strcspn(line, "\n")] = 0;
         fdesc *d = &m->st[i];
@@ -287,21 +299,24 @@ static bool cache_read(const char *family, fmatch *m)
     return ok && m->st[0].ok && match_sig(family, m) == sig;
 }
 
-static void cache_write(const char *family, const fmatch *m)
+/* Returns false if the cache could not be written (the caller then removes a stale one). */
+static bool cache_write(const char *family, const fmatch *m)
 {
     char path[PATH_MAX], tmp[PATH_MAX + 16];
-    if (strchr(family, '\n') || !cache_path(path, sizeof path, true)) return;
-    for (int i = 0; i < 4; i++) if (m->st[i].ok && strchr(m->st[i].path, '\n')) return;
-    int n = snprintf(tmp, sizeof tmp, "%s.%ld", path, (long)getpid());
-    if (n <= 0 || (size_t)n >= sizeof tmp) return;
-    FILE *fp = fopen(tmp, "we");
-    if (!fp) return;
+    if (strchr(family, '\n') || !cache_path(path, sizeof path, true)) return false;
+    for (int i = 0; i < 4; i++) if (m->st[i].ok && strchr(m->st[i].path, '\n')) return false;
+    int n = snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+    if (n <= 0 || (size_t)n >= sizeof tmp) return false;
+    int fd = mkostemp(tmp, O_CLOEXEC); /* O_EXCL, mode 0600 */
+    FILE *fp = fd < 0 ? NULL : fdopen(fd, "w");
+    if (!fp) { if (fd >= 0) { close(fd); unlink(tmp); } return false; }
     fprintf(fp, "nt-font-match 1\nsig %016llx\nfamily %s\n", (unsigned long long)match_sig(family, m), family);
     for (int i = 0; i < 4; i++) {
         const fdesc *d = &m->st[i];
         fprintf(fp, "style %d %d %d %d %d %s\n", i, d->ok, d->index, d->synth_bold, d->synth_italic, d->ok ? d->path : "");
     }
-    if (fclose(fp) != 0 || rename(tmp, path) != 0) unlink(tmp);
+    if (fclose(fp) != 0 || rename(tmp, path) != 0) { unlink(tmp); return false; }
+    return true;
 }
 
 static void *validate_main(void *arg)
@@ -388,7 +403,11 @@ int nt_font_check(nt_font *f)
     if (!f->vthread_live || !atomic_load_explicit(&f->vdone, memory_order_acquire)) return 0;
     fc_sync(f);
     if (!f->vok || fmatch_eq(&f->vmatch, &f->used)) return 0;
-    cache_write(f->family, &f->vmatch);
+    /* A stale cache that cannot be rewritten must go, or every re-open would hit it again. */
+    if (!cache_write(f->family, &f->vmatch)) {
+        char path[PATH_MAX];
+        if (cache_path(path, sizeof path, false)) unlink(path);
+    }
     return 1;
 }
 

@@ -440,7 +440,7 @@ static void csi_plain(nt_term *t, uint8_t f)
         unsigned m = p->nparams ? p->params[0] : 0;
         t->pending_wrap = false;
         if (m <= 2) nt_grid_clear_screen(t, (int)m);
-        else if (m == 3) nt_sb_clear(&t->sb);
+        else if (m == 3) nt_sb_reset(&t->sb);
         else nt_note_unsupported(t, 'C', 0, 0, f, (uint16_t)m);
         return;
     }

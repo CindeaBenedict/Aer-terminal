@@ -300,7 +300,10 @@ static void copy_selection(gui *g)
         uint16_t len = 0;
         const nt_cell *r = abs_row(g, line, &len);
         int x0 = line == a.line ? a.x : 0, x1 = line == b.line ? b.x : g->cols;
+        /* History rows may be wider than the window (no reflow): cap is sized for g->cols. */
         if (x1 > len) x1 = len;
+        if (x1 > g->cols) x1 = g->cols;
+        if (x0 < 0) x0 = 0;
         size_t start = n, keep = n;
         for (int x = x0; r && x < x1; x++) {
             if (r[x].flags & NT_CELL_WIDE_SPACER) continue;
@@ -325,6 +328,7 @@ static void select_word(gui *g, int x, long line)
 {
     uint16_t len = 0;
     const nt_cell *r = abs_row(g, line, &len);
+    if (len > g->cols) len = (uint16_t)g->cols; /* history rows can be wider than the window */
     if (!r || x >= len || !is_word(r[x].cp)) return;
     int a = x, b = x;
     while (a > 0 && is_word(r[a - 1].cp)) a--;

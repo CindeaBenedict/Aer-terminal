@@ -45,6 +45,7 @@ typedef struct nt_marks {
     unsigned n, cap;
 } nt_marks;
 #define NT_MARK_HASH 8192u
+#define NT_MARK_PROBES 32u /* max linear-probe steps per lookup/insert */
 
 typedef struct nt_saved {
     uint16_t x, y;
@@ -138,6 +139,7 @@ void nt_grid_mark_all_dirty(nt_term *t);
 void nt_sb_push(nt_term *t, const nt_cell *row);
 size_t nt_row_trim(const nt_cell *row, size_t n); /* length without trailing blank cells */
 void nt_sb_clear(nt_scrollback *sb);
+void nt_sb_reset(nt_scrollback *sb); /* drop history, keep storage */
 const nt_cell *nt_sb_line(const nt_scrollback *sb, size_t idx, uint16_t *len); /* idx < count */
 int nt_grid_resize(nt_term *t, uint16_t cols, uint16_t rows);
 void nt_tabs_reset(nt_term *t);
