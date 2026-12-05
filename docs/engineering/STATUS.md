@@ -35,6 +35,12 @@ Holm (`tools/bench/ab.py`, `startup_ab.py`), log `docs/performance/EXPERIMENTS.m
 | E4 | startup: font discovery overlaps compositor configure; lazy Compose; resize w/o re-match | first frame 45.2 → 29.7 ms | 4748968 |
 | E5 | font match cache + background fontconfig re-validation (self-healing, TSan clean) | 29.7 → 18.7 ms (cum. −59 %) | 446299a |
 | C1 | in-window drain vs kitty 0.45 (32 MiB ×4 workloads) | nt time 0.55–0.58× kitty, all CIs < 1 | f87f79e |
+| — | idle CPU/wakeups nt vs kitty | both 0 / 0 (tie) | (m3/idle.txt) |
+| E6 | circular scrollback arena (exact memory bound, model-tested + mutation-tested) | ascii +22.1 %, holdout +20.5 %; adversarial RSS 12.1 → 6.4 MiB | (see log) |
+| F1 | combining marks (interned table, rendered/copied/dumped) | no detected regression; matched unicode drain vs kitty 0.506× [0.473, 0.538] | 6edfcca |
+| C2 | startup/PSS re-run | nt first frame p50 23.1 ms vs ≥144 ms others; idle PSS 4.7 MiB (target <5 MiB met) vs 26–78 MiB | 706f6d2 |
+| — | bench_render: warm full frame 0.27–0.30 ms (P-core 0.32, E 0.46, LP-E 1.53 ms); cold unicode cost = glyph rasterisation | | 8596cff..e7fefa5 |
+| R1 | independent nt-security review of M3 changes: 1 High (copy overflow), 1 Medium (mark-hash DoS), 4 Low — all fixed except L5/I4 (info) | `docs/security/REVIEW-M3.md` | 9405827 |
 Findings: in-process parse ≈ 270 MiB/s steady state, short runs page-fault/frequency bound;
 in-window 88–126 MiB/s (pump ≈ 85 %, render ≈ 15 % of nt CPU time). Formal verification not
 started: tools absent (blocker 5).
@@ -50,11 +56,13 @@ started: tools absent (blocker 5).
 7. CPU governor is `powersave` and cannot be changed without sudo; A/B ratios are used for decisions, absolute numbers are conservative.
 
 ## Known gaps / risks
-Combining marks dropped (no grapheme table yet, M2); no reflow on resize (M2); mouse modes, 2026 sync output, OSC 8/52/7/133 unsupported yet (M2); DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
+Combining marks stored/rendered without shaping (stacked marks overlap, Mc not reordered, ZWJ not joined); no reflow on resize (M2); mouse modes, 2026 sync output, OSC 8/52/7/133 unsupported yet (M2); DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
 
 ## Next actions (M3, resume here)
-0. Idle CPU/wakeups (nt vs kitty), then the core resource model + property test of the scrollback
-   budget invariant; then scrollback page arena / compact cells (EXPERIMENTS "Open bottlenecks").
+0. Next: input latency method (key → commit, internal p99), then compact cells (8 B + style table) if
+   profiling still shows parse/memory traffic dominant; E8 (util-clamp hint) is a candidate.
+   Formal proofs wait on blocker 5 (`/nt-prove` skill has the procedure). Still open from review:
+   L5 (fontconfig on two threads during font re-open), I4 (no fallback if thread creation fails).
 
 ## Next actions (M1/M2 carry-over)
 1. M1.4 gate: owner interactive check (typing, vim/htop, resize, selection+copy/paste, scroll, close button); independent nt-qa + nt-security review of PTY/parser/clipboard paths; then M2 (X11, keybindings config, mouse reporting, OSC 8/52/133, search, reflow, combining marks) and M3 startup/memory work (fontconfig cost, double font open, idle buffer release).
@@ -65,3 +73,4 @@ Combining marks dropped (no grapheme table yet, M2); no reflow on resize (M2); m
 - 2026-12-05 M1 (lead + nt-terminal worktree): interface 03d9fe8; pty/headless 386ed76; config 2191b96; render b3c191d; layout c61c442; core merged 9ce5523 after lead review (parser state machine reviewed line-by-line); integration fixes (inherited-fd leak found by CTest, dash printf escapes); DEC graphics charset. Reviewer verdict: lead review only; independent nt-qa/nt-security review pending for M1 gate.
 - 2026-12-05 M3 (lead): E1–E5 + kitty drain comparison, commits 7442728..f87f79e; gates gcc/clang debug+ASan/UBSan green each commit, fuzz 60 s clean after grid change, TSan GUI clean after E5.
 - 2026-12-05 M1.3 (lead): GUI 49a74d2; owner installed Wayland/font dev packages; bugs found+fixed during bring-up: configure-before-assign crash, oversized colour emoji, monochrome emoji preference, Wayland global leaks (ASan). Baselines in docs/benchmarks/m1/RESULTS.md.
+- 2026-12-06 M3 (lead + nt-security reviewer): E6 arena, F1 combining marks, startup/PSS re-run, bench_render + core-type methodology, skills nt-benchmark/nt-optimize/nt-prove, review fixes 9405827. Gates gcc/clang debug+ASan/UBSan green; fuzz 60–90 s clean after each grid change.
