@@ -25,6 +25,7 @@ enable_testing()
 
 # Engine (parser/grid/unicode): owned by src/core/CMakeLists.txt, defines target nt_core.
 add_subdirectory(src/core)
-# PTY + event loop + headless app.
+# Settings schema/config file, PTY, event loop + front-ends.
+add_subdirectory(src/config)
 add_subdirectory(src/pty)
 add_subdirectory(src/app)
