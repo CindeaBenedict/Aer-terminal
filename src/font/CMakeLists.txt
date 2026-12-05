@@ -1,0 +1,5 @@
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(FT REQUIRED IMPORTED_TARGET freetype2 fontconfig)
+add_library(nt_font STATIC font.c)
+target_include_directories(nt_font PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(nt_font PUBLIC nt_render PkgConfig::FT m PRIVATE nt_warnings)

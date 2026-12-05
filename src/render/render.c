@@ -53,6 +53,23 @@ void nt_blend_mask(nt_canvas *cv, int x, int y, const nt_glyph *g, uint32_t rgb)
     if (!g || !g->alpha) return;
     int x0 = x, y0 = y, w = g->w, h = g->h;
     if (!clip(cv, &x0, &y0, &w, &h)) return;
+    if (g->color) {
+        for (int j = 0; j < h; j++) {
+            const uint8_t *src = g->alpha + (ptrdiff_t)(y0 - y + j) * g->pitch + (ptrdiff_t)(x0 - x) * 4;
+            uint32_t *dst = cv->px + (ptrdiff_t)(y0 + j) * cv->stride + x0;
+            for (int i = 0; i < w; i++) {
+                const uint8_t *s4 = src + 4 * i; /* B G R A, premultiplied */
+                uint32_t a = s4[3], ia = 255 - a, d = dst[i];
+                if (!a) continue;
+                uint32_t r = s4[2] + div255((d >> 16 & 0xff) * ia);
+                uint32_t gg = s4[1] + div255((d >> 8 & 0xff) * ia);
+                uint32_t b = s4[0] + div255((d & 0xff) * ia);
+                uint32_t al = a + div255((d >> 24) * ia);
+                dst[i] = al << 24 | (r > 255 ? 255 : r) << 16 | (gg > 255 ? 255 : gg) << 8 | (b > 255 ? 255 : b);
+            }
+        }
+        return;
+    }
     for (int j = 0; j < h; j++) {
         const uint8_t *src = g->alpha + (ptrdiff_t)(y0 - y + j) * g->pitch + (x0 - x);
         uint32_t *dst = cv->px + (ptrdiff_t)(y0 + j) * cv->stride + x0;
@@ -86,6 +103,33 @@ void nt_fill_rounded(nt_canvas *cv, int x, int y, int w, int h, int radius, uint
                 uint32_t *d = cv->px + (ptrdiff_t)py * cv->stride + px;
                 *d = blend(*d, rgb, (uint32_t)(cov * alpha + 0.5));
             }
+        }
+    }
+}
+
+void nt_stroke_line(nt_canvas *cv, double x0, double y0, double x1, double y1, double width,
+                    uint32_t rgb)
+{
+    double hw = width / 2.0;
+    int bx0 = (int)floor((x0 < x1 ? x0 : x1) - hw - 1), bx1 = (int)ceil((x0 > x1 ? x0 : x1) + hw + 1);
+    int by0 = (int)floor((y0 < y1 ? y0 : y1) - hw - 1), by1 = (int)ceil((y0 > y1 ? y0 : y1) + hw + 1);
+    if (bx0 < 0) bx0 = 0;
+    if (by0 < 0) by0 = 0;
+    if (bx1 > cv->w) bx1 = cv->w;
+    if (by1 > cv->h) by1 = cv->h;
+    double dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+    for (int y = by0; y < by1; y++) {
+        for (int x = bx0; x < bx1; x++) {
+            double px = x + 0.5 - x0, py = y + 0.5 - y0;
+            double t = len2 > 0 ? (px * dx + py * dy) / len2 : 0;
+            if (t < 0) t = 0;
+            if (t > 1) t = 1;
+            double ex = px - t * dx, ey = py - t * dy;
+            double cov = hw + 0.5 - sqrt(ex * ex + ey * ey);
+            if (cov <= 0) continue;
+            if (cov > 1) cov = 1;
+            uint32_t *d = cv->px + (ptrdiff_t)y * cv->stride + x;
+            *d = blend(*d, rgb, (uint32_t)(cov * 255 + 0.5));
         }
     }
 }

@@ -13,7 +13,7 @@
 #define NT_CONFIG_MAX_FILE (1u << 20)
 
 const char *const nt_choice_cursor[] = { "block", "underline", "bar", NULL };
-const char *const nt_choice_theme[] = { "dark", "light", "system", NULL };
+const char *const nt_choice_theme[] = { "dark", "light", NULL }; /* "system" returns with portal support */
 
 const nt_setting_def nt_settings[] = {
 #define NT_X_DEF(id, sec, k, ty, mn, mx, ch, df, ap, lb, hp) \

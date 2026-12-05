@@ -1,0 +1,2 @@
+# Library-internal one-time allocations (config parsing caches), not owned by nt.
+leak:libfontconfig.so

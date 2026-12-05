@@ -1,0 +1,365 @@
+#include "font.h"
+
+#include <fontconfig/fontconfig.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+#include FT_SYNTHESIS_H
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_FALLBACK 16
+#define ARENA_CHUNK (256u * 1024u)
+
+/* FreeType 26.6 fixed point -> double. */
+static double f26(long v) { return (double)v / 64.0; }
+
+typedef struct face {
+    FT_Face ft;
+    bool synth_bold, synth_italic;
+} face;
+
+typedef struct entry {
+    uint32_t key;  /* cp << 2 | style; 0 = empty slot (cp 0 never cached) */
+    bool missing;  /* negative cache */
+    nt_glyph g;
+} entry;
+
+typedef struct chunk { struct chunk *next; size_t used; uint8_t data[]; } chunk;
+
+struct nt_font {
+    FT_Library lib;
+    double px;
+    face styles[4];          /* regular, bold, italic, bold-italic */
+    FcPattern *pattern;      /* for fallback search */
+    FcFontSet *fallback_set; /* lazily sorted */
+    int fallback_next;       /* next index in fallback_set to try opening */
+    face fallback[MAX_FALLBACK];
+    FT_Face emoji;           /* fontconfig "emoji" family, opened lazily */
+    bool emoji_tried;
+    int nfallback;
+    nt_metrics m;
+    entry *tab;
+    size_t cap, count;
+    chunk *arena;
+    size_t arena_bytes;
+};
+
+static bool open_face(nt_font *f, const char *path, int index, face *out)
+{
+    FT_Face ft;
+    if (FT_New_Face(f->lib, path, index, &ft)) return false;
+    if (FT_IS_SCALABLE(ft)) {
+        FT_Set_Char_Size(ft, 0, (FT_F26Dot6)lround(f->px * 64.0), 72, 72);
+    } else if (ft->num_fixed_sizes > 0) { /* bitmap font: nearest strike */
+        int best = 0;
+        for (int i = 1; i < ft->num_fixed_sizes; i++)
+            if (fabs(f26(ft->available_sizes[i].y_ppem) - f->px) <
+                fabs(f26(ft->available_sizes[best].y_ppem) - f->px)) best = i;
+        FT_Select_Size(ft, best);
+    }
+    out->ft = ft;
+    return true;
+}
+
+/* Match family with weight/slant; returns false if nothing usable. */
+static bool match_style(nt_font *f, const char *family, int weight, int slant, face *out,
+                        FcPattern **keep)
+{
+    FcPattern *p = FcNameParse((const FcChar8 *)family);
+    if (!p) return false;
+    FcPatternAddInteger(p, FC_WEIGHT, weight);
+    FcPatternAddInteger(p, FC_SLANT, slant);
+    FcPatternAddDouble(p, FC_PIXEL_SIZE, f->px);
+    FcConfigSubstitute(NULL, p, FcMatchPattern);
+    FcDefaultSubstitute(p);
+    FcResult r;
+    FcPattern *m = FcFontMatch(NULL, p, &r);
+    bool ok = false;
+    FcChar8 *file;
+    int idx = 0, got_w = weight, got_s = slant;
+    if (m && FcPatternGetString(m, FC_FILE, 0, &file) == FcResultMatch) {
+        FcPatternGetInteger(m, FC_INDEX, 0, &idx);
+        FcPatternGetInteger(m, FC_WEIGHT, 0, &got_w);
+        FcPatternGetInteger(m, FC_SLANT, 0, &got_s);
+        ok = open_face(f, (const char *)file, idx, out);
+        out->synth_bold = ok && weight >= FC_WEIGHT_BOLD && got_w < FC_WEIGHT_DEMIBOLD;
+        out->synth_italic = ok && slant != FC_SLANT_ROMAN && got_s == FC_SLANT_ROMAN;
+    }
+    if (m) FcPatternDestroy(m);
+    if (keep && ok) *keep = p;
+    else FcPatternDestroy(p);
+    return ok;
+}
+
+static void compute_metrics(nt_font *f)
+{
+    FT_Face ft = f->styles[0].ft;
+    int asc, desc, adv = 0;
+    if (FT_IS_SCALABLE(ft)) {
+        asc = (int)ceil(f26(ft->size->metrics.ascender));
+        desc = (int)ceil(-f26(ft->size->metrics.descender));
+    } else {
+        asc = (int)ceil(f26(ft->size->metrics.ascender));
+        desc = (int)ceil(f26(ft->size->metrics.height)) - asc;
+    }
+    if (!FT_Load_Char(ft, 'M', FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT))
+        adv = (int)lround(f26(ft->glyph->advance.x));
+    if (adv <= 0) adv = (int)ceil(f->px * 0.6);
+    f->m.cw = adv;
+    f->m.ch = asc + desc;
+    f->m.ascent = asc;
+    int thick = 1;
+    if (FT_IS_SCALABLE(ft) && ft->underline_thickness > 0)
+        thick = (int)lround(f26(FT_MulFix(ft->underline_thickness, ft->size->metrics.y_scale)));
+    f->m.line = thick < 1 ? 1 : thick;
+    int upos = asc + 1 + f->m.line / 2;
+    if (FT_IS_SCALABLE(ft) && ft->underline_position)
+        upos = asc - (int)lround(f26(FT_MulFix(ft->underline_position, ft->size->metrics.y_scale)));
+    if (upos + f->m.line > f->m.ch) upos = f->m.ch - f->m.line;
+    f->m.underline_y = upos;
+}
+
+nt_font *nt_font_open(const char *family, double size_pt, double scale)
+{
+    if (!(size_pt > 0) || !(scale > 0)) return NULL;
+    nt_font *f = calloc(1, sizeof *f);
+    if (!f) return NULL;
+    f->px = size_pt * 96.0 / 72.0 * scale;
+    if (!FcInit() || FT_Init_FreeType(&f->lib)) { free(f); return NULL; }
+    if (!match_style(f, family, FC_WEIGHT_REGULAR, FC_SLANT_ROMAN, &f->styles[0], &f->pattern) &&
+        !match_style(f, "monospace", FC_WEIGHT_REGULAR, FC_SLANT_ROMAN, &f->styles[0], &f->pattern)) {
+        FT_Done_FreeType(f->lib);
+        free(f);
+        return NULL;
+    }
+    /* Bold/italic: real faces if available, else synthesized from regular. */
+    static const int w[4] = { 0, FC_WEIGHT_BOLD, FC_WEIGHT_REGULAR, FC_WEIGHT_BOLD };
+    static const int s[4] = { 0, FC_SLANT_ROMAN, FC_SLANT_ITALIC, FC_SLANT_ITALIC };
+    for (int i = 1; i < 4; i++) {
+        face fc = { 0 };
+        if (match_style(f, family, w[i], s[i], &fc, NULL)) f->styles[i] = fc;
+        else f->styles[i] = (face){ NULL, i & 1, i >= 2 };
+    }
+    compute_metrics(f);
+    f->cap = 1024;
+    f->tab = calloc(f->cap, sizeof *f->tab);
+    if (!f->tab) { nt_font_close(f); return NULL; }
+    return f;
+}
+
+void nt_font_close(nt_font *f)
+{
+    if (!f) return;
+    for (int i = 0; i < 4; i++) if (f->styles[i].ft) FT_Done_Face(f->styles[i].ft);
+    for (int i = 0; i < f->nfallback; i++) FT_Done_Face(f->fallback[i].ft);
+    if (f->emoji) FT_Done_Face(f->emoji);
+    if (f->fallback_set) FcFontSetDestroy(f->fallback_set);
+    if (f->pattern) FcPatternDestroy(f->pattern);
+    FT_Done_FreeType(f->lib);
+    for (chunk *c = f->arena, *n; c; c = n) { n = c->next; free(c); }
+    free(f->tab);
+    free(f);
+}
+
+const nt_metrics *nt_font_metrics(const nt_font *f) { return &f->m; }
+
+static uint8_t *arena_alloc(nt_font *f, size_t n)
+{
+    if (n > ARENA_CHUNK) return NULL;
+    if (!f->arena || f->arena->used + n > ARENA_CHUNK) {
+        chunk *c = malloc(sizeof *c + ARENA_CHUNK);
+        if (!c) return NULL;
+        c->next = f->arena;
+        c->used = 0;
+        f->arena = c;
+        f->arena_bytes += ARENA_CHUNK;
+    }
+    uint8_t *p = f->arena->data + f->arena->used;
+    f->arena->used += n;
+    return p;
+}
+
+/* Open the next fontconfig fallback font that covers cp (fonts are opened lazily, once). */
+static FT_Face open_fallback(nt_font *f, uint32_t cp)
+{
+    if (!f->fallback_set) {
+        FcResult r;
+        f->fallback_set = FcFontSort(NULL, f->pattern, FcTrue, NULL, &r);
+        f->fallback_next = 1; /* index 0 is the primary match */
+    }
+    while (f->fallback_set && f->fallback_next < f->fallback_set->nfont && f->nfallback < MAX_FALLBACK) {
+        FcPattern *p = f->fallback_set->fonts[f->fallback_next++];
+        FcCharSet *cs;
+        FcChar8 *file;
+        int idx = 0;
+        if (FcPatternGetCharSet(p, FC_CHARSET, 0, &cs) != FcResultMatch || !FcCharSetHasChar(cs, cp)) continue;
+        if (FcPatternGetString(p, FC_FILE, 0, &file) != FcResultMatch) continue;
+        FcPatternGetInteger(p, FC_INDEX, 0, &idx);
+        face fc = { 0 };
+        if (!open_face(f, (const char *)file, idx, &fc)) continue;
+        f->fallback[f->nfallback++] = fc;
+        if (FT_Get_Char_Index(fc.ft, cp)) return fc.ft;
+    }
+    return NULL;
+}
+
+/* Emoji presentation by default (subset of Unicode Emoji_Presentation=Yes): prefer the colour
+ * emoji font even when the text font has a monochrome outline for the code point. */
+static bool emoji_presentation(uint32_t cp)
+{
+    return (cp >= 0x1f300 && cp <= 0x1f5ff) || (cp >= 0x1f600 && cp <= 0x1f64f) ||
+           (cp >= 0x1f680 && cp <= 0x1f6ff) || (cp >= 0x1f900 && cp <= 0x1f9ff) ||
+           (cp >= 0x1fa70 && cp <= 0x1faff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
+           (cp >= 0x2600 && cp <= 0x26ff && nt_wcwidth(cp) == 2) ||
+           (cp >= 0x2700 && cp <= 0x27bf && nt_wcwidth(cp) == 2);
+}
+
+static FT_Face emoji_face(nt_font *f)
+{
+    if (f->emoji_tried) return f->emoji;
+    f->emoji_tried = true;
+    face fc = { 0 };
+    if (match_style(f, "emoji", FC_WEIGHT_REGULAR, FC_SLANT_ROMAN, &fc, NULL) && FT_HAS_COLOR(fc.ft))
+        f->emoji = fc.ft;
+    else if (fc.ft) FT_Done_Face(fc.ft);
+    return f->emoji;
+}
+
+/* Face for cp in style: the real style face, else regular/fallback with synthesis. */
+static face *face_for(nt_font *f, uint32_t cp, unsigned style, face *tmp)
+{
+    if (emoji_presentation(cp)) {
+        FT_Face e = emoji_face(f);
+        if (e && FT_Get_Char_Index(e, cp)) { *tmp = (face){ e, false, false }; return tmp; }
+    }
+    face *st = &f->styles[style & 3];
+    if (st->ft && FT_Get_Char_Index(st->ft, cp)) return st;
+    FT_Face ft = FT_Get_Char_Index(f->styles[0].ft, cp) ? f->styles[0].ft : NULL;
+    for (int i = 0; !ft && i < f->nfallback; i++)
+        if (FT_Get_Char_Index(f->fallback[i].ft, cp)) ft = f->fallback[i].ft;
+    if (!ft) ft = open_fallback(f, cp);
+    if (!ft) return NULL;
+    *tmp = (face){ ft, (style & 1) != 0, (style & 2) != 0 };
+    return tmp;
+}
+
+/* Colour (BGRA, premultiplied) glyph, e.g. emoji from a fixed-size bitmap strike: box-filter
+ * downscale to fit the glyph's cell span (1 or 2 cells) and centre it vertically. */
+static bool colour_glyph(nt_font *f, uint32_t cp, const FT_Bitmap *b, nt_glyph *out)
+{
+    int sw = (int)b->width, sh = (int)b->rows;
+    int cells = nt_wcwidth(cp) == 2 ? 2 : 1;
+    double sc = fmin((double)(cells * f->m.cw) / sw, (double)f->m.ch / sh);
+    if (sc > 1.0) sc = 1.0;
+    int dw = (int)lround(sw * sc), dh = (int)lround(sh * sc);
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    uint8_t *dst = arena_alloc(f, (size_t)dw * (size_t)dh * 4);
+    if (!dst) return false;
+    for (int y = 0; y < dh; y++) {
+        int y0 = y * sh / dh, y1 = (y + 1) * sh / dh;
+        if (y1 <= y0) y1 = y0 + 1;
+        for (int x = 0; x < dw; x++) {
+            int x0 = x * sw / dw, x1 = (x + 1) * sw / dw;
+            if (x1 <= x0) x1 = x0 + 1;
+            unsigned acc[4] = { 0, 0, 0, 0 }, n = 0;
+            for (int yy = y0; yy < y1; yy++)
+                for (int xx = x0; xx < x1; xx++, n++)
+                    for (int c = 0; c < 4; c++) acc[c] += b->buffer[(ptrdiff_t)yy * b->pitch + xx * 4 + c];
+            for (int c = 0; c < 4; c++) dst[((size_t)y * (size_t)dw + (size_t)x) * 4 + (size_t)c] = (uint8_t)(acc[c] / n);
+        }
+    }
+    *out = (nt_glyph){ .left = (cells * f->m.cw - dw) / 2, .top = f->m.ascent - (f->m.ch - dh) / 2,
+                       .w = dw, .h = dh, .pitch = dw * 4, .alpha = dst, .color = true };
+    return true;
+}
+
+static bool rasterize(nt_font *f, uint32_t cp, unsigned style, nt_glyph *out)
+{
+    face tmp;
+    face *fc = face_for(f, cp, style, &tmp);
+    if (!fc) return false;
+    FT_Face ft = fc->ft;
+    FT_Int32 flags = FT_LOAD_DEFAULT | FT_LOAD_TARGET_LIGHT;
+    if (FT_HAS_COLOR(ft)) flags |= FT_LOAD_COLOR;
+    if (FT_Load_Char(ft, cp, flags)) return false;
+    FT_GlyphSlot gs = ft->glyph;
+    if (gs->format == FT_GLYPH_FORMAT_OUTLINE) {
+        if (fc->synth_italic) {
+            FT_Matrix sh = { 0x10000, 0x0366a, 0, 0x10000 }; /* ~12 degree shear */
+            FT_Outline_Transform(&gs->outline, &sh);
+        }
+        if (fc->synth_bold) FT_Outline_Embolden(&gs->outline, (FT_Pos)(f->px * 64.0 / 24.0));
+    }
+    if (FT_Render_Glyph(gs, FT_RENDER_MODE_NORMAL)) return false;
+    FT_Bitmap *b = &gs->bitmap;
+    int w = (int)b->width, h = (int)b->rows;
+    *out = (nt_glyph){ .left = gs->bitmap_left, .top = gs->bitmap_top, .w = w, .h = h, .pitch = w };
+    if (w == 0 || h == 0) { out->alpha = NULL; return true; }
+    if (b->pixel_mode == FT_PIXEL_MODE_BGRA) return colour_glyph(f, cp, b, out);
+    uint8_t *dst = arena_alloc(f, (size_t)w * (size_t)h);
+    if (!dst) return false;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *src = b->buffer + (ptrdiff_t)y * b->pitch;
+        uint8_t *d = dst + (size_t)y * (size_t)w;
+        if (b->pixel_mode == FT_PIXEL_MODE_GRAY) memcpy(d, src, (size_t)w);
+        else if (b->pixel_mode == FT_PIXEL_MODE_MONO)
+            for (int x = 0; x < w; x++) d[x] = (src[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
+        else memset(d, 0, (size_t)w);
+    }
+    out->alpha = dst;
+    return true;
+}
+
+static uint32_t hash(uint32_t k)
+{
+    k ^= k >> 16; k *= 0x7feb352dU; k ^= k >> 15; k *= 0x846ca68bU; k ^= k >> 16;
+    return k;
+}
+
+static bool grow(nt_font *f)
+{
+    size_t ncap = f->cap * 2;
+    entry *nt = calloc(ncap, sizeof *nt);
+    if (!nt) return false;
+    for (size_t i = 0; i < f->cap; i++) {
+        if (!f->tab[i].key) continue;
+        size_t j = hash(f->tab[i].key) & (ncap - 1);
+        while (nt[j].key) j = (j + 1) & (ncap - 1);
+        nt[j] = f->tab[i];
+    }
+    free(f->tab);
+    f->tab = nt;
+    f->cap = ncap;
+    return true;
+}
+
+const nt_glyph *nt_font_glyph(void *font, uint32_t cp, unsigned style)
+{
+    nt_font *f = font;
+    if (cp == 0 || cp > 0x10ffff) return NULL;
+    uint32_t key = cp << 2 | (style & 3);
+    size_t i = hash(key) & (f->cap - 1);
+    while (f->tab[i].key) {
+        if (f->tab[i].key == key) return f->tab[i].missing ? NULL : &f->tab[i].g;
+        i = (i + 1) & (f->cap - 1);
+    }
+    if ((f->count + 1) * 4 > f->cap * 3) {
+        if (!grow(f)) return NULL;
+        i = hash(key) & (f->cap - 1);
+        while (f->tab[i].key) i = (i + 1) & (f->cap - 1);
+    }
+    entry *e = &f->tab[i];
+    e->key = key;
+    e->missing = !rasterize(f, cp, style, &e->g);
+    f->count++;
+    return e->missing ? NULL : &e->g;
+}
+
+nt_font_stats nt_font_get_stats(const nt_font *f)
+{
+    return (nt_font_stats){ f->count, f->arena_bytes + f->cap * sizeof(entry),
+                            (size_t)(4 + f->nfallback) };
+}

@@ -16,8 +16,9 @@ typedef struct nt_canvas {
 
 typedef struct nt_glyph {
     int left, top;         /* bitmap origin relative to pen position on the baseline */
-    int w, h, pitch;       /* alpha bitmap size; pitch in bytes */
-    const uint8_t *alpha;  /* 8-bit coverage; NULL for empty glyphs */
+    int w, h, pitch;       /* bitmap size; pitch in bytes */
+    const uint8_t *alpha;  /* 8-bit coverage, or premultiplied BGRA if color; NULL if empty */
+    bool color;            /* colour glyph (emoji): drawn as-is, not tinted */
 } nt_glyph;
 
 enum { NT_STYLE_BOLD = 1, NT_STYLE_ITALIC = 2 };
@@ -56,6 +57,10 @@ void nt_blend_mask(nt_canvas *cv, int x, int y, const nt_glyph *g, uint32_t rgb)
 /* Rounded rectangle with antialiased corners. */
 void nt_fill_rounded(nt_canvas *cv, int x, int y, int w, int h, int radius, uint32_t rgb,
                      uint8_t alpha);
+
+/* Antialiased line segment of the given width (device px), e.g. interface icons. */
+void nt_stroke_line(nt_canvas *cv, double x0, double y0, double x1, double y1, double width,
+                    uint32_t rgb);
 
 /* Resolve a cell colour against the palette. fg selects the default fg vs bg. */
 uint32_t nt_resolve_color(const nt_palette *p, uint32_t c, bool fg);

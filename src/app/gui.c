@@ -1,0 +1,821 @@
+/* GUI front-end: one window, one terminal session (tabs/panes arrive with M4).
+ * Event loop: Wayland fd, PTY, signalfd, key-repeat timer, cursor-blink timer, config inotify.
+ * Rendering is damage-driven: rows changed since the target buffer's last frame are redrawn;
+ * frames are paced by wl_surface.frame; nothing runs while idle (blink stops after 10 s idle). */
+#include "gui.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/inotify.h>
+#include <sys/signalfd.h>
+#include <sys/timerfd.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+
+#include "font.h"
+#include "input.h"
+#include "loop.h"
+#include "nt/config.h"
+#include "nt/render.h"
+#include "nt/theme.h"
+#include "session.h"
+#include "win.h"
+
+#define TITLEBAR_LOGICAL 36
+#define EDGE_LOGICAL 6
+#define BLINK_MS 530
+#define BLINK_IDLE_STOP_MS 10000
+
+typedef struct sel_pt { int x; long line; } sel_pt; /* line: absolute (history index space) */
+
+typedef struct gui {
+    nt_loop loop;
+    nt_win *win;
+    nt_win_state wst;      /* last configured window state (valid before win is set) */
+    nt_config cfg;
+    char cfg_path[PATH_MAX];
+    int ino, sfd, blink_fd;
+    nt_palette pal;
+    nt_font *font;
+    double font_scale, font_size;
+    nt_session s;
+    bool session_started, quit;
+    int exit_code;
+
+    /* geometry in device pixels */
+    int dev_w, dev_h, title_h, pad, edge;
+    uint16_t cols, rows;
+    bool configured, focused, ssd, csd;
+
+    /* damage tracking */
+    uint64_t frame;        /* id of the last committed frame */
+    uint64_t *row_mod;     /* per visible row: frame id at which it last changed */
+    uint64_t chrome_mod;   /* titlebar/padding */
+    bool want_draw;
+    nt_cursor last_cur;
+    bool last_blink_on;
+
+    /* scrollback view and selection */
+    long view_off;         /* lines scrolled back from live view */
+    bool selecting, has_sel;
+    sel_pt sel_a, sel_b;
+    double click_time;
+    int click_count;
+    double scroll_acc;
+
+    /* cursor blink */
+    bool blink_on, blink_armed;
+    double last_activity;
+
+    /* CSD */
+    int hover_btn;         /* 0 none, 1 minimize, 2 maximize, 3 close */
+    char title[256];
+    nt_cell *tmp_row;      /* history row expansion */
+    const char *const *cmd; /* -e command, or NULL for the configured shell */
+} gui;
+
+static double now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+}
+
+static void mark_all(gui *g)
+{
+    uint64_t next = g->frame + 1;
+    for (int y = 0; y < g->rows; y++) g->row_mod[y] = next;
+    g->chrome_mod = next;
+    g->want_draw = true;
+}
+
+static void mark_row(gui *g, int y)
+{
+    if (y >= 0 && y < g->rows) { g->row_mod[y] = g->frame + 1; g->want_draw = true; }
+}
+
+/* ---- config application ---- */
+
+static void cfg_report(void *ctx, unsigned line, const char *msg)
+{
+    gui *g = ctx;
+    fprintf(stderr, "nt: %s:%u: %s\n", g->cfg_path, line, msg);
+}
+
+static int scaled(gui *g, int logical) { return (int)lround(logical * (g->font_scale > 0 ? g->font_scale : 1.0)); }
+
+static void layout(gui *g);
+
+static bool open_font(gui *g, double scale)
+{
+    double size = nt_cfg_n(&g->cfg, NT_SET_FONT_SIZE) + g->font_size;
+    if (size < 4) size = 4;
+    nt_font *f = nt_font_open(nt_cfg_s(&g->cfg, NT_SET_FONT_FAMILY), size, scale);
+    if (!f) { fprintf(stderr, "nt: cannot open font '%s'\n", nt_cfg_s(&g->cfg, NT_SET_FONT_FAMILY)); return false; }
+    nt_font_close(g->font);
+    g->font = f;
+    g->font_scale = scale;
+    return true;
+}
+
+static void apply_config(gui *g, bool initial)
+{
+    nt_palette_init(&g->pal, nt_cfg_e(&g->cfg, NT_SET_THEME) == 1 ? NT_THEME_LIGHT : NT_THEME_DARK);
+    double opacity = nt_cfg_n(&g->cfg, NT_SET_OPACITY);
+    if (g->win) nt_win_set_translucent(g->win, opacity < 1.0);
+    if (!initial) {
+        open_font(g, g->font_scale);
+        layout(g);
+        mark_all(g);
+    }
+}
+
+static void reload_config(gui *g)
+{
+    nt_config c;
+    if (nt_config_init(&c) < 0) return;
+    if (nt_config_load(&c, g->cfg_path, cfg_report, g) < 0) { nt_config_free(&c); return; }
+    nt_config_free(&g->cfg);
+    g->cfg = c;
+    apply_config(g, false);
+}
+
+/* ---- layout ---- */
+
+static void layout(gui *g)
+{
+    if (!g->font) return;
+    const nt_metrics *m = nt_font_metrics(g->font);
+    const nt_win_state *st = (&g->wst);
+    g->dev_w = (int)lround(st->w * st->scale);
+    g->dev_h = (int)lround(st->h * st->scale);
+    g->ssd = g->wst.ssd;
+    g->csd = !g->ssd && !st->fullscreen;
+    g->title_h = g->csd ? scaled(g, TITLEBAR_LOGICAL) : 0;
+    g->pad = scaled(g, (int)nt_cfg_i(&g->cfg, NT_SET_PADDING));
+    g->edge = (g->csd && !st->maximized && !st->tiled) ? EDGE_LOGICAL : 0;
+    int cols = (g->dev_w - 2 * g->pad) / m->cw, rows = (g->dev_h - g->title_h - 2 * g->pad) / m->ch;
+    if (cols < 2) cols = 2;
+    if (rows < 1) rows = 1;
+    if (cols > 1000) cols = 1000;
+    if (rows > 500) rows = 500;
+    if (cols != g->cols || rows != g->rows) {
+        uint64_t *rm = calloc((size_t)rows, sizeof *rm);
+        nt_cell *tr = calloc((size_t)cols, sizeof *tr);
+        if (!rm || !tr) { free(rm); free(tr); return; }
+        if (g->session_started &&
+            nt_session_resize(&g->s, (uint16_t)cols, (uint16_t)rows, (uint16_t)(cols * m->cw),
+                              (uint16_t)(rows * m->ch)) < 0) { free(rm); free(tr); return; }
+        free(g->row_mod);
+        free(g->tmp_row);
+        g->row_mod = rm;
+        g->tmp_row = tr;
+        g->cols = (uint16_t)cols;
+        g->rows = (uint16_t)rows;
+        g->has_sel = false;
+    }
+    mark_all(g);
+}
+
+/* ---- visible rows, history view ---- */
+
+static long history_lines(gui *g) { return (long)nt_term_history_lines(g->s.term); }
+
+static const nt_cell *view_row(gui *g, int y)
+{
+    long hist = history_lines(g);
+    long line = hist + y - g->view_off;
+    if (line >= hist) return nt_term_row(g->s.term, (uint16_t)(line - hist));
+    uint16_t len = 0;
+    const nt_cell *h = line >= 0 ? nt_term_history_row(g->s.term, (size_t)line, &len) : NULL;
+    memset(g->tmp_row, 0, (size_t)g->cols * sizeof *g->tmp_row);
+    if (h) memcpy(g->tmp_row, h, (size_t)(len < g->cols ? len : g->cols) * sizeof *h);
+    return g->tmp_row;
+}
+
+static void set_view(gui *g, long off)
+{
+    long max = history_lines(g);
+    if (nt_term_modes(g->s.term) & NT_MODE_ALT_SCREEN) max = 0;
+    if (off < 0) off = 0;
+    if (off > max) off = max;
+    if (off != g->view_off) { g->view_off = off; mark_all(g); }
+}
+
+/* ---- selection ---- */
+
+static bool sel_norm(gui *g, sel_pt *a, sel_pt *b)
+{
+    if (!g->has_sel) return false;
+    *a = g->sel_a;
+    *b = g->sel_b;
+    if (b->line < a->line || (b->line == a->line && b->x < a->x)) { sel_pt t = *a; *a = *b; *b = t; }
+    return !(a->line == b->line && a->x == b->x);
+}
+
+static int row_spans(gui *g, int y, nt_span *sp)
+{
+    sel_pt a, b;
+    if (!sel_norm(g, &a, &b)) return 0;
+    long line = history_lines(g) + y - g->view_off;
+    if (line < a.line || line > b.line) return 0;
+    int x0 = line == a.line ? a.x : 0, x1 = line == b.line ? b.x : g->cols;
+    if (x1 <= x0) return 0;
+    *sp = (nt_span){ x0, x1, g->pal.selection };
+    return 1;
+}
+
+static const nt_cell *abs_row(gui *g, long line, uint16_t *len)
+{
+    long hist = history_lines(g);
+    if (line >= hist) { *len = g->cols; return nt_term_row(g->s.term, (uint16_t)(line - hist)); }
+    return line >= 0 ? nt_term_history_row(g->s.term, (size_t)line, len) : NULL;
+}
+
+static void copy_selection(gui *g)
+{
+    sel_pt a, b;
+    if (!sel_norm(g, &a, &b)) return;
+    size_t cap = (size_t)(b.line - a.line + 1) * ((size_t)g->cols * 4 + 1) + 1, n = 0;
+    if (cap > (64u << 20)) return;
+    char *out = malloc(cap);
+    if (!out) return;
+    for (long line = a.line; line <= b.line; line++) {
+        uint16_t len = 0;
+        const nt_cell *r = abs_row(g, line, &len);
+        int x0 = line == a.line ? a.x : 0, x1 = line == b.line ? b.x : g->cols;
+        if (x1 > len) x1 = len;
+        size_t start = n, keep = n;
+        for (int x = x0; r && x < x1; x++) {
+            if (r[x].flags & NT_CELL_WIDE_SPACER) continue;
+            uint32_t cp = r[x].cp ? r[x].cp : ' ';
+            n += nt_utf8_encode(cp, out + n);
+            if (cp != ' ') keep = n;
+        }
+        bool wrapped = r && len > 0 && len == g->cols && (r[len - 1].flags & NT_CELL_WRAPPED);
+        if (line != b.line && !wrapped) { n = keep; out[n++] = '\n'; }
+        else if (line == b.line) n = keep > start || n == start ? keep : n;
+    }
+    nt_win_set_clipboard(g->win, out, n);
+    free(out);
+}
+
+static bool is_word(uint32_t cp) { return cp > ' ' && !strchr("\"'`()[]{}<>|;,", (int)(cp < 128 ? cp : 'a')); }
+
+static void select_word(gui *g, int x, long line)
+{
+    uint16_t len = 0;
+    const nt_cell *r = abs_row(g, line, &len);
+    if (!r || x >= len || !is_word(r[x].cp)) return;
+    int a = x, b = x;
+    while (a > 0 && is_word(r[a - 1].cp)) a--;
+    while (b + 1 < len && is_word(r[b + 1].cp)) b++;
+    g->sel_a = (sel_pt){ a, line };
+    g->sel_b = (sel_pt){ b + 1, line };
+    g->has_sel = true;
+}
+
+/* ---- drawing ---- */
+
+static void draw_text(gui *g, nt_canvas *cv, int x, int baseline, const char *s, uint32_t rgb, int max_w)
+{
+    const nt_metrics *m = nt_font_metrics(g->font);
+    const unsigned char *p = (const unsigned char *)s;
+    int pen = x;
+    while (*p && pen + m->cw <= x + max_w) {
+        uint32_t cp = *p++;
+        if (cp >= 0xc0) { /* decode UTF-8 (title is sanitized UTF-8) */
+            int n = cp >= 0xf0 ? 3 : cp >= 0xe0 ? 2 : 1;
+            cp &= 0x3fu >> n;
+            while (n-- && (*p & 0xc0) == 0x80) cp = cp << 6 | (*p++ & 0x3fu);
+        }
+        const nt_glyph *gl = nt_font_glyph(g->font, cp, 0);
+        if (gl) nt_blend_mask(cv, pen + gl->left, baseline - gl->top, gl, rgb);
+        pen += (nt_wcwidth(cp) == 2 ? 2 : 1) * m->cw;
+    }
+}
+
+static void draw_titlebar(gui *g, nt_canvas *cv)
+{
+    int h = g->title_h, w = g->dev_w;
+    nt_fill(cv, 0, 0, w, h, g->pal.surface, 255);
+    nt_fill(cv, 0, h - scaled(g, 1), w, scaled(g, 1), g->pal.border, 255);
+    const nt_metrics *m = nt_font_metrics(g->font);
+    int bw = scaled(g, 40), icon = scaled(g, 10);
+    double lw = g->font_scale > 1.4 ? 1.5 * g->font_scale / 1.5 : 1.2;
+    uint32_t fg = g->focused ? g->pal.text : g->pal.text_muted;
+    for (int i = 1; i <= 3; i++) {
+        int bx = w - bw * (4 - i), cx = bx + bw / 2, cy = h / 2;
+        if (g->hover_btn == i) {
+            int r = scaled(g, 14);
+            nt_fill_rounded(cv, cx - r, cy - r, 2 * r, 2 * r, r, i == 3 ? g->pal.danger : g->pal.border, 255);
+        }
+        uint32_t ic = (g->hover_btn == 3 && i == 3) ? g->pal.accent_text : fg;
+        double hi = icon / 2.0;
+        if (i == 1) nt_stroke_line(cv, cx - hi, cy + 0.5, cx + hi, cy + 0.5, lw, ic);
+        else if (i == 2) {
+            nt_stroke_line(cv, cx - hi, cy - hi, cx + hi, cy - hi, lw, ic);
+            nt_stroke_line(cv, cx + hi, cy - hi, cx + hi, cy + hi, lw, ic);
+            nt_stroke_line(cv, cx + hi, cy + hi, cx - hi, cy + hi, lw, ic);
+            nt_stroke_line(cv, cx - hi, cy + hi, cx - hi, cy - hi, lw, ic);
+        } else {
+            nt_stroke_line(cv, cx - hi, cy - hi, cx + hi, cy + hi, lw, ic);
+            nt_stroke_line(cv, cx + hi, cy - hi, cx - hi, cy + hi, lw, ic);
+        }
+    }
+    /* Title centred in the space left of the buttons. */
+    int avail = w - 3 * bw - 2 * scaled(g, 16);
+    int tw = 0;
+    for (const unsigned char *p = (const unsigned char *)g->title; *p; p++) tw += (*p & 0xc0) != 0x80;
+    tw *= m->cw;
+    if (tw > avail) tw = avail;
+    int tx = (w - tw) / 2;
+    if (tx + tw > w - 3 * bw - scaled(g, 16)) tx = w - 3 * bw - scaled(g, 16) - tw;
+    if (tx < scaled(g, 16)) tx = scaled(g, 16);
+    draw_text(g, cv, tx, (h - m->ch) / 2 + m->ascent, g->title, fg, avail);
+}
+
+static void render(gui *g)
+{
+    if (!g->configured || !g->font || !g->session_started || nt_win_frame_pending(g->win)) return;
+    g->want_draw = false;
+    uint64_t last;
+    nt_canvas *cv = nt_win_begin(g->win, &last);
+    if (!cv) { g->want_draw = true; return; }
+    if (cv->w != g->dev_w || cv->h != g->dev_h) last = 0;
+    const nt_metrics *m = nt_font_metrics(g->font);
+    uint8_t alpha = (uint8_t)lround(nt_cfg_n(&g->cfg, NT_SET_OPACITY) * 255.0);
+    int ox = g->pad, oy = g->title_h + g->pad;
+    int grid_w = g->cols * m->cw, grid_h = g->rows * m->ch;
+
+    if (last == 0 || g->chrome_mod > last) {
+        /* Background around the grid (padding and remainder). */
+        nt_fill(cv, 0, g->title_h, g->dev_w, oy - g->title_h, g->pal.bg, alpha);
+        nt_fill(cv, 0, oy + grid_h, g->dev_w, g->dev_h - oy - grid_h, g->pal.bg, alpha);
+        nt_fill(cv, 0, oy, ox, grid_h, g->pal.bg, alpha);
+        nt_fill(cv, ox + grid_w, oy, g->dev_w - ox - grid_w, grid_h, g->pal.bg, alpha);
+        if (g->csd) draw_titlebar(g, cv);
+        nt_win_damage(g->win, 0, 0, g->dev_w, g->dev_h);
+    }
+
+    nt_cursor cur = nt_term_get_cursor(g->s.term);
+    bool blink = cur.blink || nt_cfg_b(&g->cfg, NT_SET_CURSOR_BLINK);
+    if (!(nt_term_modes(g->s.term) & NT_MODE_CURSOR_VISIBLE)) cur.visible = false;
+    if (blink && g->focused && !g->blink_on) cur.visible = false;
+    if (g->view_off > 0) cur.visible = false;
+    int cfg_style = nt_cfg_e(&g->cfg, NT_SET_CURSOR_STYLE);
+    if (cur.style == NT_CURSOR_BLOCK && !cur.blink && cfg_style != NT_CURSOR_BLOCK) cur.style = (uint8_t)cfg_style;
+
+    nt_render_ctx rc = { cv, m, &g->pal, ox, oy, alpha, nt_font_glyph, g->font };
+    for (int y = 0; y < g->rows; y++) {
+        if (last != 0 && g->row_mod[y] <= last) continue;
+        nt_span sp;
+        int ns = row_spans(g, y, &sp);
+        nt_render_row(&rc, y, view_row(g, y), g->cols, &sp, ns, y == cur.y ? cur.x : -1, cur, g->focused);
+        nt_win_damage(g->win, ox, oy + y * m->ch, grid_w, m->ch);
+    }
+    /* Debug aid for visual verification: NT_SCREENSHOT=path.ppm dumps every committed frame
+     * exactly as rendered (device pixels). Off unless the variable is set. */
+    const char *shot = getenv("NT_SCREENSHOT");
+    if (shot) {
+        FILE *f = fopen(shot, "wb");
+        if (f) {
+            fprintf(f, "P6\n%d %d\n255\n", cv->w, cv->h);
+            for (int i = 0; i < cv->w * cv->h; i++) {
+                uint32_t p = cv->px[i];
+                unsigned char rgb[3] = { (unsigned char)(p >> 16), (unsigned char)(p >> 8), (unsigned char)p };
+                fwrite(rgb, 1, 3, f);
+            }
+            fclose(f);
+        }
+    }
+    nt_win_commit(g->win, ++g->frame);
+}
+
+/* ---- session / terminal updates ---- */
+
+static void after_output(gui *g)
+{
+    nt_term *t = g->s.term;
+    bool any = false;
+    for (uint16_t y = 0; y < g->rows; y++)
+        if (nt_term_row_dirty(t, y)) { any = true; if (g->view_off == 0) mark_row(g, y); }
+    nt_term_clear_damage(t);
+    if (any && g->view_off > 0) mark_all(g);
+    nt_cursor c = nt_term_get_cursor(t);
+    if (c.x != g->last_cur.x || c.y != g->last_cur.y || c.visible != g->last_cur.visible ||
+        c.style != g->last_cur.style) {
+        mark_row(g, g->last_cur.y);
+        mark_row(g, c.y);
+        g->last_cur = c;
+    }
+    bool changed;
+    const char *title = nt_term_title(t, &changed);
+    if (changed) {
+        snprintf(g->title, sizeof g->title, "%s", title[0] ? title : "nt");
+        nt_win_set_title(g->win, g->title);
+        g->chrome_mod = g->frame + 1;
+        g->want_draw = true;
+    }
+    nt_term_take_bell(t); /* visual bell: M2 */
+}
+
+static void arm_blink(gui *g)
+{
+    nt_cursor c = nt_term_get_cursor(g->s.term);
+    bool want = g->focused && (c.blink || nt_cfg_b(&g->cfg, NT_SET_CURSOR_BLINK)) &&
+                now_ms() - g->last_activity < BLINK_IDLE_STOP_MS;
+    if (want == g->blink_armed) return;
+    g->blink_armed = want;
+    struct itimerspec its = { 0 };
+    if (want) its.it_value.tv_nsec = its.it_interval.tv_nsec = BLINK_MS * 1000000L;
+    timerfd_settime(g->blink_fd, 0, &its, NULL);
+    if (!want && !g->blink_on) { g->blink_on = true; mark_row(g, c.y); }
+}
+
+static void activity(gui *g)
+{
+    g->last_activity = now_ms();
+    if (!g->blink_on) { g->blink_on = true; mark_row(g, g->last_cur.y); }
+    arm_blink(g);
+}
+
+static void on_pty(void *ctx, int fd, uint32_t ev)
+{
+    gui *g = ctx;
+    (void)fd;
+    if (ev & EPOLLOUT) nt_pty_flush(&g->s.pty);
+    if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR)) {
+        bool more;
+        if (nt_session_pump(&g->s, &more)) { after_output(g); activity(g); }
+    }
+    if (g->s.eof) nt_loop_del(&g->loop, g->s.pty.master);
+    else nt_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | (nt_pty_pending(&g->s.pty) ? EPOLLOUT : 0u));
+}
+
+static void send_bytes(gui *g, const char *b, size_t n)
+{
+    if (!n || g->s.eof) return;
+    if (nt_pty_write(&g->s.pty, (const uint8_t *)b, n) < 0) fprintf(stderr, "nt: input dropped (child not reading)\n");
+    if (nt_pty_pending(&g->s.pty)) nt_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | EPOLLOUT);
+}
+
+static bool start_session(gui *g)
+{
+    const char *shell = nt_cfg_s(&g->cfg, NT_SET_SHELL);
+    const char *argv[] = { "/bin/sh", "-c", shell, NULL };
+    const char *const *cmd = g->cmd ? g->cmd : shell[0] ? argv : NULL;
+    size_t sb = (size_t)nt_cfg_i(&g->cfg, NT_SET_SCROLLBACK_MIB) << 20;
+    int r = nt_session_start(&g->s, cmd, NULL, g->cols, g->rows, sb);
+    if (r < 0) { fprintf(stderr, "nt: cannot start shell: %s\n", strerror(-r)); return false; }
+    nt_loop_add(&g->loop, g->s.pty.master, EPOLLIN, on_pty, g);
+    g->session_started = true;
+    return true;
+}
+
+/* ---- window callbacks ---- */
+
+static void on_configure(void *ud, const nt_win_state *st)
+{
+    gui *g = ud;
+    g->wst = *st;
+    if (!g->font || fabs(st->scale - g->font_scale) > 1e-6) open_font(g, st->scale);
+    g->configured = true;
+    layout(g);
+}
+
+static void on_close(void *ud) { ((gui *)ud)->quit = true; }
+
+static void on_focus(void *ud, bool in)
+{
+    gui *g = ud;
+    g->focused = in;
+    g->chrome_mod = g->frame + 1;
+    mark_row(g, g->last_cur.y);
+    activity(g);
+}
+
+static void font_delta(gui *g, double d)
+{
+    g->font_size = d == 0 ? 0 : g->font_size + d;
+    if (open_font(g, g->font_scale)) layout(g);
+}
+
+static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned mods)
+{
+    gui *g = ud;
+    activity(g);
+    unsigned cs = NT_MOD_CTRL | NT_MOD_SHIFT;
+    if ((mods & cs) == cs) {
+        switch (ks) {
+        case XKB_KEY_C: case XKB_KEY_c: copy_selection(g); return;
+        case XKB_KEY_V: case XKB_KEY_v: nt_win_request_paste(g->win); return;
+        case XKB_KEY_plus: case XKB_KEY_equal: font_delta(g, 1); return;
+        case XKB_KEY_underscore: case XKB_KEY_minus: font_delta(g, -1); return;
+        case XKB_KEY_parenright: case XKB_KEY_0: font_delta(g, 0); return;
+        default: break;
+        }
+    }
+    if (mods == NT_MOD_SHIFT) {
+        long page = g->rows > 1 ? g->rows - 1 : 1;
+        switch (ks) {
+        case XKB_KEY_Page_Up: set_view(g, g->view_off + page); return;
+        case XKB_KEY_Page_Down: set_view(g, g->view_off - page); return;
+        case XKB_KEY_Home: set_view(g, LONG_MAX); return;
+        case XKB_KEY_End: set_view(g, 0); return;
+        default: break;
+        }
+    }
+    char out[64];
+    size_t n = nt_key_encode(ks, text, len, mods, nt_term_modes(g->s.term), out, sizeof out);
+    if (n) { set_view(g, 0); send_bytes(g, out, n); }
+}
+
+static void on_paste(void *ud, const char *data, size_t len)
+{
+    gui *g = ud;
+    char *buf = malloc(len + 16);
+    if (!buf) return;
+    size_t n = nt_paste_encode(data, len, nt_term_modes(g->s.term), buf, len + 16);
+    set_view(g, 0);
+    send_bytes(g, buf, n);
+    free(buf);
+}
+
+/* Map a logical point to a grid cell (clamped). */
+static sel_pt cell_at(gui *g, double lx, double ly)
+{
+    const nt_metrics *m = nt_font_metrics(g->font);
+    double s = (&g->wst)->scale;
+    int x = (int)floor((lx * s - g->pad + m->cw / 2.0) / m->cw);
+    int y = (int)floor((ly * s - g->title_h - g->pad) / m->ch);
+    if (x < 0) x = 0;
+    if (x > g->cols) x = g->cols;
+    if (y < 0) y = 0;
+    if (y >= g->rows) y = g->rows - 1;
+    return (sel_pt){ x, history_lines(g) + y - g->view_off };
+}
+
+static unsigned edge_at(gui *g, double lx, double ly)
+{
+    const nt_win_state *st = (&g->wst);
+    if (!g->edge) return NT_EDGE_NONE;
+    unsigned e = 0;
+    if (lx < g->edge) e |= NT_EDGE_LEFT;
+    if (lx >= st->w - g->edge) e |= NT_EDGE_RIGHT;
+    if (ly < g->edge) e |= NT_EDGE_TOP;
+    if (ly >= st->h - g->edge) e |= NT_EDGE_BOTTOM;
+    return e;
+}
+
+static int button_at(gui *g, double lx, double ly)
+{
+    const nt_win_state *st = (&g->wst);
+    if (!g->csd || ly >= TITLEBAR_LOGICAL) return 0;
+    int i = (int)((st->w - lx) / 40.0); /* 0 = close, 1 = maximize, 2 = minimize */
+    return lx < st->w && i <= 2 ? 3 - i : 0;
+}
+
+static void on_pointer(void *ud, enum nt_ptr_ev ev, double x, double y, int button, unsigned mods)
+{
+    gui *g = ud;
+    (void)mods;
+    if (!g->font) return;
+    unsigned edge = edge_at(g, x, y);
+    int btn = button_at(g, x, y);
+    bool in_title = g->csd && y < TITLEBAR_LOGICAL && !edge;
+    if (ev == NT_PTR_LEAVE) btn = 0;
+    if (btn != g->hover_btn) { g->hover_btn = btn; g->chrome_mod = g->frame + 1; g->want_draw = true; }
+
+    if (ev == NT_PTR_MOTION || ev == NT_PTR_ENTER) {
+        static const enum nt_ptr_shape shapes[16] = {
+            [NT_EDGE_TOP] = NT_PTR_RESIZE_N, [NT_EDGE_BOTTOM] = NT_PTR_RESIZE_S,
+            [NT_EDGE_LEFT] = NT_PTR_RESIZE_W, [NT_EDGE_RIGHT] = NT_PTR_RESIZE_E,
+            [NT_EDGE_TOP | NT_EDGE_LEFT] = NT_PTR_RESIZE_NW, [NT_EDGE_TOP | NT_EDGE_RIGHT] = NT_PTR_RESIZE_NE,
+            [NT_EDGE_BOTTOM | NT_EDGE_LEFT] = NT_PTR_RESIZE_SW, [NT_EDGE_BOTTOM | NT_EDGE_RIGHT] = NT_PTR_RESIZE_SE,
+        };
+        nt_win_set_pointer(g->win, edge ? shapes[edge] : in_title ? NT_PTR_DEFAULT : NT_PTR_TEXT);
+        if (g->selecting && ev == NT_PTR_MOTION) {
+            sel_pt p = cell_at(g, x, y);
+            if (p.x != g->sel_b.x || p.line != g->sel_b.line) { g->sel_b = p; g->has_sel = true; mark_all(g); }
+        }
+        return;
+    }
+    if (ev == NT_PTR_PRESS && button == NT_BTN_LEFT) {
+        if (edge) { nt_win_begin_resize(g->win, edge); return; }
+        if (in_title) {
+            double t = now_ms();
+            bool dbl = t - g->click_time < 400;
+            g->click_time = t;
+            if (btn == 0 && dbl) nt_win_toggle_maximize(g->win);
+            else if (btn == 0) nt_win_begin_move(g->win);
+            return;
+        }
+        double t = now_ms();
+        g->click_count = t - g->click_time < 400 ? g->click_count + 1 : 1;
+        g->click_time = t;
+        sel_pt p = cell_at(g, x, y);
+        if (g->click_count == 2) { select_word(g, p.x, p.line); g->selecting = false; }
+        else if (g->click_count >= 3) {
+            g->sel_a = (sel_pt){ 0, p.line };
+            g->sel_b = (sel_pt){ g->cols, p.line };
+            g->has_sel = true;
+            g->selecting = false;
+        } else {
+            g->sel_a = g->sel_b = p;
+            g->has_sel = false;
+            g->selecting = true;
+        }
+        mark_all(g);
+    } else if (ev == NT_PTR_RELEASE && button == NT_BTN_LEFT) {
+        if (in_title && btn && btn == g->hover_btn) {
+            if (btn == 1) nt_win_minimize(g->win);
+            else if (btn == 2) nt_win_toggle_maximize(g->win);
+            else g->quit = true;
+        }
+        g->selecting = false;
+    } else if (ev == NT_PTR_PRESS && button == NT_BTN_MIDDLE) {
+        nt_win_request_paste(g->win);
+    }
+}
+
+static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
+{
+    gui *g = ud;
+    (void)x; (void)y; (void)mods;
+    g->scroll_acc += lines;
+    int n = (int)g->scroll_acc;
+    if (!n) return;
+    g->scroll_acc -= n;
+    if (nt_term_modes(g->s.term) & NT_MODE_ALT_SCREEN) {
+        /* Alternate-scroll: wheel becomes arrow keys in full-screen apps (less, vim). */
+        char out[16];
+        uint32_t ks = n < 0 ? XKB_KEY_Up : XKB_KEY_Down;
+        size_t len = nt_key_encode(ks, "", 0, 0, nt_term_modes(g->s.term), out, sizeof out);
+        for (int i = 0; i < abs(n) * 3; i++) send_bytes(g, out, len);
+    } else {
+        set_view(g, g->view_off - n * 3);
+    }
+}
+
+static void on_frame(void *ud) { gui *g = ud; if (g->want_draw) render(g); }
+
+static void on_watch(void *ud, int fd, bool add);
+
+/* ---- loop callbacks ---- */
+
+static bool wl_readable;
+static void on_wl(void *ctx, int fd, uint32_t ev) { (void)ctx; (void)fd; (void)ev; wl_readable = true; }
+static void on_wl_timer(void *ctx, int fd, uint32_t ev) { (void)fd; (void)ev; nt_win_timer(((gui *)ctx)->win); }
+static void on_watched(void *ctx, int fd, uint32_t ev) { (void)ev; nt_win_fd_ready(((gui *)ctx)->win, fd); }
+static void on_watch(void *ud, int fd, bool add)
+{
+    gui *g = ud;
+    if (add) nt_loop_add(&g->loop, fd, EPOLLIN, on_watched, g);
+    else nt_loop_del(&g->loop, fd);
+}
+
+static void on_blink(void *ctx, int fd, uint32_t ev)
+{
+    gui *g = ctx;
+    (void)ev;
+    uint64_t n;
+    if (read(fd, &n, sizeof n) != (ssize_t)sizeof n) return;
+    g->blink_on = !g->blink_on;
+    mark_row(g, g->last_cur.y);
+    arm_blink(g); /* stops after idle */
+}
+
+static void on_inotify(void *ctx, int fd, uint32_t ev)
+{
+    gui *g = ctx;
+    (void)ev;
+    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
+    bool hit = false;
+    ssize_t n;
+    const char *base = strrchr(g->cfg_path, '/');
+    base = base ? base + 1 : g->cfg_path;
+    while ((n = read(fd, buf, sizeof buf)) > 0)
+        for (char *p = buf; p < buf + n;) {
+            struct inotify_event *e = (struct inotify_event *)p;
+            if (e->len && !strcmp(e->name, base)) hit = true;
+            p += sizeof *e + e->len;
+        }
+    if (hit) reload_config(g);
+}
+
+static void on_signal(void *ctx, int fd, uint32_t ev)
+{
+    gui *g = ctx;
+    (void)ev;
+    struct signalfd_siginfo si;
+    while (read(fd, &si, sizeof si) == (ssize_t)sizeof si) {
+        if (si.ssi_signo == SIGCHLD) {
+            if (nt_pty_reap(&g->s.pty) == 1) g->s.exited = true;
+        } else {
+            g->quit = true;
+        }
+    }
+}
+
+static void watch_config(gui *g)
+{
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof dir, "%s", g->cfg_path);
+    char *slash = strrchr(dir, '/');
+    if (!slash) return;
+    *slash = '\0';
+    g->ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (g->ino < 0) return;
+    /* Directory may not exist yet (no config): settings UI creates it; watch parent then. */
+    if (inotify_add_watch(g->ino, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE) < 0) {
+        close(g->ino);
+        g->ino = -1;
+        return;
+    }
+    nt_loop_add(&g->loop, g->ino, EPOLLIN, on_inotify, g);
+}
+
+int nt_gui_main(const char *const *cmd)
+{
+    static gui G;
+    gui *g = &G;
+    g->sfd = g->ino = g->blink_fd = -1;
+    g->blink_on = true;
+    g->cmd = cmd;
+    snprintf(g->title, sizeof g->title, "nt");
+
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGCHLD);
+    sigaddset(&mask, SIGINT);
+    sigaddset(&mask, SIGTERM);
+    sigprocmask(SIG_BLOCK, &mask, NULL);
+    signal(SIGPIPE, SIG_IGN);
+
+    if (nt_config_init(&g->cfg) < 0) return 1;
+    if (nt_config_default_path(g->cfg_path, sizeof g->cfg_path) == 0)
+        nt_config_load(&g->cfg, g->cfg_path, cfg_report, g);
+    apply_config(g, true);
+    if (nt_loop_init(&g->loop) < 0) return 1;
+
+    /* Initial geometry from 1x metrics: 100x30 cells. */
+    if (!open_font(g, 1.0)) return 1;
+    const nt_metrics *m = nt_font_metrics(g->font);
+    int pad = (int)nt_cfg_i(&g->cfg, NT_SET_PADDING);
+    int w = 100 * m->cw + 2 * pad, h = 30 * m->ch + 2 * pad + TITLEBAR_LOGICAL;
+    g->cols = 100;
+    g->rows = 30;
+    g->row_mod = calloc(g->rows, sizeof *g->row_mod);
+    g->tmp_row = calloc(g->cols, sizeof *g->tmp_row);
+    if (!g->row_mod || !g->tmp_row) return 1;
+
+    /* Start the shell before creating the window: its startup overlaps ours. */
+    if (!start_session(g)) return 1;
+
+    nt_win_handler hd = { g, on_configure, on_close, on_key, on_focus, on_pointer, on_scroll,
+                          on_frame, on_paste, on_watch };
+    g->win = nt_win_open(&hd, "dev.nt.terminal", "nt", w, h, nt_cfg_n(&g->cfg, NT_SET_OPACITY) < 1.0);
+    if (!g->win) { fprintf(stderr, "nt: cannot connect to a Wayland compositor\n"); nt_session_stop(&g->s); return 1; }
+
+    g->sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    g->blink_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    nt_loop_add(&g->loop, g->sfd, EPOLLIN, on_signal, g);
+    nt_loop_add(&g->loop, g->blink_fd, EPOLLIN, on_blink, g);
+    nt_loop_add(&g->loop, nt_win_fd(g->win), EPOLLIN, on_wl, g);
+    nt_loop_add(&g->loop, nt_win_timer_fd(g->win), EPOLLIN, on_wl_timer, g);
+    watch_config(g);
+    if (getenv("NT_TRACE_STARTUP")) fprintf(stderr, "nt: window created at %.2f ms\n", now_ms());
+
+    while (!g->quit) {
+        if (g->want_draw) render(g);
+        if (nt_win_prepare(g->win) < 0) break;
+        wl_readable = false;
+        if (nt_loop_run_once(&g->loop, -1) < 0) { nt_win_dispatch(g->win, false); break; }
+        if (nt_win_dispatch(g->win, wl_readable) < 0) break;
+        if (g->s.eof && g->s.exited) break;
+    }
+
+    int st = g->s.pty.exit_status;
+    bool exited = g->s.exited;
+    nt_session_stop(&g->s); /* SIGHUP to the shell if still running */
+    if (!exited) waitpid(-1, NULL, WNOHANG);
+    nt_win_destroy(g->win);
+    nt_font_close(g->font);
+    nt_config_free(&g->cfg);
+    if (g->ino >= 0) close(g->ino);
+    close(g->sfd);
+    close(g->blink_fd);
+    nt_loop_fini(&g->loop);
+    free(g->row_mod);
+    free(g->tmp_row);
+    return exited && WIFEXITED(st) ? WEXITSTATUS(st) : 0;
+}

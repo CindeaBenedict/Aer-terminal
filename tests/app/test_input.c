@@ -1,0 +1,57 @@
+#include "../../src/app/input.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+
+#include "nt/term.h"
+
+static int failures;
+#define EXPECT(ks, text, mods, modes, want) do { \
+    char o[64]; size_t n = nt_key_encode(ks, text, strlen(text), mods, modes, o, sizeof o); \
+    if (n != sizeof(want) - 1 || memcmp(o, want, n)) { \
+        fprintf(stderr, "%s:%d: key %#x mods %u: got %zu bytes\n", __FILE__, __LINE__, (unsigned)(ks), (unsigned)(mods), n); \
+        failures++; } } while (0)
+
+int main(void)
+{
+    EXPECT(XKB_KEY_a, "a", 0, 0, "a");
+    EXPECT(XKB_KEY_a, "a", NT_MOD_ALT, 0, "\x1b" "a");
+    EXPECT(XKB_KEY_c, "\x03", NT_MOD_CTRL, 0, "\x03");
+    EXPECT(XKB_KEY_space, " ", NT_MOD_CTRL, 0, "\0");
+    EXPECT(XKB_KEY_Up, "", 0, 0, "\x1b[A");
+    EXPECT(XKB_KEY_Up, "", 0, NT_MODE_CURSOR_KEYS_APP, "\x1bOA");
+    EXPECT(XKB_KEY_Up, "", NT_MOD_CTRL, NT_MODE_CURSOR_KEYS_APP, "\x1b[1;5A");
+    EXPECT(XKB_KEY_Left, "", NT_MOD_SHIFT | NT_MOD_ALT, 0, "\x1b[1;4D");
+    EXPECT(XKB_KEY_Home, "", 0, 0, "\x1b[H");
+    EXPECT(XKB_KEY_End, "", 0, NT_MODE_CURSOR_KEYS_APP, "\x1bOF");
+    EXPECT(XKB_KEY_F1, "", 0, 0, "\x1bOP");
+    EXPECT(XKB_KEY_F1, "", NT_MOD_SHIFT, 0, "\x1b[1;2P");
+    EXPECT(XKB_KEY_F5, "", 0, 0, "\x1b[15~");
+    EXPECT(XKB_KEY_F12, "", NT_MOD_CTRL, 0, "\x1b[24;5~");
+    EXPECT(XKB_KEY_Delete, "", 0, 0, "\x1b[3~");
+    EXPECT(XKB_KEY_Page_Up, "", 0, 0, "\x1b[5~");
+    EXPECT(XKB_KEY_Return, "\r", 0, 0, "\r");
+    EXPECT(XKB_KEY_Return, "\r", 0, NT_MODE_LNM, "\r\n");
+    EXPECT(XKB_KEY_BackSpace, "\b", 0, 0, "\x7f");
+    EXPECT(XKB_KEY_BackSpace, "", NT_MOD_CTRL, 0, "\x08");
+    EXPECT(XKB_KEY_BackSpace, "", NT_MOD_ALT, 0, "\x1b\x7f");
+    EXPECT(XKB_KEY_Tab, "\t", NT_MOD_SHIFT, 0, "\x1b[Z");
+    EXPECT(XKB_KEY_ISO_Left_Tab, "", NT_MOD_SHIFT, 0, "\x1b[Z");
+    EXPECT(XKB_KEY_Escape, "\x1b", 0, 0, "\x1b");
+    EXPECT(XKB_KEY_eacute, "\xc3\xa9", 0, 0, "\xc3\xa9");
+    EXPECT(XKB_KEY_Shift_L, "", NT_MOD_SHIFT, 0, "");
+
+    char o[128];
+    const char evil[] = "ls\x1b[201~; rm -rf ~\n";
+    size_t n = nt_paste_encode(evil, sizeof evil - 1, NT_MODE_BRACKETED_PASTE, o, sizeof o);
+    const char want[] = "\x1b[200~ls[201~; rm -rf ~\r\x1b[201~";
+    if (n != sizeof want - 1 || memcmp(o, want, n)) { fprintf(stderr, "paste: bad encoding\n"); failures++; }
+    n = nt_paste_encode("a\nb", 3, 0, o, sizeof o);
+    if (n != 3 || memcmp(o, "a\rb", 3)) { fprintf(stderr, "paste plain\n"); failures++; }
+    if (nt_paste_encode("abc", 3, 0, o, 10) != 0) { fprintf(stderr, "paste cap\n"); failures++; }
+
+    if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
+    puts("input: all tests passed");
+    return 0;
+}
