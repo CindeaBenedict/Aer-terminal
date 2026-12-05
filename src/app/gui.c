@@ -100,6 +100,9 @@ static struct {
     double lat_t0;      /* output arrival not yet shown, 0 = none */
     double lat[4096];   /* arrival -> commit of the frame showing it (ms) */
     unsigned nlat;
+    double key_t0;      /* key handled, its echo not yet shown, 0 = none */
+    double klat[4096];  /* key -> commit of the first frame showing output after it (ms) */
+    unsigned nklat;
 } stats;
 
 static int cmp_d(const void *a, const void *b)
@@ -108,15 +111,21 @@ static int cmp_d(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+static void print_pct(const char *what, double *v, unsigned n)
+{
+    if (!n) return;
+    qsort(v, n, sizeof *v, cmp_d);
+    fprintf(stderr, "nt: %s n=%u p50=%.3f p95=%.3f p99=%.3f max=%.3f ms\n", what, n, v[n / 2],
+            v[n * 95 / 100], v[n * 99 / 100], v[n - 1]);
+}
+
 static void print_stats(void)
 {
     fprintf(stderr, "nt: stats frames=%u render_ms=%.2f pump_ms=%.2f bytes=%zu\n", stats.frames,
             stats.render_ms, stats.pump_ms, stats.bytes);
-    if (!stats.nlat) return;
-    qsort(stats.lat, stats.nlat, sizeof stats.lat[0], cmp_d);
-    unsigned n = stats.nlat;
-    fprintf(stderr, "nt: output->commit n=%u p50=%.3f p95=%.3f p99=%.3f max=%.3f ms\n", n,
-            stats.lat[n / 2], stats.lat[n * 95 / 100], stats.lat[n * 99 / 100], stats.lat[n - 1]);
+    print_pct("output->commit", stats.lat, stats.nlat);
+    /* Includes the shell's echo round trip through the PTY, which nt does not control. */
+    print_pct("key->commit", stats.klat, stats.nklat);
 }
 static void trace(const char *what)
 {
@@ -415,6 +424,10 @@ static void render(gui *g)
     stats.frames++;
     if (stats.lat_t0 > 0 && nt_win_frame_pending(g->win)) { /* a frame was committed */
         if (stats.nlat < sizeof stats.lat / sizeof stats.lat[0]) stats.lat[stats.nlat++] = t1 - stats.lat_t0;
+        if (stats.key_t0 > 0 && stats.lat_t0 >= stats.key_t0) {
+            if (stats.nklat < sizeof stats.klat / sizeof stats.klat[0]) stats.klat[stats.nklat++] = t1 - stats.key_t0;
+            stats.key_t0 = 0;
+        }
         stats.lat_t0 = 0;
     }
 }
@@ -603,6 +616,7 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
 {
     gui *g = ud;
     activity(g);
+    if (trace_on > 0 && stats.key_t0 == 0) stats.key_t0 = now_ms();
     unsigned cs = NT_MOD_CTRL | NT_MOD_SHIFT;
     if ((mods & cs) == cs) {
         switch (ks) {

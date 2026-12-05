@@ -146,3 +146,14 @@ This explains the post-sleep "warm" slow-down in bench_render (the scheduler mov
 an E-core) and part of the variance in the GUI latency tail. Candidate experiment E8: a
 utilisation-clamp hint (`sched_setattr` with `SCHED_FLAG_UTIL_CLAMP_MIN`) during output or input
 bursts, if permitted unprivileged, measured by output→commit p50/p99 and energy. Not started.
+
+## Method — input latency (instrumentation, no data yet)
+`NT_TRACE_STARTUP=1 nt` now also prints `key->commit` percentiles at exit: from the moment the
+key event is handled to the commit of the first frame that contains PTY output arriving after
+the key. This includes the shell's echo round trip, which nt does not control. It is internal
+latency only; compositor and display scan-out are not included. Collecting it needs real typing
+(no virtual-keyboard protocol on GNOME, no ydotool), so it is an owner step: run
+`NT_TRACE_STARTUP=1 build/rel-clang/src/app/nt`, type about 300 characters at the prompt, exit,
+and store stderr in `docs/benchmarks/m3/key-latency.txt`. The bound we can derive meanwhile
+from what is measured is key handling (µs, synchronous PTY write) + echo + output→commit
+(p50 ≈ 1.0 ms, p95 ≈ 1.5 ms, p99 frame-callback bound).
