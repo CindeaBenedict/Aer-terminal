@@ -1,0 +1,12 @@
+# Task <milestone-id>/<short-name>
+- Objective and user-visible result:
+- Base commit and prerequisites:
+- Owner / reviewer:
+- Allowed files / excluded files:
+- Interface contract and dependencies:
+- Acceptance commands and expected outcomes:
+- Performance workload and baseline (if relevant):
+- Security or licensing risks:
+- Stop/approval conditions:
+- Branch/worktree and integration instructions:
+- Actual results, evidence, failures and next action:

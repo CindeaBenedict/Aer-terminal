@@ -1,0 +1,194 @@
+{
+  "skills": {
+    "assembly-x86": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "0662da9a45a92ea1c91b2cb79a3e92abd7fa5238839c616956e2172acf0d08d2",
+      "skillPath": "skills/low-level-programming/assembly-x86/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "clang": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "ea70d1728c4fbaa94ee71d457e1aa1a8a985dfd940fa0a8f8bc7fdab5ab8097f",
+      "skillPath": "skills/compilers/clang/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "cmake": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "73b0f1e334e5e5d5cb50460fa71e35e6029fab5f56a4a91b83a5d0af597d7a52",
+      "skillPath": "skills/build-systems/cmake/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "cpu-cache-opt": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "7fb4abfb2d525d1d93ff9e6f7513af974dd9536eee124eea03c2c29027ecce32",
+      "skillPath": "skills/low-level-programming/cpu-cache-opt/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "elf-inspection": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "c5e0a88df7f735ba98293325eb45bc95f596f55f3b5a8b3633bfcb5d64da7734",
+      "skillPath": "skills/binaries/elf-inspection/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "flamegraphs": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "2ae9d8d70f9e629669d10c2fb13f945135a413f96d5cfe9520950c340195f169",
+      "skillPath": "skills/profilers/flamegraphs/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "fuzzing": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "4b18d36b5b7af23b493605d659bf1a208d1c07a2e1bf04e3e41f419a408ca416",
+      "skillPath": "skills/runtimes/fuzzing/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "gcc": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "3b20c6dd19f98a965fdf192f0f5af387e69c33696081bf7d6a31163a6df31ce5",
+      "skillPath": "skills/compilers/gcc/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "gdb": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "ba101b4ac829c0550d08fbeb22bdb4216a57fa49f9f59133800e5d6afee6e550",
+      "skillPath": "skills/debuggers/gdb/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "hardware-counters": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "1306955aca8097aa0078aa5ff5f26dad4818a30fcdd44e52532be09b7a2232fb",
+      "skillPath": "skills/profilers/hardware-counters/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "heaptrack": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "8ffa7062ce43b2316fc0f88e32cad447e24ac3c75a6b35794274f64d14be251a",
+      "skillPath": "skills/profilers/heaptrack/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "linkers-lto": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "c73e8343088edcceb4d4d504ad7a2b79c7cbbf61cf195b01c1990862a7b46c3a",
+      "skillPath": "skills/binaries/linkers-lto/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "linux-perf": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "fec3f6b60dc9b722bb5601aa09cf40050bb97864c519ee471e8deff7053912fb",
+      "skillPath": "skills/profilers/linux-perf/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "lldb": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "6ed0cbe3e5e2d0ce9b2766d4ba75e76f99c783b2740745b8edfb23a33216c701",
+      "skillPath": "skills/debuggers/lldb/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "llvm": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "257343ee456728a9e740c7cab993ff5f5be2572469f5326957aa70975a440771",
+      "skillPath": "skills/compilers/llvm/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "memory-model": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "29d94a608d9b422974aa0cd44164ca5502d4e60913bf1279ca651ab98938f8b1",
+      "skillPath": "skills/low-level-programming/memory-model/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "modern-c-cpp-standards": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "42dbf3a93d9e3ae969895090b505c5015614c94b0b0a5b1833be497dd4635f18",
+      "skillPath": "skills/compilers/modern-c-cpp-standards/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "ninja": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "1b4f9a9f5f00352c24309038bc67a1ce9b61aead86e0eeb39af180c7cf605a62",
+      "skillPath": "skills/build-systems/ninja/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "performance-patterns": {
+      "commit": "3e33aecabb956ec48526b3f842f4f70ae96d98ff",
+      "computedHash": "a1016a874b6fc948f576af2dea42926ab2e2f4ed6edd31c231abf605d80167dc",
+      "skillPath": "skills/performance-patterns/SKILL.md",
+      "source": "intel/intel-performance-skills",
+      "sourceType": "github"
+    },
+    "pgo": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "fa3df53af75c1074ec7c9cd8fd0c34dc3f97920dfd541f7e74fbb29aee261d33",
+      "skillPath": "skills/compilers/pgo/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "phoronix-test-suite": {
+      "commit": "3e33aecabb956ec48526b3f842f4f70ae96d98ff",
+      "computedHash": "0d9196c99435269c160a85a25ba3c6a3deea224e732a411d0baa7c430bec2811",
+      "skillPath": "skills/phoronix-test-suite/SKILL.md",
+      "source": "intel/intel-performance-skills",
+      "sourceType": "github"
+    },
+    "ponytail": {
+      "commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10",
+      "computedHash": "56d72677aca02689ac89bd48734e8c19b40ab86716d1257eaf5f1238b43cda6b",
+      "skillPath": "skills/ponytail/SKILL.md",
+      "source": "DietrichGebert/ponytail",
+      "sourceType": "github"
+    },
+    "sanitizers": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "dc03aa3085a935d16caf105766c1f681c0bab762532be0b25b0321fa65cfa2a1",
+      "skillPath": "skills/runtimes/sanitizers/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "simd-intrinsics": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "1625089a4a9f63334b72a84442633d531d180f3559d13db6fb40f070bccdc4d0",
+      "skillPath": "skills/low-level-programming/simd-intrinsics/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "static-analysis": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "aef313d76b0c69602d676627f5de5ae5108868b0528a0ba28643a941bf06e989",
+      "skillPath": "skills/build-systems/static-analysis/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "strace-ltrace": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "5b6c7f43b68cfd29d2061afbe36e47850980c34d3995faee8471e6c4f26c588e",
+      "skillPath": "skills/profilers/strace-ltrace/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    },
+    "valgrind": {
+      "commit": "92ded2dd7e5bd291ad798571dfca5b226b229a2c",
+      "computedHash": "1c99822fa627a2fe271ca04e270566ca773289f0028a49a94c0fc417eeea4475",
+      "skillPath": "skills/profilers/valgrind/SKILL.md",
+      "source": "mohitmishra786/low-level-dev-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

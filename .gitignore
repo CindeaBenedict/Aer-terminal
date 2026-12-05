@@ -1,0 +1,9 @@
+build/
+.claude/settings.local.json
+native-terminal-claude-kit/
+native-terminal-claude-kit.zip
+bench-out/
+*.profraw
+crash-*
+leak-*
+timeout-*
