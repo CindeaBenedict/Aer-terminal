@@ -93,7 +93,31 @@ static double now_ms(void)
 /* NT_TRACE_STARTUP: phase timestamps (ms since nt_gui_main entry) on stderr. */
 static int trace_on = -1;
 static double trace_t0;
-static struct { double render_ms, pump_ms; unsigned frames, full; size_t bytes; } stats;
+static struct {
+    double render_ms, pump_ms;
+    unsigned frames;
+    size_t bytes;
+    double lat_t0;      /* output arrival not yet shown, 0 = none */
+    double lat[4096];   /* arrival -> commit of the frame showing it (ms) */
+    unsigned nlat;
+} stats;
+
+static int cmp_d(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+static void print_stats(void)
+{
+    fprintf(stderr, "nt: stats frames=%u render_ms=%.2f pump_ms=%.2f bytes=%zu\n", stats.frames,
+            stats.render_ms, stats.pump_ms, stats.bytes);
+    if (!stats.nlat) return;
+    qsort(stats.lat, stats.nlat, sizeof stats.lat[0], cmp_d);
+    unsigned n = stats.nlat;
+    fprintf(stderr, "nt: output->commit n=%u p50=%.3f p95=%.3f p99=%.3f max=%.3f ms\n", n,
+            stats.lat[n / 2], stats.lat[n * 95 / 100], stats.lat[n * 99 / 100], stats.lat[n - 1]);
+}
 static void trace(const char *what)
 {
     if (trace_on < 0) {
@@ -373,8 +397,13 @@ static void render(gui *g)
     if (trace_on <= 0) { render_frame(g); return; }
     double t = now_ms();
     render_frame(g);
-    stats.render_ms += now_ms() - t;
+    double t1 = now_ms();
+    stats.render_ms += t1 - t;
     stats.frames++;
+    if (stats.lat_t0 > 0 && nt_win_frame_pending(g->win)) { /* a frame was committed */
+        if (stats.nlat < sizeof stats.lat / sizeof stats.lat[0]) stats.lat[stats.nlat++] = t1 - stats.lat_t0;
+        stats.lat_t0 = 0;
+    }
 }
 
 static void render_frame(gui *g)
@@ -497,7 +526,11 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
         double t = trace_on > 0 ? now_ms() : 0;
         size_t got = nt_session_pump(&g->s, &more);
         if (got) { after_output(g); activity(g); }
-        if (trace_on > 0) { stats.pump_ms += now_ms() - t; stats.bytes += got; }
+        if (trace_on > 0) {
+            stats.pump_ms += now_ms() - t;
+            stats.bytes += got;
+            if (got && stats.lat_t0 == 0) stats.lat_t0 = t;
+        }
     }
     if (g->s.eof) nt_loop_del(&g->loop, g->s.pty.master);
     else nt_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | (nt_pty_pending(&g->s.pty) ? EPOLLOUT : 0u));
@@ -859,9 +892,7 @@ int nt_gui_main(const char *const *cmd)
         if (g->s.eof && g->s.exited) break;
     }
 
-    if (trace_on > 0)
-        fprintf(stderr, "nt: stats frames=%u render_ms=%.2f pump_ms=%.2f bytes=%zu\n", stats.frames,
-                stats.render_ms, stats.pump_ms, stats.bytes);
+    if (trace_on > 0) print_stats();
     int st = g->s.pty.exit_status;
     bool exited = g->s.exited;
     nt_session_stop(&g->s); /* SIGHUP to the shell if still running */

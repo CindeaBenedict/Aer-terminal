@@ -30,7 +30,9 @@ All 7 nt runs beat all 7 kitty runs in every workload (exact Mann-Whitney p ≈ 
 Holm-significant across 4). Caveats: kitty renders on the GPU with default repaint/input delays;
 nt renders on the CPU. A drain time measures how fast the terminal consumes output, not how many
 intermediate frames it shows (both coalesce). Not equal features: kitty has ligatures/shaping;
-nt has no shaping yet (M2).
+nt has no shaping yet (M2). **Unicode caveat:** nt currently drops combining marks (documented M2
+gap) while kitty renders them; the `unicode` workload contains them, so that row is not a
+matched-feature comparison until grapheme storage lands.
 
 ## Startup and idle memory
 - M1 (`docs/benchmarks/m1/RESULTS.md`): launch → command executed: nt 31.5 ms, Ptyxis 147 ms,
@@ -47,6 +49,14 @@ counters summed over all threads): **nt 0 CPU ticks, 0 wakeups; kitty 0 ticks, 0
 While the cursor blinks (first 10 s after activity in nt, 15 s in kitty) both wake per blink
 toggle; focus at launch is not controllable on GNOME (focus-stealing prevention), so the blink phase
 is not compared.
+
+## Output-to-display latency (nt only; internal, `docs/benchmarks/m3/output-to-commit-latency.txt`)
+Time from reading PTY output to committing the frame that shows it (Wayland `wl_surface.commit`;
+the compositor's scan-out adds its own latency, not measured). One line every 20 ms, screen full
+(every line scrolls). Visible-window runs (3 × 300): p50 1.00–1.05 ms, p95 1.36–1.50 ms,
+p99 16–23 ms. The p99 tail is frame-callback pacing (output arriving while the previous frame is
+still in flight waits up to one refresh). No competitor equivalent measured: needs an external
+method (camera/typometer or compositor presentation feedback), not available here.
 
 ## Open competitive gaps
 - No data against the most relevant fast terminals (foot, Alacritty, Ghostty, st). Superiority

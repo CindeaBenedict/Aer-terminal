@@ -1,0 +1,12 @@
+# output->commit latency: child prints one line every 20 ms (300 lines); nt Release clang; NT_TRACE_STARTUP stats.
+# Runs 1-2: window occluded (compositor withheld frame callbacks: n<300, multi-second max) - invalid, kept for transparency.
+nt: stats frames=143 render_ms=117.53 pump_ms=4.26 bytes=2890
+nt: output->commit n=140 p50=0.934 p95=7.612 p99=23.447 max=3225.781 ms
+nt: stats frames=82 render_ms=51.45 pump_ms=4.05 bytes=2890
+nt: output->commit n=79 p50=0.076 p95=11.488 p99=3307.268 max=3307.268 ms
+nt: stats frames=301 render_ms=270.68 pump_ms=4.77 bytes=2890
+nt: output->commit n=300 p50=1.020 p95=1.362 p99=16.152 max=25.494 ms
+nt: stats frames=301 render_ms=277.29 pump_ms=4.81 bytes=2890
+nt: output->commit n=300 p50=1.004 p95=1.504 p99=19.306 max=22.916 ms
+nt: stats frames=298 render_ms=277.23 pump_ms=5.09 bytes=2890
+nt: output->commit n=297 p50=1.051 p95=1.495 p99=23.047 max=58.494 ms
