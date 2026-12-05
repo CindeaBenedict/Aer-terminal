@@ -1,9 +1,12 @@
 /* bench_render FILE [FRAMES] [SCALE]: fill a 100x30 terminal with the first 64 KiB of FILE, then
  * render every row FRAMES times into a canvas sized like the GUI's grid (font "monospace" 11 pt
- * at SCALE, default 1.25). Prints the cold first frame (empty glyph cache) and warm frame times. */
+ * at SCALE, default 1.25). Prints the cold first frame (empty glyph cache) and warm frame times.
+ * Waits 300 ms after opening the font so its background fontconfig validation has finished, as it
+ * has in the GUI long before most output appears (NT_BENCH_NOWAIT=1 measures the worst case). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "font.h"
 #include "nt/render.h"
@@ -33,6 +36,10 @@ int main(int argc, char **argv)
     nt_font *font = nt_font_open("monospace", 11, scale);
     if (!t || !font || frames < 1) return 1;
     nt_term_feed(t, buf, n);
+    if (!getenv("NT_BENCH_NOWAIT")) {
+        usleep(300000);
+        nt_font_check(font);
+    }
     const nt_metrics *m = nt_font_metrics(font);
     nt_canvas cv = { NULL, 100 * m->cw, 30 * m->ch, 100 * m->cw };
     cv.px = calloc((size_t)cv.w * (size_t)cv.h, sizeof *cv.px);

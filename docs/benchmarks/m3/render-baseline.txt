@@ -1,3 +1,6 @@
-ascii: canvas=1100x750 cold_ms=3.813 warm_ms_per_frame=0.2761 checksum=1d832465ad9831bb
-sgr: canvas=1100x750 cold_ms=6.043 warm_ms_per_frame=0.2735 checksum=853869599c0244c7
-unicode: canvas=1100x750 cold_ms=26.117 warm_ms_per_frame=0.2978 checksum=b8e6a704ced2fced
+ascii (after validation): canvas=1100x750 cold_ms=3.372 warm_ms_per_frame=0.5424 checksum=1d832465ad9831bb
+ascii (NT_BENCH_NOWAIT): canvas=1100x750 cold_ms=3.110 warm_ms_per_frame=0.2623 checksum=1d832465ad9831bb
+sgr (after validation): canvas=1100x750 cold_ms=5.557 warm_ms_per_frame=0.5910 checksum=853869599c0244c7
+sgr (NT_BENCH_NOWAIT): canvas=1100x750 cold_ms=5.068 warm_ms_per_frame=0.2952 checksum=853869599c0244c7
+unicode (after validation): canvas=1100x750 cold_ms=11.065 warm_ms_per_frame=0.5600 checksum=b8e6a704ced2fced
+unicode (NT_BENCH_NOWAIT): canvas=1100x750 cold_ms=26.657 warm_ms_per_frame=0.2947 checksum=b8e6a704ced2fced

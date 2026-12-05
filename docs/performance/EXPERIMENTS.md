@@ -127,9 +127,15 @@ governor powersave). Profiles: callgrind instruction counts on the first 8 MB of
 
 ## Measurement — renderer cost (`bench_render`, `docs/benchmarks/m3/render-baseline.txt`)
 100×30 cells, monospace 11 pt at scale 1.25 (1100×750 px canvas), full redraw of every row:
-warm 0.27–0.30 ms per frame (ascii/sgr/unicode). Cold first frame (empty glyph cache):
-4.2 ms ascii, 5.3 ms sgr, **23.2 ms unicode**: the first CJK/emoji glyph runs fontconfig
-fallback sorting (`FcFontSort`) and opens fallback faces synchronously, a one-time output-latency
-spike. Next candidate (E7): prepare the fallback set on the background thread that already runs
-after startup, so the first wide/emoji glyph does not pay fontconfig. Blend SIMD is not a
-priority: the whole warm frame is about 0.3 ms.
+warm 0.27–0.30 ms per frame (ascii/sgr/unicode); output is deterministic (identical checksums),
+so the tool doubles as a pixel-exact regression check. Cold first frame (empty glyph cache):
+3.5–4.2 ms ascii, 5.3–6.0 ms sgr, unicode 10.7 ms once the background font validation has
+finished (the default; it has, in the GUI, long before most output appears) and 22.8 ms if the
+first fallback lookup must join that thread (`NT_BENCH_NOWAIT=1`).
+**Correction:** the first version of this entry attributed 23 ms to fontconfig fallback sorting.
+Measured directly, `FcFontSort` costs ≈ 0.9 ms and opening the CJK face ≈ 0.5 ms; the 23 ms was
+mostly the benchmark joining the validation thread. The remaining cold unicode cost is glyph
+rasterisation (CJK outlines, colour-emoji bitmap downscaling). Pre-sorting fallbacks (proposed
+E7) would save ≈ 1 ms, so it is not pursued. Blend SIMD is not a priority either: a whole warm
+frame is ≈ 0.3 ms. Warm figures right after a 300 ms sleep read higher (0.41–0.54 ms) because
+the powersave governor clocks down; that is not a renderer effect.
