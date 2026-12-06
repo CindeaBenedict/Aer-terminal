@@ -25,6 +25,8 @@ typedef struct aer_win_state {
     bool ssd;          /* compositor draws decorations */
 } aer_win_state;
 
+enum { AER_WATCH_IN = 1, AER_WATCH_OUT = 2 };
+
 typedef struct aer_win_handler {
     void *ud;
     void (*configure)(void *ud, const aer_win_state *st); /* size/scale/state changed */
@@ -35,8 +37,9 @@ typedef struct aer_win_handler {
     void (*scroll)(void *ud, double x, double y, double lines, unsigned mods); /* lines > 0 = down */
     void (*frame)(void *ud);                              /* compositor wants a new frame */
     void (*paste)(void *ud, const char *data, size_t len); /* clipboard data arrived */
-    /* Window needs fd polled (add) or no longer (remove); call aer_win_fd_ready when readable. */
-    void (*watch_fd)(void *ud, int fd, bool add);
+    /* Window needs fd polled for AER_WATCH_IN/OUT, or no longer (events 0); call
+     * aer_win_fd_ready when it is ready. May be called again for the same fd to change events. */
+    void (*watch_fd)(void *ud, int fd, unsigned events);
 } aer_win_handler;
 
 /* Connect and create a toplevel. w/h: initial logical size. NULL on failure (no compositor). */
@@ -53,7 +56,7 @@ int aer_win_timer_fd(const aer_win *w);  /* key-repeat timer fd */
 int aer_win_prepare(aer_win *w);         /* before polling; returns -1 if the connection died */
 int aer_win_dispatch(aer_win *w, bool readable); /* after polling; -1 if the connection died */
 void aer_win_timer(aer_win *w);          /* timer fd readable */
-void aer_win_fd_ready(aer_win *w, int fd); /* an fd from watch_fd became readable */
+void aer_win_fd_ready(aer_win *w, int fd); /* an fd from watch_fd became ready (or hung up) */
 
 const aer_win_state *aer_win_get_state(const aer_win *w);
 bool aer_win_has_ssd(const aer_win *w);  /* compositor draws decorations */

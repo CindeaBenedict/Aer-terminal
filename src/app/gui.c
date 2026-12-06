@@ -557,7 +557,7 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
 {
     gui *g = ctx;
     (void)fd;
-    if (ev & EPOLLOUT) aer_pty_flush(&g->s.pty);
+    if (ev & EPOLLOUT) aer_session_flush(&g->s);
     if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR)) {
         bool more;
         double t = trace_on > 0 ? now_ms() : 0;
@@ -570,14 +570,14 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
         }
     }
     if (g->s.eof) aer_loop_del(&g->loop, g->s.pty.master);
-    else aer_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | (aer_pty_pending(&g->s.pty) ? EPOLLOUT : 0u));
+    else aer_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | (aer_session_want_write(&g->s) ? EPOLLOUT : 0u));
 }
 
 static void send_bytes(gui *g, const char *b, size_t n)
 {
     if (!n || g->s.eof) return;
-    if (aer_pty_write(&g->s.pty, (const uint8_t *)b, n) < 0) fprintf(stderr, "aer: input dropped (child not reading)\n");
-    if (aer_pty_pending(&g->s.pty)) aer_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | EPOLLOUT);
+    if (aer_session_send(&g->s, b, n) < 0) fprintf(stderr, "aer: input dropped (child not reading)\n");
+    if (aer_session_want_write(&g->s)) aer_loop_mod(&g->loop, g->s.pty.master, EPOLLIN | EPOLLOUT);
 }
 
 static bool start_session(gui *g)
@@ -783,7 +783,7 @@ static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
 
 static void on_frame(void *ud) { gui *g = ud; if (g->want_draw) render(g); }
 
-static void on_watch(void *ud, int fd, bool add);
+static void on_watch(void *ud, int fd, unsigned events);
 
 /* ---- loop callbacks ---- */
 
@@ -791,11 +791,12 @@ static bool wl_readable;
 static void on_wl(void *ctx, int fd, uint32_t ev) { (void)ctx; (void)fd; (void)ev; wl_readable = true; }
 static void on_wl_timer(void *ctx, int fd, uint32_t ev) { (void)fd; (void)ev; aer_win_timer(((gui *)ctx)->win); }
 static void on_watched(void *ctx, int fd, uint32_t ev) { (void)ev; aer_win_fd_ready(((gui *)ctx)->win, fd); }
-static void on_watch(void *ud, int fd, bool add)
+static void on_watch(void *ud, int fd, unsigned events)
 {
     gui *g = ud;
-    if (add) aer_loop_add(&g->loop, fd, EPOLLIN, on_watched, g);
-    else aer_loop_del(&g->loop, fd);
+    if (!events) { aer_loop_del(&g->loop, fd); return; }
+    uint32_t ev = ((events & AER_WATCH_IN) ? EPOLLIN : 0u) | ((events & AER_WATCH_OUT) ? EPOLLOUT : 0u);
+    if (aer_loop_mod(&g->loop, fd, ev) < 0) aer_loop_add(&g->loop, fd, ev, on_watched, g);
 }
 
 static void on_blink(void *ctx, int fd, uint32_t ev)

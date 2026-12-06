@@ -27,6 +27,9 @@
 
 #define NBUF 3
 #define PASTE_MAX (16u << 20)
+#define MAX_SENDS 4                /* concurrent clipboard transfers to other clients */
+#define SEND_DEADLINE_MS 5000      /* a receiver must take our selection within this time */
+#define PASTE_DEADLINE_MS 5000     /* a source must deliver (and close) within this time */
 
 typedef struct wbuf {
     struct wl_buffer *b;
@@ -89,10 +92,18 @@ struct aer_win {
     double px, py;
     unsigned mods;
 
-    /* clipboard */
+    /* clipboard: our selection is an immutable refcounted blob; each pending send to another
+     * client holds a reference, so copying again never disturbs a transfer in flight. */
     struct wl_data_source *src;
-    char *clip;
-    size_t clip_len;
+    struct clip_blob *clip;
+    struct clip_send {
+        int fd;
+        size_t off;
+        struct clip_blob *blob;
+        int64_t deadline_ms;
+    } sends[MAX_SENDS];
+    int dfd;                         /* deadline timerfd (armed only while transfers pend) */
+    int64_t paste_deadline_ms;
     struct wl_data_offer *offer;     /* current selection offer */
     bool offer_utf8, offer_text;
     struct wl_data_offer *pending;   /* newest offer, not yet known as selection or DnD */
@@ -527,6 +538,59 @@ static const struct wl_pointer_listener ptr_listener = {
 
 /* ---- clipboard ---- */
 
+struct clip_blob { size_t refs, len; char data[]; };
+static void blob_unref(struct clip_blob *b) { if (b && --b->refs == 0) free(b); }
+
+static int64_t now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* Arm the deadline timer for the earliest pending transfer, or disarm it (no idle wakeups). */
+static void deadline_rearm(aer_win *w)
+{
+    int64_t next = w->paste_fd >= 0 ? w->paste_deadline_ms : INT64_MAX;
+    for (int i = 0; i < MAX_SENDS; i++)
+        if (w->sends[i].fd >= 0 && w->sends[i].deadline_ms < next) next = w->sends[i].deadline_ms;
+    if (w->dfd < 0) { /* created on first use: no fd while nothing was ever transferred */
+        if (next == INT64_MAX) return;
+        w->dfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+        if (w->dfd < 0) return; /* transfers still finish; only the deadline is lost */
+        if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->dfd, AER_WATCH_IN);
+    }
+    struct itimerspec its = { 0 };
+    if (next != INT64_MAX) {
+        int64_t d = next - now_ms();
+        if (d < 1) d = 1;
+        its.it_value.tv_sec = d / 1000;
+        its.it_value.tv_nsec = (d % 1000) * 1000000;
+    }
+    timerfd_settime(w->dfd, 0, &its, NULL);
+}
+
+static void send_close(aer_win *w, struct clip_send *cs)
+{
+    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, cs->fd, 0);
+    close(cs->fd);
+    blob_unref(cs->blob);
+    *cs = (struct clip_send){ .fd = -1 };
+}
+
+/* Write as much as the receiver accepts now; never blocks. */
+static void send_pump(aer_win *w, struct clip_send *cs)
+{
+    while (cs->off < cs->blob->len) {
+        ssize_t n = write(cs->fd, cs->blob->data + cs->off, cs->blob->len - cs->off);
+        if (n > 0) { cs->off += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && errno == EAGAIN) return; /* wait for POLLOUT */
+        break; /* EPIPE etc. */
+    }
+    send_close(w, cs);
+}
+
 static void paste_abort(aer_win *w);
 
 static void offer_mime(void *data, struct wl_data_offer *o, const char *mime)
@@ -586,25 +650,19 @@ static void src_send(void *data, struct wl_data_source *s, const char *mime, int
 {
     (void)s; (void)mime;
     aer_win *w = data;
-    /* The receiver's fd may be blocking: force non-blocking and bound the total time, so a
-     * reader that stops reading cannot stall the UI thread for more than SEND_BUDGET_MS. */
-    enum { SEND_BUDGET_MS = 500 };
+    /* Asynchronous: the receiver's fd is made non-blocking and written from the event loop as it
+     * drains. At most MAX_SENDS concurrent transfers, each bounded by SEND_DEADLINE_MS. */
+    struct clip_send *cs = NULL;
+    for (int i = 0; i < MAX_SENDS && !cs; i++) if (w->sends[i].fd < 0) cs = &w->sends[i];
     int fl = fcntl(fd, F_GETFL);
-    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) { close(fd); return; }
-    struct timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
-    size_t off = 0;
-    while (off < w->clip_len) {
-        ssize_t n = write(fd, w->clip + off, w->clip_len - off);
-        if (n > 0) { off += (size_t)n; continue; }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno != EAGAIN) break;
-        clock_gettime(CLOCK_MONOTONIC, &t1);
-        long left = SEND_BUDGET_MS - ((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
-        struct pollfd p = { fd, POLLOUT, 0 };
-        if (left <= 0 || poll(&p, 1, (int)left) <= 0) break; /* truncated paste, UI stays live */
+    if (!cs || !w->clip || fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) { close(fd); return; }
+    *cs = (struct clip_send){ .fd = fd, .blob = w->clip, .deadline_ms = now_ms() + SEND_DEADLINE_MS };
+    w->clip->refs++;
+    send_pump(w, cs);
+    if (cs->fd >= 0) {
+        if (w->h.watch_fd) w->h.watch_fd(w->h.ud, fd, AER_WATCH_OUT);
+        deadline_rearm(w);
     }
-    close(fd);
 }
 static void src_cancelled(void *data, struct wl_data_source *s)
 {
@@ -620,12 +678,13 @@ static const struct wl_data_source_listener src_listener = { src_target, src_sen
 void aer_win_set_clipboard(aer_win *w, const char *text, size_t len)
 {
     if (!w->ddm || !w->ddev) return;
-    char *copy = malloc(len ? len : 1);
-    if (!copy) return;
-    memcpy(copy, text, len);
-    free(w->clip);
-    w->clip = copy;
-    w->clip_len = len;
+    struct clip_blob *b = malloc(sizeof *b + (len ? len : 1));
+    if (!b) return;
+    b->refs = 1;
+    b->len = len;
+    memcpy(b->data, text, len);
+    blob_unref(w->clip);
+    w->clip = b;
     if (w->src) wl_data_source_destroy(w->src);
     w->src = wl_data_device_manager_create_data_source(w->ddm);
     wl_data_source_add_listener(w->src, &src_listener, w);
@@ -638,9 +697,10 @@ void aer_win_set_clipboard(aer_win *w, const char *text, size_t len)
 static void paste_finish(aer_win *w)
 {
     if (w->paste_fd < 0) return;
-    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->paste_fd, false);
+    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->paste_fd, 0);
     close(w->paste_fd);
     w->paste_fd = -1;
+    deadline_rearm(w);
     if (w->h.paste && w->paste_len) w->h.paste(w->h.ud, w->paste_buf, w->paste_len);
     free(w->paste_buf);
     w->paste_buf = NULL;
@@ -650,9 +710,10 @@ static void paste_finish(aer_win *w)
 static void paste_abort(aer_win *w)
 {
     if (w->paste_fd < 0) return;
-    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->paste_fd, false);
+    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->paste_fd, 0);
     close(w->paste_fd);
     w->paste_fd = -1;
+    deadline_rearm(w);
     free(w->paste_buf);
     w->paste_buf = NULL;
     w->paste_len = 0;
@@ -662,7 +723,7 @@ void aer_win_request_paste(aer_win *w)
 {
     if (w->paste_fd >= 0 || !w->offer || !(w->offer_utf8 || w->offer_text)) return;
     if (w->src && w->clip) { /* we own the selection: no round trip */
-        if (w->h.paste) w->h.paste(w->h.ud, w->clip, w->clip_len);
+        if (w->h.paste) w->h.paste(w->h.ud, w->clip->data, w->clip->len);
         return;
     }
     int p[2];
@@ -671,11 +732,29 @@ void aer_win_request_paste(aer_win *w)
     close(p[1]);
     wl_display_flush(w->dpy);
     w->paste_fd = p[0];
-    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, p[0], true);
+    w->paste_deadline_ms = now_ms() + PASTE_DEADLINE_MS; /* a source that never closes its pipe */
+    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, p[0], AER_WATCH_IN);
+    deadline_rearm(w);
 }
 
 void aer_win_fd_ready(aer_win *w, int fd)
 {
+    if (fd == w->dfd) { /* deadline: drop expired transfers */
+        uint64_t n;
+        if (read(fd, &n, sizeof n) < 0) { /* spurious */ }
+        int64_t t = now_ms();
+        for (int i = 0; i < MAX_SENDS; i++)
+            if (w->sends[i].fd >= 0 && w->sends[i].deadline_ms <= t) send_close(w, &w->sends[i]);
+        if (w->paste_fd >= 0 && w->paste_deadline_ms <= t) paste_abort(w);
+        deadline_rearm(w);
+        return;
+    }
+    for (int i = 0; i < MAX_SENDS; i++)
+        if (w->sends[i].fd == fd) {
+            send_pump(w, &w->sends[i]);
+            deadline_rearm(w);
+            return;
+        }
     if (fd != w->paste_fd) return;
     for (;;) {
         if (w->paste_len >= PASTE_MAX) { paste_finish(w); return; } /* bounded */
@@ -749,6 +828,8 @@ aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char 
     w->h = *hd;
     w->tfd = -1;
     w->paste_fd = -1;
+    for (int i = 0; i < MAX_SENDS; i++) w->sends[i].fd = -1;
+    w->dfd = -1;
     w->int_scale = 1;
     w->translucent = translucent;
     w->st = (aer_win_state){ .w = width, .h = height, .scale = 1 };
@@ -804,7 +885,7 @@ void aer_win_set_size_hint(aer_win *w, int width, int height)
 void aer_win_destroy(aer_win *w)
 {
     if (!w) return;
-    if (w->paste_fd >= 0) { close(w->paste_fd); free(w->paste_buf); }
+    paste_abort(w);
     for (int i = 0; i < NBUF; i++) buf_free(&w->buf[i]);
     if (w->frame_cb) wl_callback_destroy(w->frame_cb);
     if (w->src) wl_data_source_destroy(w->src);
@@ -837,7 +918,9 @@ void aer_win_destroy(aer_win *w)
     if (w->keymap) xkb_keymap_unref(w->keymap);
     if (w->xkb) xkb_context_unref(w->xkb);
     if (w->tfd >= 0) close(w->tfd);
-    free(w->clip);
+    for (int i = 0; i < MAX_SENDS; i++) if (w->sends[i].fd >= 0) send_close(w, &w->sends[i]);
+    if (w->dfd >= 0) { if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->dfd, 0); close(w->dfd); }
+    blob_unref(w->clip);
     free(w);
 }
 

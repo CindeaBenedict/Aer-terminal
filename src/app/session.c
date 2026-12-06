@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 int aer_session_start(aer_session *s, const char *const *argv, const char *cwd, uint16_t cols,
@@ -35,7 +36,7 @@ size_t aer_session_pump(aer_session *s, bool *more)
     uint8_t resp[512];
     size_t rn;
     while ((rn = aer_term_take_response(s->term, resp, sizeof resp)) > 0)
-        if (aer_pty_write(&s->pty, resp, rn) < 0) break; /* queue full: drop reply */
+        if (aer_session_send(s, resp, rn) < 0) break; /* bound reached: drop reply */
     return total;
 }
 
@@ -48,8 +49,49 @@ int aer_session_resize(aer_session *s, uint16_t cols, uint16_t rows, uint16_t px
     return 0;
 }
 
+static void feed_input(aer_session *s)
+{
+    while (s->in_off < s->in_len) {
+        size_t room = AER_PTY_WQ_CAP - aer_pty_pending(&s->pty), n = s->in_len - s->in_off;
+        if (room == 0) break;
+        if (n > room) n = room;
+        if (aer_pty_write(&s->pty, s->in_pend + s->in_off, n) < 0) break;
+        s->in_off += n;
+    }
+    if (s->in_off == s->in_len) { free(s->in_pend); s->in_pend = NULL; s->in_len = s->in_off = 0; }
+}
+
+int aer_session_send(aer_session *s, const void *b, size_t n)
+{
+    if (!n) return 0;
+    if (s->eof || s->pty.master < 0) return -1;
+    if (!s->in_pend && aer_pty_write(&s->pty, b, n) == 0) return 0;
+    if (s->in_off) { /* compact */
+        memmove(s->in_pend, s->in_pend + s->in_off, s->in_len - s->in_off);
+        s->in_len -= s->in_off;
+        s->in_off = 0;
+    }
+    if (n > AER_SESSION_INPUT_MAX - s->in_len) return -1;
+    uint8_t *nb = realloc(s->in_pend, s->in_len + n);
+    if (!nb) return -1;
+    memcpy(nb + s->in_len, b, n);
+    s->in_pend = nb;
+    s->in_len += n;
+    feed_input(s);
+    return 0;
+}
+
+void aer_session_flush(aer_session *s)
+{
+    aer_pty_flush(&s->pty);
+    if (s->in_pend) feed_input(s);
+}
+
 void aer_session_stop(aer_session *s)
 {
+    free(s->in_pend);
+    s->in_pend = NULL;
+    s->in_len = s->in_off = 0;
     aer_pty_close(&s->pty);
     aer_term_free(s->term);
     s->term = NULL;

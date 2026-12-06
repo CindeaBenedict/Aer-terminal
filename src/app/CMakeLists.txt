@@ -10,6 +10,9 @@ target_link_libraries(aer PRIVATE aer_app aer_config aer_render aer_font aer_wl 
 add_executable(test_input ${PROJECT_SOURCE_DIR}/tests/app/test_input.c)
 target_link_libraries(test_input PRIVATE aer_app aer_warnings)
 add_test(NAME input COMMAND test_input)
+add_executable(test_session ${PROJECT_SOURCE_DIR}/tests/app/test_session.c)
+target_link_libraries(test_session PRIVATE aer_app aer_warnings)
+add_test(NAME session COMMAND test_session)
 
 add_test(NAME headless_echo COMMAND ${CMAKE_COMMAND} -DAER=$<TARGET_FILE:aer>
   -P ${PROJECT_SOURCE_DIR}/tests/app/headless.cmake)

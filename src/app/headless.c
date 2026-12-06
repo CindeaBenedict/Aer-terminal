@@ -31,7 +31,7 @@ static void update_pty_interest(struct hl *h)
 {
     if (h->s.pty.master < 0) return;
     /* Backpressure: a level-triggered stdin left in epoll would spin while we refuse to read. */
-    bool full = aer_pty_pending(&h->s.pty) > AER_PTY_WQ_CAP / 2;
+    bool full = h->s.in_pend || aer_pty_pending(&h->s.pty) > AER_PTY_WQ_CAP / 2;
     if (h->stdin_open && full && !h->stdin_paused) {
         aer_loop_del(&h->loop, 0);
         h->stdin_paused = true;
@@ -39,14 +39,14 @@ static void update_pty_interest(struct hl *h)
         h->stdin_paused = aer_loop_add(&h->loop, 0, EPOLLIN, on_stdin, h) < 0;
     }
     aer_loop_mod(&h->loop, h->s.pty.master,
-                EPOLLIN | (aer_pty_pending(&h->s.pty) ? EPOLLOUT : 0u));
+                EPOLLIN | (aer_session_want_write(&h->s) ? EPOLLOUT : 0u));
 }
 
 static void on_pty(void *ctx, int fd, uint32_t ev)
 {
     struct hl *h = ctx;
     (void)fd;
-    if (ev & EPOLLOUT) aer_pty_flush(&h->s.pty);
+    if (ev & EPOLLOUT) aer_session_flush(&h->s);
     if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR)) {
         bool more;
         aer_session_pump(&h->s, &more);
@@ -60,15 +60,15 @@ static void on_stdin(void *ctx, int fd, uint32_t ev)
     struct hl *h = ctx;
     (void)ev;
     uint8_t buf[4096];
-    if (aer_pty_pending(&h->s.pty) > AER_PTY_WQ_CAP / 2) { update_pty_interest(h); return; }
+    if (h->s.in_pend || aer_pty_pending(&h->s.pty) > AER_PTY_WQ_CAP / 2) { update_pty_interest(h); return; }
     ssize_t n = read(fd, buf, sizeof buf);
     if (n < 0 && (errno == EINTR || errno == EAGAIN)) return;
     if (n <= 0) {
         aer_loop_del(&h->loop, fd);
         h->stdin_open = false;
         uint8_t eot = 4; /* ^D: canonical-mode EOF for the child */
-        aer_pty_write(&h->s.pty, &eot, 1);
-    } else if (aer_pty_write(&h->s.pty, buf, (size_t)n) < 0) {
+        aer_session_send(&h->s, &eot, 1);
+    } else if (aer_session_send(&h->s, buf, (size_t)n) < 0) {
         fprintf(stderr, "aer: input dropped (queue full)\n");
     }
     update_pty_interest(h);
@@ -135,7 +135,7 @@ int aer_headless_main(const char *const *argv, uint16_t cols, uint16_t rows)
         h.stdin_open = false; /* e.g. /dev/null cannot be polled: treat as closed */
     if (!h.stdin_open) {
         uint8_t eot = 4;
-        aer_pty_write(&h.s.pty, &eot, 1);
+        aer_session_send(&h.s, &eot, 1);
     }
 
     while (!h.loop.quit && !(h.s.eof && h.s.exited)) {
