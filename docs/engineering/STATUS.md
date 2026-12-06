@@ -1,8 +1,39 @@
 # Engineering status
-- Current goal: owner goal 2026-12-06 "aer" (ROADMAP: phases A1–A7, V). Active phase: A1 rename. The M1.4 owner interactive check is still open. M3 optimisation continues alongside, with baselines idle PSS 4.7 MiB, stripped binary 183 KB, command start 11.6 ms, first frame 23.1 ms.
+- Current goal: owner goal 2026-12-06 "aer" (ROADMAP: phases A1–A7, V). Active phase: A3 terminal protocols (A1, A2 done). The M1.4 owner interactive check is still open. M3 optimisation continues alongside, with baselines idle PSS 4.7 MiB, stripped binary 183 KB, command start 11.6 ms, first frame 23.1 ms.
 - Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
+
+## Phase A3 (terminal protocols) — IN PROGRESS 2026-12-06
+- **Done in 816d0f7:**
+  - mouse tracking 9/1000/1002/1003 (one at a time), SGR 1006 and SGR-pixels 1016 encodings, legacy X10 bytes limited to cell 222. Shift bypasses tracking so local selection still works.
+  - wheel reports as buttons 4/5; focus events 1004; alt-scroll 1007 (on by default, so the alt-screen wheel can be turned off).
+  - synchronized output 2026: presentation is held while the mode is set, capped at 150 ms by a lazily created one-shot timerfd.
+  - DECRQM answers all of these.
+- **Tests:** `aer_mouse_encode` exact bytes for every mode and encoding, plus an exhaustive cap/bounds sweep (`tests/app/test_input.c`). Mode exclusivity, DECRQM and RIS in `tests/core/test_core.c`.
+- **Not verified:** GUI mouse reporting in vim/htop/tmux needs the owner (no input injection on GNOME). Add this to the owner interactive check.
+- **Remaining for A3:**
+  - OSC 8 hyperlinks, OSC 52 (write only, policy-gated), OSC 7 cwd, OSC 133 prompt marks.
+  - reflow on resize; scrollback search; an aer terminfo entry.
+
+## Phase A2 (stability fixes) — DONE 2026-12-06
+- **48d1512** (F9, F10): spawn plans envp, PATH and argv before fork; the child is async-signal-safe; close fallback bounded by RLIMIT_NOFILE.
+- **9e9e90c** (F1 residual, F8, F11): asynchronous clipboard send (refcounted snapshot, at most 4 transfers, 5 s deadline); paste receive deadline; ordered streaming input queue in `aer_session` (32 MiB bound) used by the GUI and headless.
+- **Independent review (nt-security):** accept with changes.
+  - Fixed in 43bc086, with negative tests:
+    - M1: a bare command not found on PATH ran `./name` from the cwd; it now exits 127.
+    - L1: directory candidates on PATH are skipped.
+    - L3: geometric queue growth.
+    - I1: signal dispositions are reset before unmasking.
+  - Documented: L2 (no `/bin/sh` fallback for shebang-less scripts).
+  - Accepted as DoS bounds:
+    - L4: a send deadline is absolute, so a slow receiver of a very large copy is cut off after 5 s.
+    - L5: a fifth concurrent receiver gets EOF.
+  - Open:
+    - I2: use `getpwuid_r` before threads exist in M2.
+    - I3: the close fallback misses fds above a lowered rlimit. close_range needs glibc 2.34 or later.
+    - The clipboard deadlines need a compositor, so they are manual or native checks only.
+- **Gate at 816d0f7:** gcc and clang × debug, sanitize and release, 8/8 suites, 0 warnings. New suite `session`: 1 MiB paste streamed and ordered before typed keys; 32 MiB bound.
 
 ## Phase A1 (rename nt to aer) — DONE 2026-12-06
 - **Renamed:** binary `aer`; C prefixes `aer_`/`AER_`; `include/aer/`; app_id `dev.aer.terminal`; `tools/aer-check.sh` and `tools/aer-env.sh`; build dirs `build/aer-*`; debug env `AER_SCREENSHOT`, `AER_TRACE_STARTUP`, `AER_BENCH_NOWAIT`.
@@ -86,7 +117,7 @@ started: tools absent (blocker 5).
 7. CPU governor is `powersave` and cannot be changed without sudo; A/B ratios are used for decisions, absolute numbers are conservative.
 
 ## Known gaps / risks
-Combining marks stored/rendered without shaping (stacked marks overlap, Mc not reordered, ZWJ not joined); no reflow on resize (M2); mouse modes, 2026 sync output, OSC 8/52/7/133 unsupported yet (M2); DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
+Combining marks stored/rendered without shaping (stacked marks overlap, Mc not reordered, ZWJ not joined); no reflow on resize (A3); OSC 8/52/7/133 unsupported yet (A3); mouse/2026 GUI behaviour unverified interactively; DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
 
 ## Next actions (M3, resume here)
 0. Done 2026-12-06: E7 fuzzed (91 s, 757 k runs, CSI seeds, clean); review L5/I4 fixed. Owner: typing run for key->commit latency (EXPERIMENTS). Next: input latency method (key → commit, internal p99), then compact cells (8 B + style table) if
@@ -105,3 +136,4 @@ Combining marks stored/rendered without shaping (stacked marks overlap, Mc not r
 - 2026-12-06 M3 (lead + nt-security reviewer): E6 arena, F1 combining marks, startup/PSS re-run, bench_render + core-type methodology, skills nt-benchmark/nt-optimize/nt-prove, review fixes 9405827. Gates gcc/clang debug+ASan/UBSan green; fuzz 60–90 s clean after each grid change.
 - 2026-12-06 (lead): E7 fuzz clean; L5 (`nt_font_quiesce` before re-open) and I4 (inline validation if thread creation fails) fixed. Gate: gcc/clang debug, sanitize, release all 7 tests, 0 warnings; TSan bench_render with CJK+emoji fallback clean.
 - 2026-12-06 M1.4 (lead + nt-security + nt-qa worktree): independent review, fixes 30f26cb, c612d93, a3589c0; QA tests 25b557b. The QA worktree `.claude/worktrees/agent-a00e1057b861c9a94` is merged and can be removed (owner approval).
+- 2026-12-06 A2/A3 (lead + nt-security review): 9e9e90c, 43bc086 (review fixes), 816d0f7 (mouse/focus/sync). Gates green at each commit.
