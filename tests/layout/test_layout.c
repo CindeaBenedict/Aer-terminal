@@ -1,5 +1,6 @@
 #include "aer/layout.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -140,6 +141,82 @@ static void test_divider_drag(void)
     CHECK(aer_layout_divider_at(&l, A, 1, 500, 10, 0) == -1);
 }
 
+/* Arranged layouts tile the area exactly: n rects, disjoint, inside A, areas + gaps fill A. */
+static void check_tiling(const aer_layout *l, size_t n)
+{
+    aer_pane_rect rs[AER_LAYOUT_MAX_PANES];
+    size_t k = aer_layout_rects(l, A, 0, rs, AER_LAYOUT_MAX_PANES);
+    CHECK(k == n);
+    long area = 0;
+    for (size_t i = 0; i < k; i++) {
+        aer_rect r = rs[i].r;
+        CHECK(r.x >= A.x && r.y >= A.y && r.x + r.w <= A.x + A.w && r.y + r.h <= A.y + A.h && r.w > 0 && r.h > 0);
+        area += (long)r.w * r.h;
+        for (size_t j = i + 1; j < k; j++) {
+            aer_rect q = rs[j].r;
+            bool apart = r.x + r.w <= q.x || q.x + q.w <= r.x || r.y + r.h <= q.y || q.y + q.h <= r.y;
+            CHECK(apart);
+        }
+    }
+    CHECK(area == (long)A.w * A.h); /* gap 0: exact cover */
+}
+
+static void test_arrange(void)
+{
+    for (size_t n = 1; n <= 9; n++)
+        for (int mode = AER_ARRANGE_COLUMNS; mode <= AER_ARRANGE_MAIN; mode++) {
+            aer_layout l;
+            aer_layout_init(&l, 100);
+            for (uint32_t p = 1; p < n; p++) aer_layout_split(&l, (p & 1) ? AER_SPLIT_H : AER_SPLIT_V, 100 + p);
+            aer_layout_focus_pane(&l, 100 + (uint32_t)(n / 2));
+            aer_layout_toggle_zoom(&l);
+            CHECK(aer_layout_arrange(&l, (enum aer_arrange)mode) == 0);
+            CHECK(aer_layout_count(&l) == n);
+            CHECK(aer_layout_focused(&l) == 100 + (uint32_t)(n / 2));
+            CHECK(l.zoomed == -1);
+            for (uint32_t p = 0; p < n; p++) CHECK(rect_of(&l, 100 + p).w > 0);
+            check_tiling(&l, n);
+            char buf[1024];
+            aer_layout r;
+            CHECK(aer_layout_save(&l, buf, sizeof buf) > 0 && aer_layout_load(&r, buf) == 0); /* still serializable */
+        }
+    /* Shapes. */
+    aer_layout l;
+    aer_layout_init(&l, 1);
+    for (uint32_t p = 2; p <= 4; p++) aer_layout_split(&l, AER_SPLIT_V, p);
+    aer_layout_arrange(&l, AER_ARRANGE_GRID); /* 2 x 2, equal */
+    aer_rect r1 = rect_of(&l, 1), r2 = rect_of(&l, 2), r3 = rect_of(&l, 3), r4 = rect_of(&l, 4);
+    CHECK(r1.y == r2.y && r3.y == r4.y && r1.x == r3.x && r2.x == r4.x && r1.y < r3.y && r1.x < r2.x);
+    CHECK(r1.w - r2.w <= 1 && r2.w - r1.w <= 1 && r1.h - r3.h <= 1 && r3.h - r1.h <= 1);
+    aer_layout_arrange(&l, AER_ARRANGE_COLUMNS); /* 4 equal columns, reading order kept */
+    r1 = rect_of(&l, 1), r2 = rect_of(&l, 2), r3 = rect_of(&l, 3), r4 = rect_of(&l, 4);
+    CHECK(r1.x < r2.x && r2.x < r3.x && r3.x < r4.x && r1.h == r4.h);
+    CHECK(r1.w - r4.w <= 2 && r4.w - r1.w <= 2);
+    aer_layout_focus_pane(&l, 3);
+    aer_layout_arrange(&l, AER_ARRANGE_MAIN); /* 3 main on the left, 1 2 4 stacked right */
+    r3 = rect_of(&l, 3);
+    CHECK(r3.x == 0 && r3.h == A.h && r3.w > A.w / 2);
+    CHECK(rect_of(&l, 1).y < rect_of(&l, 2).y && rect_of(&l, 2).y < rect_of(&l, 4).y);
+    /* 3 panes in a grid: 2 columns, the last row is one full-width pane. */
+    aer_layout_init(&l, 1);
+    aer_layout_split(&l, AER_SPLIT_H, 2);
+    aer_layout_split(&l, AER_SPLIT_H, 3);
+    aer_layout_arrange(&l, AER_ARRANGE_GRID);
+    CHECK(rect_of(&l, 3).w == A.w && rect_of(&l, 3).y > 0);
+}
+
+static void test_split_auto(void)
+{
+    aer_layout l;
+    aer_layout_init(&l, 1);
+    CHECK(aer_layout_split_auto(&l, A, 1, 2) == AER_SPLIT_H); /* 1001 x 601: wider -> side by side */
+    CHECK(aer_layout_split_auto(&l, A, 1, 3) == AER_SPLIT_V); /* pane 2 is 500 x 601 -> stacked */
+    CHECK(aer_layout_focused(&l) == 3);
+    aer_layout_init(&l, 1);
+    for (uint32_t p = 2; p <= AER_LAYOUT_MAX_PANES; p++) CHECK(aer_layout_split_auto(&l, A, 1, p) >= 0);
+    CHECK(aer_layout_split_auto(&l, A, 1, 999) == -1); /* full */
+}
+
 int main(void)
 {
     test_split_geometry_and_focus();
@@ -147,6 +224,8 @@ int main(void)
     test_serialize();
     test_capacity();
     test_divider_drag();
+    test_arrange();
+    test_split_auto();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("layout: all tests passed");
     return 0;

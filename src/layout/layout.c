@@ -284,6 +284,104 @@ void aer_layout_balance(aer_layout *l)
     }
 }
 
+/* ---- tiling presets ---- */
+
+static void leaves_in_order(const aer_layout *l, int16_t i, uint32_t *ids, size_t *n)
+{
+    if (is_leaf(l, i)) { ids[(*n)++] = l->n[i].pane; return; }
+    leaves_in_order(l, l->n[i].a, ids, n);
+    leaves_in_order(l, l->n[i].b, ids, n);
+}
+
+static int16_t new_leaf(aer_layout *t, uint32_t pane, int16_t parent)
+{
+    int16_t i = alloc_node(t);
+    if (i >= 0) { t->n[i].pane = pane; t->n[i].parent = parent; }
+    return i;
+}
+
+static int16_t new_inner(aer_layout *t, uint8_t split, float ratio, int16_t parent)
+{
+    int16_t i = alloc_node(t);
+    if (i >= 0) { t->n[i].split = split; t->n[i].ratio = ratio; t->n[i].parent = parent; }
+    return i;
+}
+
+/* ids[0..k) side by side (H) or stacked (V), equal shares: ids[0] | chain(rest), ratio 1/k. */
+static int16_t build_chain(aer_layout *t, const uint32_t *ids, size_t k, uint8_t split, int16_t parent)
+{
+    if (k == 1) return new_leaf(t, ids[0], parent);
+    int16_t in = new_inner(t, split, 1.0f / (float)k, parent);
+    if (in < 0) return -1;
+    int16_t a = new_leaf(t, ids[0], in), b = build_chain(t, ids + 1, k - 1, split, in);
+    if (a < 0 || b < 0) return -1;
+    t->n[in].a = a;
+    t->n[in].b = b;
+    return in;
+}
+
+/* Rows of up to cols panes, stacked with equal row heights. */
+static int16_t build_rows(aer_layout *t, const uint32_t *ids, size_t n, size_t cols, int16_t parent)
+{
+    if (n <= cols) return build_chain(t, ids, n, AER_SPLIT_H, parent);
+    size_t rows = (n + cols - 1) / cols;
+    int16_t in = new_inner(t, AER_SPLIT_V, 1.0f / (float)rows, parent);
+    if (in < 0) return -1;
+    int16_t a = build_chain(t, ids, cols, AER_SPLIT_H, in), b = build_rows(t, ids + cols, n - cols, cols, in);
+    if (a < 0 || b < 0) return -1;
+    t->n[in].a = a;
+    t->n[in].b = b;
+    return in;
+}
+
+int aer_layout_arrange(aer_layout *l, enum aer_arrange a)
+{
+    uint32_t ids[AER_LAYOUT_MAX_PANES];
+    size_t n = 0;
+    leaves_in_order(l, l->root, ids, &n);
+    uint32_t focus = aer_layout_focused(l);
+    aer_layout t;
+    memset(&t, 0, sizeof t);
+    int16_t root;
+    if (a == AER_ARRANGE_COLUMNS) root = build_chain(&t, ids, n, AER_SPLIT_H, -1);
+    else if (a == AER_ARRANGE_ROWS) root = build_chain(&t, ids, n, AER_SPLIT_V, -1);
+    else if (a == AER_ARRANGE_GRID) {
+        size_t cols = 1;
+        while (cols * cols < n) cols++;
+        root = build_rows(&t, ids, n, cols, -1);
+    } else if (a == AER_ARRANGE_MAIN) {
+        if (n == 1) root = new_leaf(&t, ids[0], -1);
+        else {
+            uint32_t rest[AER_LAYOUT_MAX_PANES];
+            size_t k = 0;
+            for (size_t i = 0; i < n; i++) if (ids[i] != focus) rest[k++] = ids[i];
+            root = new_inner(&t, AER_SPLIT_H, 0.6f, -1);
+            int16_t m = root >= 0 ? new_leaf(&t, focus, root) : -1;
+            int16_t s = root >= 0 ? build_chain(&t, rest, k, AER_SPLIT_V, root) : -1;
+            if (m < 0 || s < 0) root = -1;
+            else { t.n[root].a = m; t.n[root].b = s; }
+        }
+    } else return -1;
+    if (root < 0) return -1;
+    t.root = root;
+    t.zoomed = -1;
+    int f = find_leaf(&t, focus);
+    t.focus = (int16_t)(f >= 0 ? f : first_leaf(&t, root));
+    *l = t;
+    return 0;
+}
+
+int aer_layout_split_auto(aer_layout *l, aer_rect area, int gap, uint32_t new_pane)
+{
+    aer_pane_rect rs[AER_LAYOUT_MAX_PANES];
+    size_t n = aer_layout_rects(l, area, gap, rs, AER_LAYOUT_MAX_PANES);
+    uint32_t fp = aer_layout_focused(l);
+    aer_rect f = area;
+    for (size_t i = 0; i < n && i < AER_LAYOUT_MAX_PANES; i++) if (rs[i].pane == fp) f = rs[i].r;
+    enum aer_split s = f.w > f.h ? AER_SPLIT_H : AER_SPLIT_V;
+    return aer_layout_split(l, s, new_pane) == 0 ? (int)s : -1;
+}
+
 /* ---- text form ---- */
 
 static bool save_rec(const aer_layout *l, int16_t i, char *out, size_t cap, size_t *len)

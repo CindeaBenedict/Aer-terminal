@@ -56,6 +56,18 @@ bool aer_layout_drag(aer_layout *l, aer_rect area, int gap, int node, int x, int
 /* Equalize all ratios. */
 void aer_layout_balance(aer_layout *l);
 
+/* Tiling presets: rebuild the tree over the same panes (in reading order: left-to-right,
+ * top-to-bottom of the current tree), keeping the focused pane focused, with equal shares.
+ *   COLUMNS: all side by side.  ROWS: all stacked.
+ *   GRID: ceil(sqrt(n)) columns per row, rows stacked (the last row may hold fewer panes).
+ *   MAIN: the focused pane on the left (60 %), the others stacked on the right.
+ * Unzooms. Returns 0, or -1 if the tree could not be rebuilt (l unchanged). */
+enum aer_arrange { AER_ARRANGE_COLUMNS, AER_ARRANGE_ROWS, AER_ARRANGE_GRID, AER_ARRANGE_MAIN };
+int aer_layout_arrange(aer_layout *l, enum aer_arrange a);
+/* Auto-tiling split: split the focused pane along its longer side in the given geometry (side by
+ * side when wider than tall, else stacked). Returns the split used, or -1 (full). */
+int aer_layout_split_auto(aer_layout *l, aer_rect area, int gap, uint32_t new_pane);
+
 typedef struct aer_pane_rect { uint32_t pane; aer_rect r; } aer_pane_rect;
 /* Compute pane rectangles (gap = border width between panes). Returns count. */
 size_t aer_layout_rects(const aer_layout *l, aer_rect area, int gap, aer_pane_rect *out, size_t cap);
