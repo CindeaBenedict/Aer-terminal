@@ -23,6 +23,7 @@
 
 #include "font.h"
 #include "input.h"
+#include "keymap.h"
 #include "loop.h"
 #include "aer/config.h"
 #include "aer/render.h"
@@ -83,6 +84,7 @@ typedef struct gui {
     aer_cell *tmp_row;      /* history row expansion */
     const char *const *cmd; /* -e command, or NULL for the configured shell */
     bool font_reopen;       /* next open_font must re-match the family */
+    aer_keymap keymap;
     /* scrollback search (Ctrl+Shift+F) */
     bool search_open, search_has;
     char search_q[1024];
@@ -171,7 +173,8 @@ static void mark_row(gui *g, int y)
 static void cfg_report(void *ctx, unsigned line, const char *msg)
 {
     gui *g = ctx;
-    fprintf(stderr, "aer: %s:%u: %s\n", g->cfg_path, line, msg);
+    if (line) fprintf(stderr, "aer: %s:%u: %s\n", g->cfg_path, line, msg);
+    else fprintf(stderr, "aer: %s: %s\n", g->cfg_path, msg);
 }
 
 static int scaled(gui *g, int logical) { return (int)lround(logical * (g->font_scale > 0 ? g->font_scale : 1.0)); }
@@ -204,6 +207,7 @@ static void apply_config(gui *g, bool initial)
     aer_palette_init(&g->pal, aer_cfg_e(&g->cfg, AER_SET_THEME) == 1 ? AER_THEME_LIGHT : AER_THEME_DARK);
     double opacity = aer_cfg_n(&g->cfg, AER_SET_OPACITY);
     if (g->win) aer_win_set_translucent(g->win, opacity < 1.0);
+    aer_keymap_build(&g->keymap, &g->cfg, cfg_report, g);
     if (!initial) {
         g->font_reopen = true; /* family may have changed */
         open_font(g, g->font_scale);
@@ -845,29 +849,21 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     gui *g = ud;
     activity(g);
     if (trace_on > 0 && stats.key_t0 == 0) stats.key_t0 = now_ms();
-    unsigned cs = AER_MOD_CTRL | AER_MOD_SHIFT;
-    if ((mods & cs) == cs) {
-        switch (ks) {
-        case XKB_KEY_C: case XKB_KEY_c: copy_selection(g); return;
-        case XKB_KEY_V: case XKB_KEY_v: if (!g->search_open) aer_win_request_paste(g->win); return;
-        case XKB_KEY_F: case XKB_KEY_f: search_toggle(g); return;
-        case XKB_KEY_plus: case XKB_KEY_equal: font_delta(g, 1); return;
-        case XKB_KEY_underscore: case XKB_KEY_minus: font_delta(g, -1); return;
-        case XKB_KEY_parenright: case XKB_KEY_0: font_delta(g, 0); return;
-        default: break;
-        }
+    long page = g->rows > 1 ? g->rows - 1 : 1;
+    switch (aer_keymap_lookup(&g->keymap, ks, mods)) {
+    case AER_SET_KEY_COPY: copy_selection(g); return;
+    case AER_SET_KEY_PASTE: if (!g->search_open) aer_win_request_paste(g->win); return;
+    case AER_SET_KEY_SEARCH: search_toggle(g); return;
+    case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
+    case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
+    case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return;
+    case AER_SET_KEY_PAGE_UP: set_view(g, g->view_off + page); return;
+    case AER_SET_KEY_PAGE_DOWN: set_view(g, g->view_off - page); return;
+    case AER_SET_KEY_SCROLL_TOP: set_view(g, LONG_MAX); return;
+    case AER_SET_KEY_SCROLL_BOTTOM: set_view(g, 0); return;
+    default: break;
     }
     if (g->search_open) { search_key(g, ks, text, len, mods); return; }
-    if (mods == AER_MOD_SHIFT) {
-        long page = g->rows > 1 ? g->rows - 1 : 1;
-        switch (ks) {
-        case XKB_KEY_Page_Up: set_view(g, g->view_off + page); return;
-        case XKB_KEY_Page_Down: set_view(g, g->view_off - page); return;
-        case XKB_KEY_Home: set_view(g, LONG_MAX); return;
-        case XKB_KEY_End: set_view(g, 0); return;
-        default: break;
-        }
-    }
     char out[64];
     size_t n = aer_key_encode(ks, text, len, mods, aer_term_modes(g->s.term), out, sizeof out);
     if (n) { set_view(g, 0); send_bytes(g, out, n); }

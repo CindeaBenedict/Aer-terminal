@@ -141,6 +141,23 @@ static void test_legacy_path(void)
     unsetenv("XDG_CONFIG_HOME");
 }
 
+static void test_keys_syntax(void)
+{
+    aer_config c;
+    char err[128];
+    CHECK(aer_config_init(&c) == 0);
+    static const char *const ok[] = { "none", "ctrl+shift+c", "  ctrl+Insert   shift+Page_Up ", "F11", "super+alt+ctrl+shift+x" };
+    static const char *const bad[] = { "", "   ", "ctrl+", "ctrl+shift+c+", "ctrl+-", "a!", "ctrl+shift+c,ctrl+v", "hyper+x",
+                                       "ctrl+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
+    for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) CHECK(aer_config_set(&c, AER_SET_KEY_COPY, ok[i], err, sizeof err) == 0);
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) CHECK(aer_config_set(&c, AER_SET_KEY_COPY, bad[i], err, sizeof err) < 0);
+    char out[64];
+    CHECK(aer_config_set(&c, AER_SET_KEY_COPY, "ctrl+Insert", err, sizeof err) == 0);
+    aer_config_format(&c, AER_SET_KEY_COPY, out, sizeof out);
+    CHECK(strcmp(out, "ctrl+Insert") == 0);
+    aer_config_free(&c);
+}
+
 int main(void)
 {
     test_defaults_valid();
@@ -148,6 +165,7 @@ int main(void)
     test_save_roundtrip_preserves_comments();
     test_missing_file();
     test_legacy_path();
+    test_keys_syntax();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("config: all tests passed");
     return 0;

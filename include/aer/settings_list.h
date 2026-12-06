@@ -24,5 +24,25 @@
     X(FONT_FAMILY, "font", "family", AER_CFG_STR, 0, 256, NULL, "monospace", AER_APPLY_FONT, \
       "Font family", "Fontconfig family name or pattern.") \
     X(FONT_SIZE, "font", "size", AER_CFG_NUM, 5, 96, NULL, "11", AER_APPLY_FONT, \
-      "Font size (pt)", "Point size at scale 1.")
+      "Font size (pt)", "Point size at scale 1.") \
+    X(KEY_COPY, "keybindings", "copy", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+c", AER_APPLY_LIVE, \
+      "Copy", "Copy the selection to the clipboard.") \
+    X(KEY_PASTE, "keybindings", "paste", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+v", AER_APPLY_LIVE, \
+      "Paste", "Paste from the clipboard.") \
+    X(KEY_SEARCH, "keybindings", "search", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+f", AER_APPLY_LIVE, \
+      "Find", "Search the scrollback; Enter: older match, Shift+Enter: newer, Escape: close.") \
+    X(KEY_FONT_BIGGER, "keybindings", "font-bigger", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+plus ctrl+shift+equal", \
+      AER_APPLY_LIVE, "Larger text", "Increase the font size.") \
+    X(KEY_FONT_SMALLER, "keybindings", "font-smaller", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+minus ctrl+shift+underscore", \
+      AER_APPLY_LIVE, "Smaller text", "Decrease the font size.") \
+    X(KEY_FONT_RESET, "keybindings", "font-reset", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+0 ctrl+shift+parenright", \
+      AER_APPLY_LIVE, "Default text size", "Reset the font size.") \
+    X(KEY_PAGE_UP, "keybindings", "scroll-page-up", AER_CFG_KEYS, 0, 256, NULL, "shift+Page_Up", AER_APPLY_LIVE, \
+      "Scroll up a page", "Scroll the history up by one screen.") \
+    X(KEY_PAGE_DOWN, "keybindings", "scroll-page-down", AER_CFG_KEYS, 0, 256, NULL, "shift+Page_Down", AER_APPLY_LIVE, \
+      "Scroll down a page", "Scroll the history down by one screen.") \
+    X(KEY_SCROLL_TOP, "keybindings", "scroll-top", AER_CFG_KEYS, 0, 256, NULL, "shift+Home", AER_APPLY_LIVE, \
+      "Scroll to top", "Show the oldest history.") \
+    X(KEY_SCROLL_BOTTOM, "keybindings", "scroll-bottom", AER_CFG_KEYS, 0, 256, NULL, "shift+End", AER_APPLY_LIVE, \
+      "Scroll to bottom", "Return to the live screen.")
 #endif

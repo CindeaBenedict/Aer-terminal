@@ -1,8 +1,8 @@
-add_library(aer_app STATIC headless.c session.c loop.c input.c search.c)
+add_library(aer_app STATIC headless.c session.c loop.c input.c search.c keymap.c)
 target_include_directories(aer_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XKB REQUIRED IMPORTED_TARGET xkbcommon)
-target_link_libraries(aer_app PUBLIC aer_core aer_pty PkgConfig::XKB PRIVATE aer_warnings)
+target_link_libraries(aer_app PUBLIC aer_core aer_pty aer_config PkgConfig::XKB PRIVATE aer_warnings)
 
 add_executable(aer main.c gui.c)
 target_link_libraries(aer PRIVATE aer_app aer_config aer_render aer_font aer_wl aer_warnings)
@@ -24,3 +24,6 @@ target_link_libraries(bench_render PRIVATE aer_core aer_render aer_font aer_warn
 add_executable(test_search ${PROJECT_SOURCE_DIR}/tests/app/test_search.c)
 target_link_libraries(test_search PRIVATE aer_app aer_warnings)
 add_test(NAME search COMMAND test_search)
+add_executable(test_keymap ${PROJECT_SOURCE_DIR}/tests/app/test_keymap.c)
+target_link_libraries(test_keymap PRIVATE aer_app aer_warnings)
+add_test(NAME keymap COMMAND test_keymap)

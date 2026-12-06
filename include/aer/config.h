@@ -9,7 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum aer_cfg_type { AER_CFG_BOOL, AER_CFG_INT, AER_CFG_NUM, AER_CFG_STR, AER_CFG_ENUM, AER_CFG_COLOR };
+/* KEYS: key chords separated by spaces, e.g. "ctrl+shift+c ctrl+insert", or "none". Each chord is
+ * modifiers (ctrl, shift, alt, super) and one key name (xkb keysym name, checked by the app). */
+enum aer_cfg_type { AER_CFG_BOOL, AER_CFG_INT, AER_CFG_NUM, AER_CFG_STR, AER_CFG_ENUM, AER_CFG_COLOR, AER_CFG_KEYS };
 
 typedef struct aer_setting_def {
     const char *section, *key; /* file location: [section] key */
@@ -28,7 +30,7 @@ typedef union aer_cfg_value {
     bool b;
     int64_t i;
     double n;
-    char *s;      /* owned, NUL-terminated (STR) */
+    char *s;      /* owned, NUL-terminated (STR, KEYS) */
     int e;        /* index into choices (ENUM) */
     uint32_t rgb; /* 0xRRGGBB (COLOR) */
 } aer_cfg_value;

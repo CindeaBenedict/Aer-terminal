@@ -30,7 +30,49 @@ static void errf(char *err, size_t cap, const char *msg, const aer_setting_def *
     if (err && cap) snprintf(err, cap, "%s.%s: %s", d->section, d->key, msg);
 }
 
-/* Parse text into *out per the setting's type. On success for STR, out->s is newly owned. */
+/* Syntax of a KEYS value: "none", or chords separated by spaces; a chord is "+"-joined
+ * modifiers followed by one key name of [A-Za-z0-9_] (at most 32 characters). */
+static int keys_check(const char *t)
+{
+    if (!strcmp(t, "none")) return 0;
+    int chords = 0;
+    for (const char *p = t; *p;) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        for (;;) {
+            static const char *const mods[] = { "ctrl+", "shift+", "alt+", "super+" };
+            size_t i = 0;
+            for (; i < 4; i++) if (!strncmp(p, mods[i], strlen(mods[i]))) break;
+            if (i == 4) break;
+            p += strlen(mods[i]);
+        }
+        size_t n = 0;
+        while (p[n] && p[n] != ' ') {
+            char c = p[n];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return -1;
+            n++;
+        }
+        if (n == 0 || n > 32) return -1;
+        p += n;
+        chords++;
+    }
+    return chords > 0 ? 0 : -1;
+}
+
+static int parse_str(const aer_setting_def *d, const char *t, aer_cfg_value *out, char *err, size_t cap)
+{
+    size_t n = strlen(t);
+    if ((double)n > d->max) { errf(err, cap, "too long", d); return -1; }
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)t[i] < 0x20 || t[i] == 0x7f) { errf(err, cap, "control characters are not allowed", d); return -1; }
+    char *s = malloc(n + 1);
+    if (!s) { errf(err, cap, "out of memory", d); return -1; }
+    memcpy(s, t, n + 1);
+    out->s = s;
+    return 0;
+}
+
+/* Parse text into *out per the setting's type. On success for STR/KEYS, out->s is newly owned. */
 static int parse_value(const aer_setting_def *d, const char *t, aer_cfg_value *out, char *err,
                        size_t cap)
 {
@@ -59,17 +101,11 @@ static int parse_value(const aer_setting_def *d, const char *t, aer_cfg_value *o
         out->n = v;
         return 0;
     }
-    case AER_CFG_STR: {
-        size_t n = strlen(t);
-        if ((double)n > d->max) { errf(err, cap, "too long", d); return -1; }
-        for (size_t i = 0; i < n; i++)
-            if ((unsigned char)t[i] < 0x20 || t[i] == 0x7f) { errf(err, cap, "control characters are not allowed", d); return -1; }
-        char *s = malloc(n + 1);
-        if (!s) { errf(err, cap, "out of memory", d); return -1; }
-        memcpy(s, t, n + 1);
-        out->s = s;
-        return 0;
-    }
+    case AER_CFG_KEYS:
+        if (keys_check(t) < 0) { errf(err, cap, "expected key chords like ctrl+shift+c, or none", d); return -1; }
+        return parse_str(d, t, out, err, cap);
+    case AER_CFG_STR:
+        return parse_str(d, t, out, err, cap);
     case AER_CFG_ENUM:
         for (int i = 0; d->choices[i]; i++)
             if (!strcasecmp(t, d->choices[i])) { out->e = i; return 0; }
@@ -88,7 +124,7 @@ static int parse_value(const aer_setting_def *d, const char *t, aer_cfg_value *o
 
 static void free_value(const aer_setting_def *d, aer_cfg_value *v)
 {
-    if (d->type == AER_CFG_STR) { free(v->s); v->s = NULL; }
+    if (d->type == AER_CFG_STR || d->type == AER_CFG_KEYS) { free(v->s); v->s = NULL; }
 }
 
 int aer_config_init(aer_config *c)
@@ -154,6 +190,7 @@ size_t aer_config_format(const aer_config *c, size_t idx, char *out, size_t cap)
     case AER_CFG_NUM: n = snprintf(out, cap, "%g", v->n); break;
     case AER_CFG_ENUM: n = snprintf(out, cap, "%s", d->choices[v->e]); break;
     case AER_CFG_COLOR: n = snprintf(out, cap, "#%06x", (unsigned)v->rgb); break;
+    case AER_CFG_KEYS: n = snprintf(out, cap, "%s", v->s); break;
     case AER_CFG_STR: {
         size_t l = strlen(v->s);
         bool q = l && (v->s[0] == ' ' || v->s[l - 1] == ' ' || v->s[0] == '"');
