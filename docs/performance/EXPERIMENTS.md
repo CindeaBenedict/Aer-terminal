@@ -321,3 +321,25 @@ A/B (`docs/benchmarks/v2/ab-e17-simd-ascii-scan.json`, 11 rounds, cpu 2, base 3b
 [0.965, 0.977]** (short runs between escapes pay the vector setup). Rejected. Lesson: Ir share is
 not cycle share for well-predicted byte loops; without perf, test hypotheses on cycles (A/B) or
 cachegrind/branch-sim before implementing.
+
+## What-if probes (2026-12-06) — where ascii time goes, without perf
+Temporary, deliberately incorrect builds of `bench_core` (scratch copies of 3b0a8ef; never
+committed), each paired against the unmodified build, cpu 2, 7 rounds, ratio = speed-up upper
+bound for removing that cost entirely (raw: scratchpad probes/ab-p*.json):
+| probe | change | ascii | holdout |
+|---|---|---|---|
+| P1 | no trim; push full rows | 1.14 | 1.06 |
+| P2 | no history push at all | **1.84** | **1.48** |
+| P3 | no clear of the recycled row | 1.13 | 1.14 |
+| P4 | no cell stores in the ASCII writer (confounded: blank rows also make trim and copy free) | 1.55 | 1.08 |
+Reading: pushing lines into history is ~45 % of ascii time. Per line the copy writes ~44 cells ×
+12 B into the 8 MiB arena (≈ 206 MB of history writes for 17 MB of input).
+
+## E18 — SSE2 8-cell trim skip — REJECTED (reverted)
+Hypothesis: testing 96 bytes per step (6 × 16-byte loads, OR, compare) speeds the trim scan.
+Verification: new `test_row_trim_single_bit` (one set bit at every bit/byte/cell, lengths 0..67;
+mutant "stop only if all bytes non-zero" -> 4 failures), gate 12/12 × 6.
+A/B (`ab-e18-simd-trim.json`, 11 rounds, cpu 2, base 3b0a8ef): **ascii −4.6 % [0.946, 0.966]**,
+holdout −2.5 %, sgr −2.0 %, unicode −1.1 %, mixed −0.8 %, scroll ±0. Rejected: the scalar u64
+ORs were already efficient; the trim cost is more likely the unpredictable loop exits (variable
+line lengths) than load/OR work.
