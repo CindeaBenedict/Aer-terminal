@@ -35,6 +35,8 @@ def argv(term, script):
                 "-o", "initial_window_width=100c", "-o", "initial_window_height=30c",
                 "-o", "remember_window_size=no", "-o", "scrollback_lines=10000",
                 "-o", "confirm_os_window_close=0", *cmd]
+    if term == "zt":  # compile-time config: 80x24, built-in 8x16 bitmap font, 10000 lines, 120 fps cap
+        return [os.environ["ZT_BIN"], "-e", *cmd]
     raise SystemExit(f"unknown terminal {term}")
 
 
