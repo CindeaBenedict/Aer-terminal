@@ -307,3 +307,17 @@ base vs candidate; stripped binary 240 440 B both.
 A/B (`docs/benchmarks/v2/ab-c12-12byte-cell.json`, 11 rounds, pinned cpu 2, gcc release, base
 6ad5e6e): ascii **+7.4 % [1.067, 1.083]**, holdout **+7.2 % [1.064, 1.080]**, unicode +3.3 %,
 scroll +3.0 %, sgr +1.8 %, mixed +1.2 % (all CIs above 1, below the 5 % bar) — no regression.
+
+## E17 — SSE2 printable-ASCII scan — REJECTED (reverted)
+Profile (callgrind, ascii 4 MB, gcc -O2 -g, after E16): 40 Ir/byte; printable scan loop 16.6 % of
+Ir, `air_grid_print_ascii` cell stores ~24 %, `air_row_trim` + its loads ~23 %. Context: in-window
+ascii drain vs zt (zt 211 ms, air 245 ms; same read-syscall counts, ~25 k each).
+Hypothesis: a 16-byte SSE2 scan (baseline x86-64, no -march) removes most of the scan cost.
+Verification: exhaustive `test_ascii_run` (every byte value × position × length 0..47; mutant
+bound 0x5f -> 901 failures), gate 12/12 gcc/clang × 3 modes, fuzz_term 60 s 391 k runs,
+fuzz_text_diff 60 s 532 k runs, clean.
+A/B (`docs/benchmarks/v2/ab-e17-simd-ascii-scan.json`, 11 rounds, cpu 2, base 3b0a8ef): ascii
++2.9 % [1.024, 1.037], holdout +2.1 %, **sgr −2.8 % [0.960, 0.978], scroll −2.9 %
+[0.965, 0.977]** (short runs between escapes pay the vector setup). Rejected. Lesson: Ir share is
+not cycle share for well-predicted byte loops; without perf, test hypotheses on cycles (A/B) or
+cachegrind/branch-sim before implementing.
