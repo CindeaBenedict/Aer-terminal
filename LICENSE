@@ -1,0 +1,14 @@
+aer — proprietary software
+Copyright (c) 2026 the aer author. All rights reserved.
+
+DRAFT, PENDING OWNER REVIEW. The final licence terms for aer have not been approved yet. Until
+they are, no permission is granted to copy, modify, redistribute or sublicense this software or
+its source code. Binary releases may be installed and used only under terms published by the
+author with the release.
+
+Third-party components keep their own licences; see THIRD_PARTY_NOTICES.md.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.

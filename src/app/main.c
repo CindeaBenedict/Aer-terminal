@@ -5,9 +5,9 @@
 #include "gui.h"
 #include "headless.h"
 
-static void usage(void)
+static void usage(FILE *f)
 {
-    fputs("usage: aer [--headless] [--size COLSxROWS] [-e CMD [ARGS...] | -- CMD [ARGS...]]\n", stderr);
+    fputs("usage: aer [--version] [--headless] [--size COLSxROWS] [-e CMD [ARGS...] | -- CMD [ARGS...]]\n", f);
 }
 
 int main(int argc, char **argv)
@@ -18,10 +18,11 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--headless")) headless = 1;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
             if (sscanf(argv[++i], "%ux%u", &cols, &rows) != 2 || !cols || !rows || cols > 4096 ||
-                rows > 4096) { usage(); return 2; }
+                rows > 4096) { usage(stderr); return 2; }
         } else if (!strcmp(argv[i], "--") || !strcmp(argv[i], "-e")) { i++; break; }
-        else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(); return 0; }
-        else { usage(); return 2; }
+        else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(stdout); return 0; }
+        else if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "-v")) { puts("aer " AER_VERSION); return 0; }
+        else { usage(stderr); return 2; }
     }
     const char *const *cmd = i < argc ? (const char *const *)&argv[i] : NULL;
     if (!headless) return aer_gui_main(cmd);
