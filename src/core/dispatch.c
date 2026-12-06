@@ -133,6 +133,21 @@ void aer_reset_state(aer_term *t)
     aer_grid_mark_all_dirty(t);
 }
 
+/* DECSTR soft reset: modes, pen, margins, charsets and saved cursor; screen, scrollback, title
+ * and mouse/paste modes are kept. Autowrap stays on (xterm in practice; terminfo `am`). */
+static void soft_reset(aer_term *t)
+{
+    t->modes &= ~(uint32_t)(AER_MODE_INSERT | AER_MODE_ORIGIN | AER_MODE_CURSOR_KEYS_APP | AER_MODE_KEYPAD_APP);
+    t->modes |= AER_MODE_CURSOR_VISIBLE | AER_MODE_AUTOWRAP;
+    t->pen_fg = t->pen_bg = 0;
+    t->pen_attrs = 0;
+    t->g[0] = t->g[1] = t->gl = 0;
+    t->top = 0;
+    t->bot = (uint16_t)(t->rows - 1);
+    memset(&t->saved[t->cur], 0, sizeof t->saved[t->cur]);
+    t->pending_wrap = false;
+}
+
 /* ---- C0 ---- */
 
 void aer_do_execute(aer_term *t, uint8_t c)
@@ -222,6 +237,10 @@ static int mode_state(const aer_term *t, bool priv, unsigned id)
         else if (id == 20) bit = AER_MODE_LNM;
     } else if (id == 47 || id == 1047 || id == 1049) {
         bit = AER_MODE_ALT_SCREEN;
+    } else if (id == 12) {
+        return t->cursor_blink ? 1 : 2;
+    } else if (id == 3 || id == 4) {
+        return 4; /* DECCOLM, DECSCLM: permanently reset */
     } else {
         bit = priv_bit(id);
     }
@@ -256,6 +275,11 @@ static void mode_set(aer_term *t, bool priv, unsigned id, bool on)
         if (on && (bit & (AER_MODE_MOUSE_SGR | AER_MODE_MOUSE_SGR_PIXELS)))
             t->modes &= ~(uint32_t)(AER_MODE_MOUSE_SGR | AER_MODE_MOUSE_SGR_PIXELS);
         switch (id) {
+        case 12: t->cursor_blink = on; return; /* att610 blink (cnorm/cvvis) */
+        case 3:
+        case 4: /* 132 columns / smooth scroll: not offered; resetting them is a no-op */
+            if (on) aer_note_unsupported(t, 'M', '?', 0, 'h', (uint16_t)id);
+            return;
         case 47:
             switch_screen(t, on ? 1 : 0, false);
             return;
@@ -549,6 +573,11 @@ void aer_do_csi(aer_term *t, uint8_t f)
         for (unsigned i = 0; i < p->nparams; i++) mode_set(t, true, p->params[i], f == 'h');
     } else if (p->priv == '>' && p->ninter == 0 && f == 'c' && p0 == 0) {
         aer_resp_push(t, "\x1b[>0;0;0c", 9);
+    } else if (p->priv == '>' && p->ninter == 0 && f == 'q' && p0 == 0) {
+        static const char v[] = "\x1bP>|aer " AER_VERSION "\x1b\\"; /* XTVERSION */
+        aer_resp_push(t, v, sizeof v - 1);
+    } else if (p->priv == 0 && p->ninter == 1 && p->inter[0] == '!' && f == 'p') {
+        soft_reset(t);
     } else if (p->ninter == 1 && p->inter[0] == ' ' && p->priv == 0 && f == 'q') {
         if (p0 <= 6) {
             t->cursor_blink = (p0 <= 1) || (p0 % 2 == 1);

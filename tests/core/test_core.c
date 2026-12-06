@@ -1117,6 +1117,30 @@ static void test_osc52(void)
     aer_term_free(t);
 }
 
+/* terminfo support: DECSTR soft reset, att610 blink (?12), DECCOLM/DECSCLM reset no-ops. */
+static void test_soft_reset(void)
+{
+    aer_term *t = mk(20, 5);
+    char b[128];
+    feed(t, "AB\x1b[4h\x1b[?6h\x1b[?1h\x1b[?7l\x1b[?25l\x1b[1;31m\x1b[2;4r\x1b(0\x1b[?2004h\x1b[?1002h");
+    feed(t, "\x1b[!p");
+    uint32_t m = aer_term_modes(t);
+    CHECK(!(m & (AER_MODE_INSERT | AER_MODE_ORIGIN | AER_MODE_CURSOR_KEYS_APP)));
+    CHECK((m & AER_MODE_AUTOWRAP) && (m & AER_MODE_CURSOR_VISIBLE));
+    CHECK((m & AER_MODE_BRACKETED_PASTE) && (m & AER_MODE_MOUSE_DRAG)); /* kept */
+    CHECK(t->top == 0 && t->bot == 4 && t->pen_attrs == 0 && t->pen_fg == 0 && t->g[0] == 0);
+    CHECK(cp(t, 0, 0) == 'A' && cp(t, 1, 0) == 'B'); /* screen kept */
+    feed(t, "\x1b[?12h\x1b[?12$p\x1b[?12l\x1b[?12$p\x1b[?3$p\x1b[?4$p");
+    resp(t, b, sizeof b);
+    CHECK(strcmp(b, "\x1b[?12;1$y\x1b[?12;2$y\x1b[?3;4$y\x1b[?4;4$y") == 0);
+    uint64_t before = t->unsup.count;
+    feed(t, "\x1b[?3;4l");
+    CHECK(t->unsup.count == before);
+    feed(t, "\x1b[?3h");
+    CHECK(t->unsup.count == before + 1);
+    aer_term_free(t);
+}
+
 int main(void)
 {
     test_dec_graphics();
@@ -1147,6 +1171,7 @@ int main(void)
     test_hostile();
     test_mouse_modes();
     test_osc52();
+    test_soft_reset();
     printf("%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

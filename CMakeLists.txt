@@ -25,6 +25,11 @@ enable_testing()
 
 # Engine (parser/grid/unicode): owned by src/core/CMakeLists.txt, defines target aer_core.
 add_subdirectory(src/core)
+target_compile_definitions(aer_core PRIVATE AER_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(test_core PRIVATE AER_VERSION="${PROJECT_VERSION}")
+if(TARGET aer_core_fuzz)
+  target_compile_definitions(aer_core_fuzz PRIVATE AER_VERSION="${PROJECT_VERSION}")
+endif()
 # Settings schema/config file, PTY, event loop + front-ends.
 add_subdirectory(src/config)
 add_subdirectory(src/render)
@@ -38,3 +43,19 @@ include(GNUInstallDirs)
 install(TARGETS aer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/dev.aer.terminal.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(DIRECTORY data/icons/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+
+# terminfo: compiled at build time when ncurses' tic is present; installed under share/terminfo.
+add_executable(terminfo_probe tests/terminfo/probe.c)
+target_include_directories(terminfo_probe PRIVATE src/core)
+target_link_libraries(terminfo_probe PRIVATE aer_core aer_warnings)
+add_test(NAME terminfo COMMAND ${PROJECT_SOURCE_DIR}/tests/terminfo/check.sh $<TARGET_FILE:terminfo_probe>
+         ${PROJECT_SOURCE_DIR}/data/terminfo/aer.terminfo ${CMAKE_CURRENT_BINARY_DIR}/terminfo-test)
+set_tests_properties(terminfo PROPERTIES SKIP_RETURN_CODE 77)
+find_program(AER_TIC tic)
+if(AER_TIC)
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/terminfo/a/aer
+                     COMMAND ${AER_TIC} -x -o ${CMAKE_CURRENT_BINARY_DIR}/terminfo ${PROJECT_SOURCE_DIR}/data/terminfo/aer.terminfo
+                     DEPENDS ${PROJECT_SOURCE_DIR}/data/terminfo/aer.terminfo)
+  add_custom_target(aer_terminfo ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/terminfo/a/aer)
+  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/terminfo/ DESTINATION ${CMAKE_INSTALL_DATADIR}/terminfo)
+endif()

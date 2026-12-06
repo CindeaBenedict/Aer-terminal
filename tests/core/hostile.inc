@@ -618,7 +618,7 @@ static bool h_reply_ok(const uint8_t *b, size_t n)
             continue;
         }
         if (b[i] == '$' && i + 1 < n && b[i + 1] == 'y') {
-            if (i - d1 != 1 || b[d1] > '2') return false; /* Pm is a single digit 0..2 */
+            if (i - d1 != 1 || b[d1] > '4' || b[d1] == '3') return false; /* Pm 0..2, or 4 (permanently reset) */
             i += 2;
             continue;
         }
@@ -637,10 +637,20 @@ static void h_test_responses(void)
     size_t n = aer_term_take_response(t, buf, sizeof buf);
     CHECK(n > 0 && h_reply_ok(buf, n));
     CHECK(memmem(buf, n, "EVIL", 4) == NULL);
+    /* XTVERSION: a constant reply; nothing from the stream is echoed */
+    {
+        aer_term *v = h_mk(10, 5, 0);
+        h_feed(v, "\x1b]2;EVIL\x07\x1b[>q\x1b[>0q");
+        size_t vn = aer_term_take_response(v, buf, sizeof buf);
+        static const char want[] = "\x1bP>|aer " AER_VERSION "\x1b\\";
+        CHECK(vn == 2 * (sizeof want - 1) && memcmp(buf, want, sizeof want - 1) == 0 &&
+              memcmp(buf + sizeof want - 1, want, sizeof want - 1) == 0);
+        aer_term_free(v);
+    }
     /* queries with no allowlisted reply are silent */
     static const char *const silent[] = {
         "\x1b[?6n", "\x1b[?15n", "\x1b[=c", "\x1b[1c", "\x1b[>1c", "\x1b[18t", "\x1b[14t", "\x1b[16t",
-        "\x1b[19t", "\x1b[21t", "\x1b[?1;1;0S", "\x1b[?996n", "\x1b[>q", "\x1b[>0q", "\x1b[?u", "\x1b[?1;2S",
+        "\x1b[19t", "\x1b[21t", "\x1b[?1;1;0S", "\x1b[?996n", "\x1b[>1q", "\x1b[?u", "\x1b[?1;2S",
         "\x1bP$qm\x1b\\", "\x1bP$q\"p\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP+q\x1b\\", "\x1b]4;1;?\x07", "\x1b]10;?\x1b\\",
         "\x1b]11;?\x07", "\x1b]52;c;?\x07", "\x1b]12;?\x07", ("\x1b" "Z"), "\x05", "\x1b[0x", "\x1b[1x",
         "\x1b[?2026$q", "\x1b[?$q", "\x1b[8;24;80t", "\x1b[?25;1$y",
