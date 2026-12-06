@@ -12,9 +12,26 @@
   - DECRQM answers all of these.
 - **Tests:** `aer_mouse_encode` exact bytes for every mode and encoding, plus an exhaustive cap/bounds sweep (`tests/app/test_input.c`). Mode exclusivity, DECRQM and RIS in `tests/core/test_core.c`.
 - **Not verified:** GUI mouse reporting in vim/htop/tmux needs the owner (no input injection on GNOME). Add this to the owner interactive check.
-- **Remaining for A3:**
-  - OSC 8 hyperlinks, OSC 52 (write only, policy-gated), OSC 7 cwd, OSC 133 prompt marks.
-  - reflow on resize; scrollback search; an aer terminfo entry.
+- **5365e27 OSC 52:** clipboard write only (read requests are never answered), strict base64, a heap buffer for OSC 52 only (at most 4 MiB, freed at the terminator or on CAN), and the `terminal.clipboard-write = allow|deny` setting.
+  - Verified with unit tests, fuzz_term (91 s, 539k runs, clean) and a live Wayland round trip under ASan: allow sets the clipboard, deny leaves it unchanged. The owner's clipboard was restored afterwards.
+- **a056516 terminfo:** `data/terminfo/aer.terminfo` is built with tic and installed under share/terminfo. CTest `terminfo` feeds every non-key string capability to the core: 93 checked, 0 unsupported.
+  - The probe found 13 mismatches in the inherited xterm-256color entry. Fixed by implementing DECSTR, ?12, the ?3/?4 reset no-ops and XTVERSION, and by cancelling rep and the title-stack parts of smcup/rmcup. QA's reply allowlist was updated for XTVERSION and DECRQM state 4.
+  - The default TERM stays xterm-256color, because ssh hosts lack the aer entry.
+- **1bc4610 search (Ctrl+Shift+F):**
+  - Searches logical lines across soft wraps, skips wide-char padding, uses smart case (Latin-1, Greek, Cyrillic) and counts overlapping matches as "n of N".
+  - The current match becomes the selection, drawn with a new `match` token plus an accent underline. Contrast is enforced by tests.
+  - `AER_DEBUG_KEYS` replays keys for UI screenshots (debug aid, off by default).
+  - Screenshots in dark and light; ASan GUI runs over all key paths.
+- **4191e47 A4 configurable shortcuts:** a `[keybindings]` section with type `AER_CFG_KEYS`. The defaults equal the previous fixed keys. Unknown key names and conflicts are reported, and the keymap is rebuilt live on reload. Tests: test_keymap, config syntax, fuzz_config (31 s, 3.3M runs).
+- **0959baa:** an intermittent pty test assertion fixed (a zero-length write may let the flush drain bytes).
+- **Binary growth (never hidden):** stripped gcc Release went from 187,192 B at A1 to 207,672 B at 1bc4610 (`.text` +20.8 KB):
+  - async clipboard and input queue: +5.2 KB;
+  - mouse, focus and sync: +3.3 KB;
+  - OSC 52 and terminfo: +1.4 KB;
+  - search: +10.9 KB, mostly -O3 inlining of cold UI code into render_frame and on_key.
+  - The 183,000 B baseline was measured with clang. Candidate E9: `cold`/-Os for UI-only paths (measure first).
+- **In progress:** nt-terminal worktree `agent-a8ad4c085ea6a1e8e` (base 5365e27) is doing reflow. It owns src/core/grid.c, term.c, internal.h and tests/core/test_reflow.c. Lead review and merge are pending.
+- **Remaining for A3:** OSC 8 hyperlinks, OSC 7 cwd and OSC 133 prompt marks (after reflow merges, since they need core fields); benchmarks after the merge (none run while the agent works).
 
 ## Phase A2 (stability fixes) — DONE 2026-12-06
 - **48d1512** (F9, F10): spawn plans envp, PATH and argv before fork; the child is async-signal-safe; close fallback bounded by RLIMIT_NOFILE.
@@ -137,3 +154,4 @@ Combining marks stored/rendered without shaping (stacked marks overlap, Mc not r
 - 2026-12-06 (lead): E7 fuzz clean; L5 (`nt_font_quiesce` before re-open) and I4 (inline validation if thread creation fails) fixed. Gate: gcc/clang debug, sanitize, release all 7 tests, 0 warnings; TSan bench_render with CJK+emoji fallback clean.
 - 2026-12-06 M1.4 (lead + nt-security + nt-qa worktree): independent review, fixes 30f26cb, c612d93, a3589c0; QA tests 25b557b. The QA worktree `.claude/worktrees/agent-a00e1057b861c9a94` is merged and can be removed (owner approval).
 - 2026-12-06 A2/A3 (lead + nt-security review): 9e9e90c, 43bc086 (review fixes), 816d0f7 (mouse/focus/sync). Gates green at each commit.
+- 2026-12-06 A3/A4 (lead): 5365e27 OSC 52, a056516 terminfo, 1bc4610 search, 4191e47 keybindings, 0959baa test fix; gates green (11 suites) at each.
