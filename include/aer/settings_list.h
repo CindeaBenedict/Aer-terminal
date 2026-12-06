@@ -88,5 +88,7 @@
     X(KEY_MOVE_TAB_RIGHT, "keybindings", "move-tab-right", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+Page_Down", \
       AER_APPLY_LIVE, "Move tab right", "Move the current tab one place to the right.") \
     X(KEY_MENU, "keybindings", "context-menu", AER_CFG_KEYS, 0, 256, NULL, "Menu shift+F10", AER_APPLY_LIVE, \
-      "Context menu", "Open the focused pane's menu at the cursor (arrows, Return and Escape operate it).")
+      "Context menu", "Open the focused pane's menu at the cursor (arrows, Return and Escape operate it).") \
+    X(KEY_SETTINGS, "keybindings", "settings", AER_CFG_KEYS, 0, 256, NULL, "ctrl+comma", AER_APPLY_LIVE, \
+      "Settings", "Open the Settings tab, or leave it.")
 #endif

@@ -35,6 +35,7 @@
 #include "aer/theme.h"
 #include "search.h"
 #include "session.h"
+#include "settings_ui.h"
 #include "win.h"
 #include "icon_data.h"
 
@@ -118,6 +119,10 @@ struct gui {
     pane *ptr_pane;         /* pane a pointer press started in (selection, mouse reports) */
     int drag_node;          /* layout node whose divider is being dragged, or -1 */
     bool tab_drag;          /* the current tab is being dragged along the strip */
+    sui *set;               /* Settings tab state while that tab exists, else NULL */
+    bool set_active;        /* the Settings tab is shown instead of the current terminal tab */
+    uint64_t set_mod;       /* frame that last changed the Settings page */
+    char about[6][320];     /* About page lines, refreshed when the page is drawn */
     struct {                /* context menu (popover): tab or pane actions */
         bool open, armed;   /* armed: a press landed inside, so its release may activate */
         int x, y, w, ih, n, sel;
@@ -229,6 +234,10 @@ static void mark_row(pane *p, int y)
 
 static void mark_title(gui *g) { g->title_mod = g->frame + 1; g->want_draw = true; }
 static void mark_bg(gui *g) { g->bg_mod = g->frame + 1; g->want_draw = true; }
+static void mark_set(gui *g) { g->set_mod = g->frame + 1; g->want_draw = true; }
+/* Tabs shown in the strip: terminal tabs, then the Settings tab while it exists. */
+static int strip_n(gui *g) { return g->ntabs + (g->set != NULL); }
+static int strip_cur(gui *g) { return g->set_active ? g->ntabs : g->cur; }
 
 /* ---- config application ---- */
 
@@ -479,11 +488,11 @@ static void select_word(pane *p, int x, long line)
 
 /* ---- title bar: tabs and window controls ---- */
 
-enum { HIT_NONE = 0, HIT_MIN = 1, HIT_MAX = 2, HIT_CLOSE = 3, HIT_NEW = 4, HIT_MENU = 5, HIT_TAB = 100, HIT_TAB_CLOSE = 200,
+enum { HIT_NONE = 0, HIT_MIN = 1, HIT_MAX = 2, HIT_CLOSE = 3, HIT_NEW = 4, HIT_MENU = 5, HIT_SETTINGS = 6, HIT_TAB = 100, HIT_TAB_CLOSE = 200,
        HIT_SIDE = 300 /* + sidebar item index */ };
 
 typedef struct bar_geo {
-    int icon_x, menu_x, menu_w, tab_x, tab_w, new_x, new_w, btn_w, nbtn;
+    int icon_x, menu_x, menu_w, tab_x, tab_w, new_x, new_w, set_x, btn_w, nbtn;
 } bar_geo;
 
 static bar_geo bar_layout(gui *g)
@@ -496,12 +505,13 @@ static bar_geo bar_layout(gui *g)
     b.menu_x = scaled(g, ICON_SLOT_LOGICAL);
     b.menu_w = scaled(g, MENU_LOGICAL);
     b.tab_x = b.menu_x + b.menu_w + scaled(g, 4);
-    int avail = g->dev_w - b.tab_x - b.new_w - b.nbtn * b.btn_w - scaled(g, 48); /* keep a drag area */
-    int n = g->ntabs > 0 ? g->ntabs : 1;
+    int avail = g->dev_w - b.tab_x - 2 * b.new_w - b.nbtn * b.btn_w - scaled(g, 48); /* keep a drag area */
+    int n = strip_n(g) > 0 ? strip_n(g) : 1;
     b.tab_w = avail / n;
     if (b.tab_w > scaled(g, TAB_MAX_LOGICAL)) b.tab_w = scaled(g, TAB_MAX_LOGICAL);
     if (b.tab_w < scaled(g, TAB_MIN_LOGICAL)) b.tab_w = scaled(g, TAB_MIN_LOGICAL);
     b.new_x = b.tab_x + n * b.tab_w;
+    b.set_x = b.new_x + b.new_w;
     return b;
 }
 
@@ -519,13 +529,14 @@ static int bar_hit(gui *g, double lx, double ly)
     if (y >= g->bar_h || y < 0) return HIT_NONE;
     bar_geo b = bar_layout(g);
     if (b.nbtn && x >= g->dev_w - 3 * b.btn_w) return 3 - (g->dev_w - 1 - x) / b.btn_w; /* MIN, MAX, CLOSE */
-    if (x >= b.tab_x && x < b.tab_x + g->ntabs * b.tab_w) {
+    if (x >= b.tab_x && x < b.tab_x + strip_n(g) * b.tab_w) {
         int i = (x - b.tab_x) / b.tab_w;
         aer_rect c = tab_close_rect(g, &b, i);
         if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) return HIT_TAB_CLOSE + i;
         return HIT_TAB + i;
     }
     if (x >= b.new_x && x < b.new_x + b.new_w) return HIT_NEW;
+    if (x >= b.set_x && x < b.set_x + b.new_w) return HIT_SETTINGS;
     if (x >= b.menu_x && x < b.menu_x + b.menu_w) return HIT_MENU;
     return HIT_NONE;
 }
@@ -617,9 +628,10 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
 
     /* Tabs: the active tab joins the terminal below (same background, no bottom border) and
      * carries a Swiss-red indicator on top; inactive tabs are separated by short hairlines. */
-    for (int i = 0; i < g->ntabs; i++) {
+    int cur = strip_cur(g), ns = strip_n(g);
+    for (int i = 0; i < ns; i++) {
         int x = b.tab_x + i * b.tab_w;
-        bool active = i == g->cur, hov = g->hover == HIT_TAB + i || g->hover == HIT_TAB_CLOSE + i;
+        bool active = i == cur, hov = g->hover == HIT_TAB + i || g->hover == HIT_TAB_CLOSE + i;
         int top = scaled(g, 4);
         if (active) {
             aer_fill_rounded(cv, x, top, b.tab_w, h - top + scaled(g, 8), scaled(g, 8), g->pal.bg, 255);
@@ -628,15 +640,18 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
         } else if (hov) {
             aer_fill_rounded(cv, x + scaled(g, 2), top + scaled(g, 2), b.tab_w - scaled(g, 4), h - top - scaled(g, 6),
                              scaled(g, 6), g->pal.surface_raised, 255);
-        } else if (i + 1 != g->cur && i + 1 < g->ntabs) {
+        } else if (i + 1 != cur && i + 1 < ns) {
             aer_fill(cv, x + b.tab_w - g->gap, h / 2 - scaled(g, 8), g->gap, scaled(g, 16), g->pal.border, 255);
         }
-        tab *t = &g->tabs[i];
-        pane *p = g->panes[aer_layout_focused(&t->lay)];
-        const char *title = p->title[0] ? p->title : "aer";
         aer_rect c = tab_close_rect(g, &b, i);
         int tx = x + scaled(g, 12), tw = c.x - tx - scaled(g, 4);
-        if (aer_layout_count(&t->lay) > 1) { /* pane count badge */
+        const char *title = "Settings";
+        tab *t = i < g->ntabs ? &g->tabs[i] : NULL;
+        if (t) {
+            pane *p = g->panes[aer_layout_focused(&t->lay)];
+            title = p->title[0] ? p->title : "aer";
+        }
+        if (t && aer_layout_count(&t->lay) > 1) { /* pane count badge */
             char nb[8];
             snprintf(nb, sizeof nb, "%zu", aer_layout_count(&t->lay));
             tx += draw_text(g, cv, tx, base, nb, g->pal.text_muted, tw) + m->cw;
@@ -672,6 +687,17 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
         aer_stroke_line(cv, cx - hi, cy + 0.5, cx + hi, cy + 0.5, lw, fg);
         aer_stroke_line(cv, cx + 0.5, cy - hi, cx + 0.5, cy + hi, lw, fg);
     }
+    /* Settings button: two sliders. */
+    {
+        int cx = b.set_x + b.new_w / 2, cy = h / 2, r = scaled(g, 13), hi = scaled(g, 6), dy = scaled(g, 3);
+        if (g->hover == HIT_SETTINGS || g->set_active)
+            aer_fill_rounded(cv, cx - r, cy - r, 2 * r, 2 * r, scaled(g, 6), g->pal.surface_raised, 255);
+        double y0 = cy - dy + 0.5, y1 = cy + dy + 0.5, k = scaled(g, 2);
+        aer_stroke_line(cv, cx - hi, y0, cx + hi, y0, lw, fg);
+        aer_stroke_line(cv, cx - hi, y1, cx + hi, y1, lw, fg);
+        aer_fill_rounded(cv, cx + hi / 3 - (int)k, (int)y0 - (int)k - 1, 2 * (int)k + 1, 2 * (int)k + 2, (int)k, fg, 255);
+        aer_fill_rounded(cv, cx - hi / 2 - (int)k, (int)y1 - (int)k - 1, 2 * (int)k + 1, 2 * (int)k + 2, (int)k, fg, 255);
+    }
     /* Window controls. */
     int icon = scaled(g, 10);
     for (int i = 1; i <= b.nbtn; i++) {
@@ -699,7 +725,7 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
 
 /* One table drives both drawing and hit-testing, so they cannot disagree. Rows are laid out from
  * the top of the content area; rows below the window are not shown. */
-enum side_act { SA_HEADER, SA_TAB, SA_NEW_TAB, SA_SPLIT_RIGHT, SA_SPLIT_DOWN, SA_SPLIT_AUTO, SA_ZOOM,
+enum side_act { SA_HEADER, SA_TAB, SA_NEW_TAB, SA_SETTINGS, SA_SPLIT_RIGHT, SA_SPLIT_DOWN, SA_SPLIT_AUTO, SA_ZOOM,
                 SA_CLOSE_PANE, SA_COLUMNS, SA_ROWS, SA_GRID, SA_MAIN, SA_BALANCE };
 typedef struct side_item { int act, arg, y, h; const char *label; int key; } side_item;
 #define SIDE_MAX (MAX_TABS + 24)
@@ -713,6 +739,7 @@ static int side_items(gui *g, side_item *it)
     SIDE_HEAD("Tabs");
     for (int i = 0; i < g->ntabs; i++) SIDE_ITEM(SA_TAB, i, NULL, -1);
     SIDE_ITEM(SA_NEW_TAB, 0, "New tab", AER_SET_KEY_NEW_TAB);
+    SIDE_ITEM(SA_SETTINGS, 0, "Settings", AER_SET_KEY_SETTINGS);
     SIDE_HEAD("Panes");
     SIDE_ITEM(SA_SPLIT_RIGHT, 0, "Split right", AER_SET_KEY_SPLIT_RIGHT);
     SIDE_ITEM(SA_SPLIT_DOWN, 0, "Split down", AER_SET_KEY_SPLIT_DOWN);
@@ -846,6 +873,11 @@ static void draw_menu(gui *g, aer_canvas *cv);
 static void menu_close(gui *g);
 static bool menu_key(gui *g, uint32_t ks);
 static void menu_open_pane(gui *g, int x, int y);
+static void settings_show(gui *g);
+static void settings_close(gui *g);
+static sui_env settings_env(gui *g);
+static void settings_do(gui *g, int cmd);
+static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsigned mods);
 enum { SYNC_MAX_MS = 150 }; /* an application cannot freeze the display longer than this */
 
 static void on_sync_timer(void *ctx, int fd, uint32_t ev);
@@ -971,7 +1003,16 @@ static void render_frame(gui *g)
     }
     if (g->bar_h && (last == 0 || g->title_mod > last)) draw_titlebar(g, cv);
     if (g->side_w && (last == 0 || g->title_mod > last)) draw_sidebar(g, cv); /* same damage as the bar */
-    for (size_t i = 0; i < n; i++) render_pane(g, g->panes[rs[i].pane], cv, last, alpha, n > 1);
+    if (g->set_active) { /* the Settings page replaces the terminal tab's panes; redrawn whole when changed */
+        if (last == 0 || g->set_mod > last || g->bg_mod > last) {
+            aer_rect a = content_area(g);
+            sui_env e = settings_env(g);
+            sui_draw(g->set, &e, cv, a);
+            aer_win_damage(g->win, a.x, a.y, a.w, a.h);
+        }
+    } else {
+        for (size_t i = 0; i < n; i++) render_pane(g, g->panes[rs[i].pane], cv, last, alpha, n > 1);
+    }
     if (g->menu.open) draw_menu(g, cv); /* small; redrawn whole on every frame while open */
 
     /* Debug aid for visual verification: AER_SCREENSHOT=path.ppm dumps every committed frame
@@ -1195,19 +1236,23 @@ static void focus_changed(gui *g, pane *old)
     activity(g);
 }
 
-static void new_tab(gui *g)
+/* New tab running cmd (NULL: the shell; the first tab runs the command line's -e command). */
+static void new_tab_cmd(gui *g, const char *const *cmd)
 {
     if (g->ntabs >= MAX_TABS) return;
     pane *old = focused(g);
     char cwd[PATH_MAX];
     bool have = pane_cwd(old, cwd, sizeof cwd);
-    pane *p = pane_new(g, content_area(g), g->ntabs ? NULL : g->cmd, have ? cwd : NULL);
+    pane *p = pane_new(g, content_area(g), cmd ? cmd : g->ntabs ? NULL : g->cmd, have ? cwd : NULL);
     if (!p) return;
     aer_layout_init(&g->tabs[g->ntabs].lay, p->id);
     g->cur = g->ntabs++;
+    if (g->set_active) { g->set_active = false; mark_bg(g); }
     if (g->font) layout(g); /* places the new tab; the strip may have appeared (server decorations) */
     focus_changed(g, old);
 }
+
+static void new_tab(gui *g) { new_tab_cmd(g, NULL); }
 
 /* s: AER_SPLIT_H / AER_SPLIT_V, or -1 to split along the focused pane's longer side (auto-tiling). */
 static void split(gui *g, pane *old, int s)
@@ -1235,7 +1280,7 @@ static void split(gui *g, pane *old, int s)
 /* Move the current tab to index to (the others keep their order). */
 static void move_tab(gui *g, int to)
 {
-    if (to < 0 || to >= g->ntabs || to == g->cur) return;
+    if (g->set_active || to < 0 || to >= g->ntabs || to == g->cur) return;
     tab t = g->tabs[g->cur];
     if (to < g->cur) memmove(&g->tabs[to + 1], &g->tabs[to], (size_t)(g->cur - to) * sizeof t);
     else memmove(&g->tabs[g->cur], &g->tabs[g->cur + 1], (size_t)(to - g->cur) * sizeof t);
@@ -1246,7 +1291,14 @@ static void move_tab(gui *g, int to)
 
 static void switch_tab(gui *g, int i)
 {
-    if (i < 0 || i >= g->ntabs || i == g->cur) return;
+    if (i < 0 || i >= g->ntabs) return;
+    if (g->set_active) { /* back from Settings: the terminal is repainted whole */
+        g->set_active = false;
+        mark_bg(g);
+        mark_title(g);
+        if (i == g->cur) { place_tab(g); return; }
+    }
+    if (i == g->cur) return;
     pane *old = focused(g);
     g->cur = i;
     place_tab(g);
@@ -1426,6 +1478,7 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     tab *t = cur_tab(g);
     aer_rect area = content_area(g);
     if (menu_key(g, ks)) return;
+    if (g->set_active) { settings_key(g, ks, text, len, mods); return; }
     switch (aer_keymap_lookup(&g->keymap, ks, mods)) {
     case AER_SET_KEY_COPY: copy_selection(p); return;
     case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win); return;
@@ -1466,6 +1519,7 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     case AER_SET_KEY_SPLIT_AUTO: split(g, p, -1); return;
     case AER_SET_KEY_NEXT_LAYOUT: arrange(g, t->arrange); return;
     case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
+    case AER_SET_KEY_SETTINGS: settings_show(g); return;
     case AER_SET_KEY_MOVE_TAB_LEFT: move_tab(g, g->cur - 1); return;
     case AER_SET_KEY_MENU: { /* at the cursor cell of the focused pane */
         const aer_metrics *m = aer_font_metrics(g->font);
@@ -1485,6 +1539,11 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
 static void on_paste(void *ud, const char *data, size_t len)
 {
     gui *g = ud;
+    if (g->set_active) {
+        sui_env e = settings_env(g);
+        settings_do(g, sui_paste(g->set, &e, data, len));
+        return;
+    }
     pane *p = focused(g);
     if (!p) return;
     char *buf = malloc(len + 16);
@@ -1610,6 +1669,7 @@ static void side_action(gui *g, int i)
     switch (it[i].act) {
     case SA_TAB: switch_tab(g, it[i].arg); break;
     case SA_NEW_TAB: new_tab(g); break;
+    case SA_SETTINGS: settings_show(g); break;
     case SA_SPLIT_RIGHT: split(g, p, AER_SPLIT_H); break;
     case SA_SPLIT_DOWN: split(g, p, AER_SPLIT_V); break;
     case SA_SPLIT_AUTO: split(g, p, -1); break;
@@ -1620,6 +1680,115 @@ static void side_action(gui *g, int i)
     default: break;
     }
     mark_title(g);
+}
+
+/* ---- Settings tab ---- */
+
+static void about_lines(gui *g, sui_env *e)
+{
+    long pss = -1;
+    FILE *f = fopen("/proc/self/smaps_rollup", "re");
+    if (f) {
+        char line[128];
+        while (fgets(line, sizeof line, f))
+            if (!strncmp(line, "Pss:", 4)) { pss = strtol(line + 4, NULL, 10); break; }
+        fclose(f);
+    }
+    int panes = 0;
+    for (int i = 0; i < MAX_PANES; i++) panes += g->panes[i] != NULL;
+    snprintf(g->about[0], sizeof g->about[0], "Version\t%s", AER_VERSION);
+#if defined(__clang__)
+    snprintf(g->about[1], sizeof g->about[1], "Build\tclang %d.%d, C17%s", __clang_major__, __clang_minor__,
+#else
+    snprintf(g->about[1], sizeof g->about[1], "Build\tgcc %d.%d, C17%s", __GNUC__, __GNUC_MINOR__,
+#endif
+#ifdef NDEBUG
+             ", optimized");
+#else
+             ", debug");
+#endif
+    snprintf(g->about[2], sizeof g->about[2], "Renderer\tCPU, Wayland, display scale %.2f", g->wst.scale);
+    if (pss >= 0) snprintf(g->about[3], sizeof g->about[3], "Memory\t%.1f MiB PSS (this process)", (double)pss / 1024.0);
+    else snprintf(g->about[3], sizeof g->about[3], "Memory\tunavailable");
+    snprintf(g->about[4], sizeof g->about[4], "Sessions\t%d pane%s in %d tab%s", panes, panes == 1 ? "" : "s",
+             g->ntabs, g->ntabs == 1 ? "" : "s");
+    snprintf(g->about[5], sizeof g->about[5], "Config file\t%.300s", g->cfg_path); /* display only */
+    for (int i = 0; i < 6; i++) e->about[i] = g->about[i];
+    e->about[6] = NULL;
+}
+
+static sui_env settings_env(gui *g)
+{
+    sui_env e = { .font = g->font, .pal = &g->pal, .scale = g->wst.scale > 0 ? g->wst.scale : 1.0, .cfg = &g->cfg,
+                  .cfg_path = g->cfg_path };
+    if (g->set && sui_current_page(g->set) == SUI_ABOUT) about_lines(g, &e);
+    return e;
+}
+
+static void settings_show(gui *g)
+{
+    if (!g->set && !(g->set = sui_new())) return;
+    if (g->set_active) return;
+    g->set_active = true;
+    g->menu.open = false;
+    g->ptr_pane = NULL;
+    g->drag_node = -1;
+    layout(g); /* the strip gains a tab */
+    mark_bg(g);
+    mark_set(g);
+    mark_title(g);
+}
+
+static void settings_close(gui *g)
+{
+    if (!g->set) return;
+    sui_free(g->set);
+    g->set = NULL;
+    g->set_active = false;
+    layout(g);
+    mark_bg(g);
+    mark_title(g);
+}
+
+/* Open the config file in the user's editor in a new tab; saving it applies the change live. */
+static void open_config_file(gui *g)
+{
+    if (access(g->cfg_path, F_OK) != 0) {
+        aer_config c; /* create it (directory too), with a header comment */
+        if (aer_config_init(&c) == 0) { aer_config_save(&c, g->cfg_path); aer_config_free(&c); }
+    }
+    const char *const cmd[] = { "/bin/sh", "-c", "exec ${VISUAL:-${EDITOR:-vi}} \"$1\"", "aer-config", g->cfg_path, NULL };
+    new_tab_cmd(g, cmd);
+}
+
+static void settings_do(gui *g, int cmd)
+{
+    switch (cmd) {
+    case SUI_REDRAW: mark_set(g); break;
+    case SUI_CHANGED: case SUI_RELOAD: reload_config(g); mark_bg(g); mark_set(g); mark_title(g); break;
+    case SUI_OPEN_CONFIG: open_config_file(g); break;
+    case SUI_CLOSE: settings_close(g); break;
+    default: break;
+    }
+}
+
+static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsigned mods)
+{
+    switch (aer_keymap_lookup(&g->keymap, ks, mods)) { /* window-level actions stay available */
+    case AER_SET_KEY_NEW_TAB: new_tab(g); return;
+    case AER_SET_KEY_NEXT_TAB: switch_tab(g, 0); return; /* Settings is the last tab of the strip */
+    case AER_SET_KEY_PREV_TAB: switch_tab(g, g->ntabs - 1); return;
+    case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
+    case AER_SET_KEY_SETTINGS: switch_tab(g, g->cur); return;
+    case AER_SET_KEY_CLOSE: settings_close(g); return;
+    case AER_SET_KEY_PASTE: aer_win_request_paste(g->win); return;
+    case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
+    case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
+    case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return;
+    default: break;
+    }
+    sui_env e = settings_env(g);
+    settings_do(g, sui_key(g->set, &e, ks, text, len, mods));
 }
 
 /* ---- context menu ---- */
@@ -1797,12 +1966,17 @@ static void bar_click(gui *g, int hit, int button)
 {
     if (hit >= HIT_TAB) { /* close glyph (left button) or middle click anywhere on a tab closes it */
         int i = hit >= HIT_TAB_CLOSE ? hit - HIT_TAB_CLOSE : hit - HIT_TAB;
-        if (hit >= HIT_TAB_CLOSE ? button == AER_BTN_LEFT || button == AER_BTN_MIDDLE : button == AER_BTN_MIDDLE) close_tab(g, i);
+        bool close = hit >= HIT_TAB_CLOSE ? button == AER_BTN_LEFT || button == AER_BTN_MIDDLE : button == AER_BTN_MIDDLE;
+        if (i == g->ntabs) { /* the Settings tab */
+            if (close) settings_close(g);
+            else if (button == AER_BTN_LEFT) settings_show(g);
+        } else if (close) close_tab(g, i);
         else if (button == AER_BTN_LEFT) switch_tab(g, i);
         return;
     }
     if (button != AER_BTN_LEFT) return;
     if (hit == HIT_NEW) new_tab(g);
+    else if (hit == HIT_SETTINGS) { if (g->set_active) switch_tab(g, g->cur); else settings_show(g); }
     else if (hit == HIT_MENU) side_toggle(g);
     else if (hit == HIT_MIN) aer_win_minimize(g->win);
     else if (hit == HIT_MAX) aer_win_toggle_maximize(g->win);
@@ -1837,6 +2011,14 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
         }
     }
     if (hit != g->hover) { g->hover = hit; mark_title(g); }
+    if (g->set_active && !in_bar && !in_side && !edge) { /* the Settings page */
+        double sc0 = g->wst.scale;
+        int sev = ev == AER_PTR_MOTION || ev == AER_PTR_ENTER ? 0 : ev == AER_PTR_PRESS ? 1 : ev == AER_PTR_RELEASE ? 2 : 3;
+        if (sev == 0) aer_win_set_pointer(g->win, AER_PTR_DEFAULT);
+        sui_env e = settings_env(g);
+        settings_do(g, sui_pointer(g->set, &e, content_area(g), sev, (int)(x * sc0), (int)(y * sc0), button));
+        return;
+    }
     pane *under = in_bar || edge || in_side ? NULL : pane_at(g, x, y);
     pane *p = g->ptr_pane ? g->ptr_pane : under;
 
@@ -1887,10 +2069,11 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
             if (dbl) aer_win_toggle_maximize(g->win);
             else aer_win_begin_move(g->win);
         } else if (ev == AER_PTR_PRESS && hit >= HIT_TAB && button == AER_BTN_RIGHT) {
-            menu_open_tab(g, hit >= HIT_TAB_CLOSE ? hit - HIT_TAB_CLOSE : hit - HIT_TAB);
+            int i = hit >= HIT_TAB_CLOSE ? hit - HIT_TAB_CLOSE : hit - HIT_TAB;
+            if (i < g->ntabs) menu_open_tab(g, i);
         } else if (ev == AER_PTR_PRESS && hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AER_BTN_LEFT) {
             bar_click(g, hit, button); /* tabs switch on press; dragging then reorders */
-            g->tab_drag = g->ntabs > 1;
+            g->tab_drag = g->ntabs > 1 && hit - HIT_TAB < g->ntabs;
         } else if (ev == AER_PTR_RELEASE && hit != HIT_NONE && !(hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AER_BTN_LEFT)) {
             bar_click(g, hit, button);
         }
@@ -1941,6 +2124,11 @@ static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
 {
     gui *g = ud;
     if (!g->font || !g->ntabs) return;
+    if (g->set_active) {
+        sui_env e = settings_env(g);
+        settings_do(g, sui_scroll(g->set, &e, content_area(g), lines));
+        return;
+    }
     pane *p = pane_at(g, x, y);
     if (!p) return;
     p->scroll_acc += lines;
@@ -2200,6 +2388,7 @@ int aer_gui_main(const char *const *cmd)
     aer_win_destroy(g->win);
     aer_font_close(g->font);
     free(g->icon_px);
+    sui_free(g->set);
     aer_config_free(&g->cfg);
     if (g->ino >= 0) close(g->ino);
     close(g->sfd);

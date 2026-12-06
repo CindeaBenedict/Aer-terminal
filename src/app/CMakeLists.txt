@@ -4,8 +4,14 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(XKB REQUIRED IMPORTED_TARGET xkbcommon)
 target_link_libraries(aer_app PUBLIC aer_core aer_pty aer_config PkgConfig::XKB PRIVATE aer_warnings)
 
+# Settings page: model and drawing, separate from gui.c so it is testable headlessly.
+add_library(aer_sui STATIC settings_ui.c)
+target_include_directories(aer_sui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(aer_sui PUBLIC aer_app aer_config aer_layout aer_render aer_font aer_core PkgConfig::XKB PRIVATE aer_warnings)
+
 add_executable(aer main.c gui.c)
-target_link_libraries(aer PRIVATE aer_app aer_config aer_layout aer_render aer_font aer_wl aer_warnings)
+target_compile_definitions(aer PRIVATE AER_VERSION="${PROJECT_VERSION}")
+target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_wl aer_warnings)
 
 add_executable(test_input ${PROJECT_SOURCE_DIR}/tests/app/test_input.c)
 target_link_libraries(test_input PRIVATE aer_app aer_warnings)
@@ -27,3 +33,6 @@ add_test(NAME search COMMAND test_search)
 add_executable(test_keymap ${PROJECT_SOURCE_DIR}/tests/app/test_keymap.c)
 target_link_libraries(test_keymap PRIVATE aer_app aer_warnings)
 add_test(NAME keymap COMMAND test_keymap)
+add_executable(test_settings_ui ${PROJECT_SOURCE_DIR}/tests/app/test_settings_ui.c)
+target_link_libraries(test_settings_ui PRIVATE aer_sui aer_warnings)
+add_test(NAME settings_ui COMMAND test_settings_ui)
