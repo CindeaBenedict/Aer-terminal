@@ -272,3 +272,21 @@ PSS composition now: shm window buffer ≈ 1.9 MiB (half of 3.8 MiB, shared with
 inherent to CPU rendering at this window size: 1265×764 device px), heap ≈ 1 MiB live, libraries
 ≈ 0.6 MiB, regular font ≈ 0.1 MiB. The < 2 MiB stretch target is not reachable with a CPU-rendered
 buffer of this size counted in PSS; core excluding the window buffer ≈ 2.6 MiB.
+
+## E15 — clear recycled rows only up to their zero extent — REJECTED, reverted
+Context: nt-architect review (2026-12-06, read-only) of cell size. It recommends (1) cell
+accessors, (2) a per-row zero extent `ext`, (3) a 12-byte cell (cp+flags+attrs | fg+mark bits |
+bg+mark bits, all-default blank still all-zero bytes), rejecting an 8-byte interned-style cell
+and RLE scrollback for now; its estimate was that the full-row clear on every scroll
+(cols × 16 B ≈ 1.9 KB at 120 cols) dominates scroll traffic. Cheapest test of that estimate
+without a new invariant: on a 1-line scroll with default bg, scan the departing row once for its
+all-zero-byte extent z, trim history from z, and memset only [0, z) of the recycled row.
+A/B (`docs/benchmarks/v2/ab-e15-zero-extent-scroll.json`, 11 rounds, cpu 2): every workload
+**regressed**: ascii 0.915 [0.898, 0.919], unicode 0.959, holdout 0.959, sgr/scroll/mixed
+0.975–0.982 (all CIs < 1). Interpretation: clearing an L1/L2-resident 1.9 KB row with glibc's
+vectorised memset costs a few dozen cycles; the extra variable-length scan costs more than it
+saves. The row clear is not the scroll bottleneck; the expected gain of step (2) is refuted for
+the clear and the case for the 12-byte cell (step 3) is weaker than estimated (bandwidth is not
+binding for L1/L2-resident grid rows). Remaining scroll cost candidates: history arena copy
+(streaming writes into a multi-MiB arena) and the trim scan; measure with a cycle profiler before
+redesigning cells (perf is blocked: blocker 2). Do not retry without new evidence.
