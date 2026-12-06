@@ -117,6 +117,12 @@ struct gui {
     int click_count;
     pane *ptr_pane;         /* pane a pointer press started in (selection, mouse reports) */
     int drag_node;          /* layout node whose divider is being dragged, or -1 */
+    bool tab_drag;          /* the current tab is being dragged along the strip */
+    struct {                /* context menu (popover): tab or pane actions */
+        bool open, armed;   /* armed: a press landed inside, so its release may activate */
+        int x, y, w, ih, n, sel;
+        struct { uint8_t act; int16_t key; const char *label; } it[8];
+    } menu;
 
     bool blink_on, blink_armed;
     double last_activity;
@@ -340,6 +346,7 @@ static void place_tab(gui *g)
 static void layout(gui *g)
 {
     if (!g->font) return;
+    g->menu.open = false; /* geometry changes: the next frame repaints everything anyway */
     const aer_win_state *st = &g->wst;
     g->dev_w = (int)lround(st->w * st->scale);
     g->dev_h = (int)lround(st->h * st->scale);
@@ -835,6 +842,10 @@ static size_t term_marks(void *ctx, const aer_cell *c, uint32_t *out, size_t cap
 }
 
 static void render_frame(gui *g);
+static void draw_menu(gui *g, aer_canvas *cv);
+static void menu_close(gui *g);
+static bool menu_key(gui *g, uint32_t ks);
+static void menu_open_pane(gui *g, int x, int y);
 enum { SYNC_MAX_MS = 150 }; /* an application cannot freeze the display longer than this */
 
 static void on_sync_timer(void *ctx, int fd, uint32_t ev);
@@ -961,6 +972,7 @@ static void render_frame(gui *g)
     if (g->bar_h && (last == 0 || g->title_mod > last)) draw_titlebar(g, cv);
     if (g->side_w && (last == 0 || g->title_mod > last)) draw_sidebar(g, cv); /* same damage as the bar */
     for (size_t i = 0; i < n; i++) render_pane(g, g->panes[rs[i].pane], cv, last, alpha, n > 1);
+    if (g->menu.open) draw_menu(g, cv); /* small; redrawn whole on every frame while open */
 
     /* Debug aid for visual verification: AER_SCREENSHOT=path.ppm dumps every committed frame
      * exactly as rendered (device pixels). Off unless the variable is set. */
@@ -1220,6 +1232,18 @@ static void split(gui *g, pane *old, int s)
     focus_changed(g, old);
 }
 
+/* Move the current tab to index to (the others keep their order). */
+static void move_tab(gui *g, int to)
+{
+    if (to < 0 || to >= g->ntabs || to == g->cur) return;
+    tab t = g->tabs[g->cur];
+    if (to < g->cur) memmove(&g->tabs[to + 1], &g->tabs[to], (size_t)(g->cur - to) * sizeof t);
+    else memmove(&g->tabs[g->cur], &g->tabs[g->cur + 1], (size_t)(to - g->cur) * sizeof t);
+    g->tabs[to] = t;
+    g->cur = to;
+    mark_title(g);
+}
+
 static void switch_tab(gui *g, int i)
 {
     if (i < 0 || i >= g->ntabs || i == g->cur) return;
@@ -1401,6 +1425,7 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     long page = p->rows > 1 ? p->rows - 1 : 1;
     tab *t = cur_tab(g);
     aer_rect area = content_area(g);
+    if (menu_key(g, ks)) return;
     switch (aer_keymap_lookup(&g->keymap, ks, mods)) {
     case AER_SET_KEY_COPY: copy_selection(p); return;
     case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win); return;
@@ -1441,6 +1466,14 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     case AER_SET_KEY_SPLIT_AUTO: split(g, p, -1); return;
     case AER_SET_KEY_NEXT_LAYOUT: arrange(g, t->arrange); return;
     case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
+    case AER_SET_KEY_MOVE_TAB_LEFT: move_tab(g, g->cur - 1); return;
+    case AER_SET_KEY_MENU: { /* at the cursor cell of the focused pane */
+        const aer_metrics *m = aer_font_metrics(g->font);
+        aer_cursor c = aer_term_get_cursor(p->s.term);
+        menu_open_pane(g, p->box.x + g->pad + c.x * m->cw, p->box.y + g->pad + (c.y + 1) * m->ch);
+        return;
+    }
+    case AER_SET_KEY_MOVE_TAB_RIGHT: move_tab(g, g->cur + 1); return;
     default: break;
     }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }
@@ -1589,6 +1622,177 @@ static void side_action(gui *g, int i)
     mark_title(g);
 }
 
+/* ---- context menu ---- */
+enum menu_act { MA_NEW_TAB = 1, MA_MOVE_LEFT, MA_MOVE_RIGHT, MA_CLOSE_OTHERS, MA_CLOSE_TAB, MA_COPY, MA_PASTE,
+                MA_SPLIT_RIGHT, MA_SPLIT_DOWN, MA_SPLIT_AUTO, MA_ZOOM, MA_CLOSE_PANE };
+
+static void menu_add(gui *g, int act, int key, const char *label)
+{
+    if (g->menu.n < (int)(sizeof g->menu.it / sizeof g->menu.it[0]))
+        g->menu.it[g->menu.n++] = (__typeof__(g->menu.it[0])){ (uint8_t)act, (int16_t)key, label };
+}
+
+/* First binding of a key setting, e.g. "ctrl+shift+t", or "" if none. */
+static void key_hint(gui *g, int key, char *out, size_t cap)
+{
+    out[0] = 0;
+    if (key < 0) return;
+    const char *k = aer_cfg_s(&g->cfg, (size_t)key);
+    size_t kl = k ? strcspn(k, " ") : 0;
+    if (kl && kl < cap && strncmp(k, "none", kl) != 0) { memcpy(out, k, kl); out[kl] = 0; }
+}
+
+/* Size and place the menu at (x, y) device px, inside the window. */
+static void menu_show(gui *g, int x, int y)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    int pad = scaled(g, 12), wmax = 0;
+    for (int i = 0; i < g->menu.n; i++) {
+        char h[32];
+        key_hint(g, g->menu.it[i].key, h, sizeof h);
+        int w = (int)strlen(g->menu.it[i].label) * m->cw + (h[0] ? (int)strlen(h) * m->cw + 3 * m->cw : 0);
+        if (w > wmax) wmax = w;
+    }
+    g->menu.w = wmax + 2 * pad;
+    if (g->menu.w > g->dev_w) g->menu.w = g->dev_w;
+    g->menu.ih = m->ch + scaled(g, 12);
+    int h = g->menu.n * g->menu.ih + 2 * scaled(g, 4);
+    g->menu.x = x + g->menu.w > g->dev_w ? g->dev_w - g->menu.w : x;
+    g->menu.y = y + h > g->dev_h ? (y - h >= 0 ? y - h : 0) : y;
+    if (g->menu.x < 0) g->menu.x = 0;
+    g->menu.open = true;
+    g->menu.armed = false;
+    g->menu.sel = -1;
+    mark_title(g);
+}
+
+static void menu_close(gui *g)
+{
+    if (!g->menu.open) return;
+    g->menu.open = false;
+    mark_bg(g); /* repaint what was under it */
+    mark_title(g);
+}
+
+static void menu_open_tab(gui *g, int i)
+{
+    switch_tab(g, i);
+    g->menu.n = 0;
+    menu_add(g, MA_NEW_TAB, AER_SET_KEY_NEW_TAB, "New tab");
+    if (g->cur > 0) menu_add(g, MA_MOVE_LEFT, AER_SET_KEY_MOVE_TAB_LEFT, "Move left");
+    if (g->cur + 1 < g->ntabs) menu_add(g, MA_MOVE_RIGHT, AER_SET_KEY_MOVE_TAB_RIGHT, "Move right");
+    if (g->ntabs > 1) menu_add(g, MA_CLOSE_OTHERS, -1, "Close other tabs");
+    menu_add(g, MA_CLOSE_TAB, -1, "Close tab");
+    bar_geo b = bar_layout(g);
+    menu_show(g, b.tab_x + i * b.tab_w, g->bar_h);
+}
+
+static void menu_open_pane(gui *g, int x, int y)
+{
+    pane *p = focused(g);
+    if (!p) return;
+    g->menu.n = 0;
+    if (p->has_sel) menu_add(g, MA_COPY, AER_SET_KEY_COPY, "Copy");
+    menu_add(g, MA_PASTE, AER_SET_KEY_PASTE, "Paste");
+    menu_add(g, MA_SPLIT_RIGHT, AER_SET_KEY_SPLIT_RIGHT, "Split right");
+    menu_add(g, MA_SPLIT_DOWN, AER_SET_KEY_SPLIT_DOWN, "Split down");
+    menu_add(g, MA_SPLIT_AUTO, AER_SET_KEY_SPLIT_AUTO, "Split (auto-tile)");
+    if (aer_layout_count(&cur_tab(g)->lay) > 1)
+        menu_add(g, MA_ZOOM, AER_SET_KEY_ZOOM, cur_tab(g)->lay.zoomed >= 0 ? "Unzoom pane" : "Zoom pane");
+    menu_add(g, MA_CLOSE_PANE, AER_SET_KEY_CLOSE, "Close pane");
+    menu_show(g, x, y);
+}
+
+static void menu_run(gui *g, int i)
+{
+    if (i < 0 || i >= g->menu.n) return;
+    int act = g->menu.it[i].act;
+    menu_close(g);
+    pane *p = focused(g);
+    tab *t = cur_tab(g);
+    switch (act) {
+    case MA_NEW_TAB: new_tab(g); break;
+    case MA_MOVE_LEFT: move_tab(g, g->cur - 1); break;
+    case MA_MOVE_RIGHT: move_tab(g, g->cur + 1); break;
+    case MA_CLOSE_OTHERS: /* close the tabs after, then before, the current one */
+        while (g->ntabs > g->cur + 1) close_tab(g, g->ntabs - 1);
+        while (g->cur > 0) close_tab(g, 0);
+        break;
+    case MA_CLOSE_TAB: close_tab(g, g->cur); break;
+    case MA_COPY: if (p) copy_selection(p); break;
+    case MA_PASTE: aer_win_request_paste(g->win); break;
+    case MA_SPLIT_RIGHT: if (p) split(g, p, AER_SPLIT_H); break;
+    case MA_SPLIT_DOWN: if (p) split(g, p, AER_SPLIT_V); break;
+    case MA_SPLIT_AUTO: if (p) split(g, p, -1); break;
+    case MA_ZOOM: aer_layout_toggle_zoom(&t->lay); place_tab(g); break;
+    case MA_CLOSE_PANE: if (p) pane_remove(g, p); break;
+    default: break;
+    }
+}
+
+static int menu_index(gui *g, double lx, double ly)
+{
+    int x = (int)(lx * g->wst.scale), y = (int)(ly * g->wst.scale) - g->menu.y - scaled(g, 4);
+    if (x < g->menu.x || x >= g->menu.x + g->menu.w || y < 0) return -1;
+    int i = y / g->menu.ih;
+    return i < g->menu.n ? i : -1;
+}
+
+/* While the menu is open it takes every pointer event: a press outside closes it. */
+static void menu_pointer(gui *g, enum aer_ptr_ev ev, double x, double y, int button)
+{
+    int i = ev == AER_PTR_LEAVE ? -1 : menu_index(g, x, y);
+    if (i != g->menu.sel && ev != AER_PTR_PRESS) { g->menu.sel = i; mark_title(g); }
+    if (ev == AER_PTR_MOTION || ev == AER_PTR_ENTER) aer_win_set_pointer(g->win, AER_PTR_DEFAULT);
+    if (ev == AER_PTR_PRESS) {
+        if (i < 0) { menu_close(g); return; }
+        g->menu.armed = true;
+    } else if (ev == AER_PTR_RELEASE && g->menu.armed && i >= 0 && button != AER_BTN_MIDDLE) {
+        menu_run(g, i);
+    }
+}
+
+static bool menu_key(gui *g, uint32_t ks)
+{
+    if (!g->menu.open) return false;
+    int n = g->menu.n, s = g->menu.sel;
+    switch (ks) {
+    case XKB_KEY_Escape: menu_close(g); return true;
+    case XKB_KEY_Down: case XKB_KEY_Tab: s = s < 0 ? 0 : (s + 1) % n; break;
+    case XKB_KEY_Up: case XKB_KEY_ISO_Left_Tab: s = s <= 0 ? n - 1 : s - 1; break;
+    case XKB_KEY_Home: s = 0; break;
+    case XKB_KEY_End: s = n - 1; break;
+    case XKB_KEY_Return: case XKB_KEY_KP_Enter: case XKB_KEY_space:
+        if (s >= 0) menu_run(g, s);
+        return true;
+    default: return true; /* other keys are swallowed while the menu is open */
+    }
+    g->menu.sel = s;
+    mark_title(g);
+    return true;
+}
+
+static void draw_menu(gui *g, aer_canvas *cv)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    int x = g->menu.x, y = g->menu.y, w = g->menu.w, v = scaled(g, 4), h = g->menu.n * g->menu.ih + 2 * v;
+    int r = scaled(g, 8), hair = scaled(g, 1) > 1 ? scaled(g, 1) : 1, pad = scaled(g, 12);
+    aer_fill_rounded(cv, x, y, w, h, r, g->pal.border, 255);
+    aer_fill_rounded(cv, x + hair, y + hair, w - 2 * hair, h - 2 * hair, r - hair, g->pal.surface_raised, 255);
+    for (int i = 0; i < g->menu.n; i++) {
+        int iy = y + v + i * g->menu.ih;
+        if (i == g->menu.sel)
+            aer_fill_rounded(cv, x + v, iy, w - 2 * v, g->menu.ih, scaled(g, 6), g->pal.selection, 255);
+        int base = iy + (g->menu.ih - m->ch) / 2 + m->ascent;
+        char hint[32];
+        key_hint(g, g->menu.it[i].key, hint, sizeof hint);
+        int hw = (int)strlen(hint) * m->cw;
+        if (hint[0]) draw_text(g, cv, x + w - pad - hw, base, hint, g->pal.text_muted, hw);
+        draw_text_fit(g, cv, x + pad, base, g->menu.it[i].label, g->pal.text, w - 2 * pad - (hint[0] ? hw + m->cw : 0));
+    }
+    aer_win_damage(g->win, x, y, w, h);
+}
+
 static void bar_click(gui *g, int hit, int button)
 {
     if (hit >= HIT_TAB) { /* close glyph (left button) or middle click anywhere on a tab closes it */
@@ -1609,6 +1813,7 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
 {
     gui *g = ud;
     if (!g->font || !g->ntabs) return;
+    if (g->menu.open) { menu_pointer(g, ev, x, y, button); return; }
     unsigned edge = edge_at(g, x, y);
     bool in_bar = !edge && y * g->wst.scale < g->bar_h;
     bool in_side = g->side_w && !edge && !in_bar && x * g->wst.scale < g->side_w;
@@ -1616,6 +1821,21 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
         edge = 0; in_bar = in_side = false; /* press began in a pane or on a divider: finish there */
     }
     int hit = ev == AER_PTR_LEAVE ? HIT_NONE : in_bar ? bar_hit(g, x, y) : in_side ? side_hit(g, x, y) : HIT_NONE;
+    if (g->tab_drag) { /* a tab pressed on the strip follows the pointer along it */
+        if (ev == AER_PTR_MOTION) {
+            bar_geo b = bar_layout(g);
+            int x0 = (int)(x * g->wst.scale) - b.tab_x;
+            int to = x0 < 0 ? 0 : x0 / (b.tab_w > 0 ? b.tab_w : 1);
+            move_tab(g, to >= g->ntabs ? g->ntabs - 1 : to);
+            return;
+        }
+        if (ev == AER_PTR_RELEASE || ev == AER_PTR_LEAVE) {
+            g->tab_drag = false;
+            g->hover = hit; /* the pointer is over a different tab now */
+            mark_title(g);
+            return;
+        }
+    }
     if (hit != g->hover) { g->hover = hit; mark_title(g); }
     pane *under = in_bar || edge || in_side ? NULL : pane_at(g, x, y);
     pane *p = g->ptr_pane ? g->ptr_pane : under;
@@ -1666,8 +1886,11 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
             g->click_time = t;
             if (dbl) aer_win_toggle_maximize(g->win);
             else aer_win_begin_move(g->win);
+        } else if (ev == AER_PTR_PRESS && hit >= HIT_TAB && button == AER_BTN_RIGHT) {
+            menu_open_tab(g, hit >= HIT_TAB_CLOSE ? hit - HIT_TAB_CLOSE : hit - HIT_TAB);
         } else if (ev == AER_PTR_PRESS && hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AER_BTN_LEFT) {
-            bar_click(g, hit, button); /* tabs switch on press */
+            bar_click(g, hit, button); /* tabs switch on press; dragging then reorders */
+            g->tab_drag = g->ntabs > 1;
         } else if (ev == AER_PTR_RELEASE && hit != HIT_NONE && !(hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AER_BTN_LEFT)) {
             bar_click(g, hit, button);
         }
@@ -1682,6 +1905,11 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
     if (ev == AER_PTR_PRESS) g->ptr_pane = p;
     if (mouse_report(p, ev, x, y, button, mods, false)) {
         if (ev == AER_PTR_RELEASE && !p->mouse_held && !p->selecting) g->ptr_pane = NULL;
+        return;
+    }
+    if (ev == AER_PTR_PRESS && button == AER_BTN_RIGHT) { /* pane menu at the pointer */
+        g->ptr_pane = NULL;
+        menu_open_pane(g, (int)(x * g->wst.scale), (int)(y * g->wst.scale));
         return;
     }
     if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT) {
@@ -1789,7 +2017,10 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
         if (!strcmp(kind, "mv")) on_pointer(g, AER_PTR_MOTION, px, py, 0, 0);
         else if (!strcmp(kind, "dn")) on_pointer(g, AER_PTR_PRESS, px, py, AER_BTN_LEFT, 0);
         else if (!strcmp(kind, "up")) on_pointer(g, AER_PTR_RELEASE, px, py, AER_BTN_LEFT, 0);
-        else if (!strcmp(kind, "mid")) {
+        else if (!strcmp(kind, "rt")) {
+            on_pointer(g, AER_PTR_PRESS, px, py, AER_BTN_RIGHT, 0);
+            on_pointer(g, AER_PTR_RELEASE, px, py, AER_BTN_RIGHT, 0);
+        } else if (!strcmp(kind, "mid")) {
             on_pointer(g, AER_PTR_PRESS, px, py, AER_BTN_MIDDLE, 0);
             on_pointer(g, AER_PTR_RELEASE, px, py, AER_BTN_MIDDLE, 0);
         }

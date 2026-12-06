@@ -82,5 +82,11 @@
     X(KEY_NEXT_LAYOUT, "keybindings", "next-layout", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+space", AER_APPLY_LIVE, \
       "Next tiling layout", "Arrange the tab's panes: columns, rows, grid, main and stack.") \
     X(KEY_SIDEBAR, "keybindings", "toggle-sidebar", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+m", AER_APPLY_LIVE, \
-      "Toggle sidebar", "Open or close the menu sidebar.")
+      "Toggle sidebar", "Open or close the menu sidebar.") \
+    X(KEY_MOVE_TAB_LEFT, "keybindings", "move-tab-left", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+Page_Up", AER_APPLY_LIVE, \
+      "Move tab left", "Move the current tab one place to the left.") \
+    X(KEY_MOVE_TAB_RIGHT, "keybindings", "move-tab-right", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+Page_Down", \
+      AER_APPLY_LIVE, "Move tab right", "Move the current tab one place to the right.") \
+    X(KEY_MENU, "keybindings", "context-menu", AER_CFG_KEYS, 0, 256, NULL, "Menu shift+F10", AER_APPLY_LIVE, \
+      "Context menu", "Open the focused pane's menu at the cursor (arrows, Return and Escape operate it).")
 #endif
