@@ -836,6 +836,7 @@ int aer_grid_resize(aer_term *t, uint16_t cols, uint16_t rows)
             if (q < hist) {
                 uint16_t l;
                 const aer_cell *p = aer_sb_line(&t->sb, (size_t)q, &l);
+                if (l > cols) l = cols; /* invariant: history rows are <= cols; clamp defensively */
                 if (l) memcpy(d, p, (size_t)l * sizeof *d);
                 if (l && l < cols && (d[l - 1].flags & AER_CELL_WIDE)) /* trimmed spacer */
                     d[l] = (aer_cell){0, d[l - 1].fg, d[l - 1].bg, d[l - 1].attrs, AER_CELL_WIDE_SPACER};

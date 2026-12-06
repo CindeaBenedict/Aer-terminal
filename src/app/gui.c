@@ -259,6 +259,10 @@ static void layout(gui *g)
         g->cols = (uint16_t)cols;
         g->rows = (uint16_t)rows;
         g->has_sel = false;
+        if (g->session_started) { /* reflow changes the history length: keep the view in range */
+            long max = (long)aer_term_history_lines(g->s.term);
+            if (g->view_off > max) g->view_off = max;
+        }
     }
     mark_all(g);
 }

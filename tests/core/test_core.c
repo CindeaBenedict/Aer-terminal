@@ -800,16 +800,19 @@ static void test_resize(void)
     ROW(t, 1, "r3  ");
     CHECK(aer_term_history_lines(t) == 2); /* top rows moved to history */
     CHECK(aer_term_get_cursor(t).y == 1 && aer_term_get_cursor(t).x == 2);
-    CHECK(aer_term_resize(t, 8, 5) == 0);
-    ROW(t, 0, "r2      ");
-    ROW(t, 1, "r3      ");
+    CHECK(aer_term_resize(t, 8, 5) == 0); /* growing pulls history back (reflow, A3) */
+    ROW(t, 0, "r0      ");
+    ROW(t, 1, "r1      ");
+    ROW(t, 2, "r2      ");
+    ROW(t, 3, "r3      ");
     ROW(t, 4, "        ");
+    CHECK(aer_term_history_lines(t) == 0 && aer_term_get_cursor(t).y == 3);
     CHECK(aer_term_row_dirty(t, 4));
     CHECK(aer_term_resize(t, 0, 5) == -1);
     CHECK(aer_term_resize(t, 5, 0) == -1);
     CHECK(aer_term_resize(t, AER_TERM_MAX_DIM + 1, 5) == -1);
     CHECK(aer_term_cols(t) == 8 && aer_term_rows(t) == 5);
-    ROW(t, 0, "r2      ");
+    ROW(t, 0, "r0      ");
     /* scroll region reset, cursor clamped, tabs extended */
     feed(t, "\x1b[2;3r\x1b[5;8H");
     CHECK(aer_term_resize(t, 3, 3) == 0);
