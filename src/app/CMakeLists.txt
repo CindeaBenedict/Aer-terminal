@@ -6,6 +6,10 @@ target_link_libraries(aer_app PUBLIC aer_core aer_pty aer_config PkgConfig::XKB 
 
 # Settings page: model and drawing, separate from gui.c so it is testable headlessly.
 add_library(aer_sui STATIC settings_ui.c)
+# Cold interface code (runs only while the Settings tab is open): optimize for size, not speed.
+if(CMAKE_BUILD_TYPE MATCHES "Rel")
+  set_source_files_properties(settings_ui.c PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
 target_include_directories(aer_sui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(aer_sui PUBLIC aer_app aer_config aer_layout aer_render aer_font aer_core PkgConfig::XKB PRIVATE aer_warnings)
 

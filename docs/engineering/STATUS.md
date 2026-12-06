@@ -4,6 +4,36 @@
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
 
+## Phase B (premium native interface) — B1–B3 DONE 2026-12-06 (owner /goal)
+- **B1 `6271dcd`:** design system (`docs/design/DESIGN_SYSTEM.md`): the owner's exact palettes for
+  both themes, metrics, states, materials and a surface-status table. The dark accent's ink is
+  #101114 so text on #FF3038 meets AA (white is 3.7:1).
+- **B2a `4718b3a`:** the aer app icon in the title bar (generated header, `tools/gen_icon.py`).
+- **B2 `087ea53`:** tab drag-reorder; move-tab keys (ctrl+shift+Page_Up/Down); tab context menu
+  (new, move, close others, close); pane context menu on right-click (copy, paste, splits, zoom,
+  close); keyboard menu (Menu / shift+F10, arrows, Return, Escape).
+- **B3 `34eef2f`:** Settings as an in-window tab (`src/app/settings_ui.c`, headless test
+  `tests/app/test_settings_ui.c`). Pages: General, Appearance, Typography, Keybindings,
+  Performance, Privacy, About. Search, validated live edits (comments preserved), chord
+  validation, per-row reset, two-step Reset all, Reload, Open config file.
+- **Evidence:** gcc/clang × debug/sanitize/release 13/13, 0 warnings.
+  - ASan/UBSan GUI replays (drag, menus, Settings flows) are clean; LSan reports only the
+    320 B fontconfig baseline.
+  - Screenshots of both themes were checked.
+  - Measurements are in `docs/benchmarks/v2/ui-b3-2026-12-06.md`: command start 2.92 → 2.98 ms
+    (noise), idle PSS +44 kB, stripped binary 248.6 → 293.7 KB (+18 %; the Settings page is
+    compiled `-Os`).
+- **Not built (no fake controls):**
+  - system appearance (needs a portal/D-Bus client);
+  - settings import/export (no native file chooser);
+  - profiles, workspaces, agents, local models, remote devices and compute (their subsystems do
+    not exist yet; the design is in the doc);
+  - a proportional interface font (planned B6, measure first).
+- **Test-environment note:** Mutter throttles frame callbacks for test windows that are not
+  visible, so screenshots of long scripted runs can show an earlier frame. Verify long runs
+  through the config file or exit state instead.
+- **Next:** B4, focus mode (hide the title bar and sidebar) and auto-hiding chrome.
+
 ## Phase A7 (menu sidebar, splits, tiling) — DONE 2026-12-06 (owner request)
 - **Sidebar:**
   - Toggled with the ≡ title-bar button or `ctrl+shift+m`. Docked on the left; the panes reflow beside it.

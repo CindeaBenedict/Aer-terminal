@@ -74,7 +74,26 @@ rounded rectangles) on a 16-logical-px box, in `text` or `text_muted`:
 | Pressed | same as hover; the action fires on release inside the target |
 | Focus (keyboard) | 1 px `focus_ring` outline around the target |
 | Destructive hover | `danger` fill, `accent_text` icon (window close) |
+| Selected / on | segmented control: raised segment with hairline; switch: `accent` track, `accent_text` knob |
 | Disabled | not shown (no fake controls) |
+
+## Settings page
+- A tab in the strip, opened with the title-bar sliders button, `ctrl+comma` or the sidebar.
+- Left: search field and pages (General, Appearance, Typography, Keybindings, Performance,
+  Privacy, About), drawn like the sidebar. Right: the page, at most 820 logical px wide, starting
+  40 px from the navigation (asymmetric). Each page opens with a 24 × 2 px accent rule above a
+  bold heading and one muted sentence.
+- Each setting row: label (`text`) and help (`text_muted`) on the left, the control right-aligned,
+  a hairline below. "Reset" appears only when the setting is present in the config file.
+- Controls: switch (BOOL), segmented control (ENUM), stepper (INT/NUM; 1, 0.5 or 0.05 steps), text
+  field (STR/KEYS; Return commits, Escape cancels). Chords are checked against the keymap before
+  writing: unknown keys and chords already bound elsewhere are rejected with a message.
+- Header actions: Open config file (the editor in a new tab; saving applies live), Reload,
+  Reset all (two-step: the first activation arms it and turns it `danger`).
+- Keyboard: type to search, arrows or Tab between rows, Left/Right change a value, Space/Return
+  activate, Delete resets a row, Page Up/Down change page, Escape clears search or cancels.
+- Every change is validated, written to the file (comments kept, atomic) and applied live; the
+  page itself re-renders in the new theme at once (the live preview).
 
 ## Materials
 "Liquid glass" in aer means restraint:
@@ -95,11 +114,14 @@ reduced motion, and must not run a render loop while idle.
 ## Surfaces: status
 | Surface | Status |
 |---|---|
-| Title bar: menu, tabs, new tab, window controls | implemented (A3/A4/A7) |
-| Sidebar: tabs, pane actions, tiling presets | implemented (A7) |
+| Title bar: app icon, menu, tabs, new tab, settings, window controls | implemented (A3/A4/A7/B2/B3) |
+| Sidebar: tabs, settings, pane actions, tiling presets | implemented (A7/B3) |
 | Splits and tiling: presets, auto-tile, drag dividers, zoom | implemented (A4/A7) |
-| Settings tab | B3 (in progress) |
-| Tab drag-reorder, tab context menu, keyboard navigation | B2 |
+| Tab drag-reorder, move-tab keys, tab and pane context menus (pointer and keyboard) | implemented (B2) |
+| Settings tab | implemented (B3); see below |
+| System appearance (follow the desktop's dark/light) | not built: needs the XDG desktop portal over D-Bus; no D-Bus client yet |
+| Import/Export of settings | not built: no native file chooser without the portal; "Open config file" covers manual copy |
+| Profiles, workspaces, plugins, agents, local models, remote devices | not in Settings until each subsystem exists (no fake controls) |
 | Focus mode | B4 |
 | Agent workspace | design below; **not built**. Needs the external-agent orchestrator (nt-orchestrator) |
 | Compute: hosts, SSH, cloud workstations, QR pairing | design below; **not built**. Needs the remote protocol (nt-remote); cloud is out of scope |
