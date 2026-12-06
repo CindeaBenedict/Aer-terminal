@@ -1052,6 +1052,32 @@ static void test_mouse_modes(void)
 }
 
 /* A3: OSC 52 clipboard write: decode, refusals, heap growth beyond AER_OSC_MAX, cap, splits. */
+#define AER_TEST_OSC7_BIG 2000
+static void test_osc7(void)
+{
+    aer_term *t = mk(20, 5);
+    const char *host;
+    CHECK(aer_term_cwd(t, &host)[0] == 0 && host[0] == 0); /* nothing reported */
+    feed(t, "\x1b]7;file://box/home/u/My%20Dir\x07");
+    CHECK(!strcmp(aer_term_cwd(t, &host), "/home/u/My Dir") && !strcmp(host, "box"));
+    feed(t, "\x1b]7;file:///tmp/%C3%A9\x1b\\"); /* empty host, UTF-8 escapes */
+    CHECK(!strcmp(aer_term_cwd(t, &host), "/tmp/\xc3\xa9") && host[0] == 0);
+    /* Rejected, value kept: other scheme, no path, bad escape, NUL, control char, short escape. */
+    feed(t, "\x1b]7;http://x/a\x07\x1b]7;file://box\x07\x1b]7;file:///a%zz\x07\x1b]7;file:///a%00b\x07"
+            "\x1b]7;file:///a%0ab\x07\x1b]7;file:///a%4\x07\x1b]7;file://b x/a\x07"); /* DEL is dropped by the parser */
+    CHECK(!strcmp(aer_term_cwd(t, &host), "/tmp/\xc3\xa9") && host[0] == 0);
+    char big[AER_TEST_OSC7_BIG];
+    int k = snprintf(big, sizeof big, "\x1b]7;file:///");
+    while (k < (int)sizeof big - 2) big[k++] = 'a'; /* path longer than the 1024-byte limit */
+    big[k++] = '\x07';
+    big[k] = 0;
+    feed(t, big);
+    CHECK(!strcmp(aer_term_cwd(t, NULL), "/tmp/\xc3\xa9"));
+    char b[16];
+    CHECK(resp(t, b, sizeof b) == 0);
+    aer_term_free(t);
+}
+
 static void test_osc52(void)
 {
     aer_term *t = mk(20, 5);
@@ -1173,6 +1199,7 @@ int main(void)
     test_split_exact_utf8_and_osc();
     test_hostile();
     test_mouse_modes();
+    test_osc7();
     test_osc52();
     test_soft_reset();
     printf("%d checks, %d failures\n", g_checks, g_fail);

@@ -699,6 +699,43 @@ static void osc52(aer_term *t, const uint8_t *d, size_t n)
     t->clip_len = o;
 }
 
+static int hex_val(uint8_t c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    c |= 0x20;
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* OSC 7 ; file://host/path: the shell reports its working directory. Anything malformed (other
+ * scheme, relative path, bad escape, control characters, too long) leaves the old value. */
+static void osc7(aer_term *t, const uint8_t *s, size_t n)
+{
+    static const char scheme[] = "file://";
+    if (n < sizeof scheme - 1 || memcmp(s, scheme, sizeof scheme - 1)) return;
+    size_t i = sizeof scheme - 1, h0 = i;
+    while (i < n && s[i] != '/') i++;
+    size_t hl = i - h0;
+    if (i >= n || hl > AER_HOST_MAX) return;
+    char path[AER_CWD_MAX + 1];
+    size_t len = 0;
+    for (; i < n; i++) {
+        uint8_t c = s[i];
+        if (c == '%') {
+            int a = i + 2 < n ? hex_val(s[i + 1]) : -1, b = a >= 0 ? hex_val(s[i + 2]) : -1;
+            if (b < 0) return;
+            c = (uint8_t)(a << 4 | b);
+            i += 2;
+        }
+        if (c < 0x20 || c == 0x7f || len >= AER_CWD_MAX) return; /* C1 bytes are UTF-8 continuation bytes here */
+        path[len++] = (char)c;
+    }
+    for (size_t k = h0; k < h0 + hl; k++) if (s[k] < 0x21 || s[k] == 0x7f) return;
+    path[len] = 0;
+    memcpy(t->cwd, path, len + 1);
+    memcpy(t->cwd_host, s + h0, hl);
+    t->cwd_host[hl] = 0;
+}
+
 void aer_do_osc(aer_term *t)
 {
     aer_parser *p = &t->p;
@@ -713,6 +750,7 @@ void aer_do_osc(aer_term *t)
     i++;
     if (ps == 1) return; /* icon name: ignored by design */
     if (ps == 52) { osc52(t, osc + i, n - i); return; }
+    if (ps == 7) { osc7(t, osc + i, n - i); return; }
     if (ps != 0 && ps != 2) {
         aer_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
         return;

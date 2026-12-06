@@ -102,6 +102,10 @@ size_t aer_term_take_response(aer_term *t, uint8_t *out, size_t cap);
 /* Window title set via OSC 0/2 (UTF-8, NUL-terminated, sanitized of C0/C1). *changed is set
  * true once after each change and then cleared. Never NULL. */
 const char *aer_term_title(aer_term *t, bool *changed);
+/* Working directory reported by the program via OSC 7 (file://host/path), percent-decoded: an
+ * absolute path without control characters, or "" if none was reported. *host receives the host
+ * part ("" if omitted); the caller decides whether that host is this machine. */
+const char *aer_term_cwd(const aer_term *t, const char **host);
 
 /* Clipboard write requested by OSC 52 (the newest one; earlier unclaimed requests are dropped).
  * Returns a malloc'd buffer the caller frees and owns, or NULL if none is pending. Requests to

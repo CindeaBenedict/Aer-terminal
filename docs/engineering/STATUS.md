@@ -48,7 +48,7 @@
     - a wide char at width 1 degrades to narrow;
     - resize briefly reserves a second scrollback arena (virtual, up to the budget).
   - **Not verified:** reflow while dragging the window interactively (owner check).
-- **Remaining for A3:** OSC 8 hyperlinks, OSC 7 cwd, OSC 133 prompt marks.
+- **Remaining for A3:** OSC 8 hyperlinks and OSC 133 prompt marks (both need per-row or per-cell metadata in the grid). OSC 7 is done (A4 follow-up).
 - **A4 panes/splits/tabs:** landed (see Phase A4 below).
 
 ## Phase A4 (panes, splits, tabs) — IN PROGRESS 2026-12-06
@@ -99,9 +99,18 @@
   - No pane resize by keyboard or drag yet; no tab rename, reorder or context menu (A5).
   - Reflow of cursor-positioned output (e.g. fastfetch) in a narrowed pane looks clipped; expected for absolute-positioned output.
 - **Not verified:** real-compositor mouse interaction with tabs and splits (owner check; the screenshots used key replay).
+- **Independent review of 391ee2b** (feature-dev:code-reviewer): no critical or high findings; all four were fixed in the follow-up commit.
+  - Medium: a release in the bar after a press in a pane left `ptr_pane`/selection stuck and could fire bar buttons; it now finishes in the pane.
+  - Low: the exit status could come from an earlier pane; a user close now returns 0, and the status is the last removed pane's.
+  - Low: the tab × (and a middle-click) now closes the whole tab.
+  - Low: the split failure path now deletes its loop slot.
+- **OSC 7 (A3 item), same commit:**
+  - Core stores the percent-decoded `file://host/path`, strictly validated (scheme, absolute, no NUL/C0/DEL, ≤1024 B, bad escapes rejected). API: `aer_term_cwd(t, &host)`.
+  - New panes and tabs prefer it when the host is empty, localhost or gethostname and it is an existing directory; otherwise `/proc/<pgrp>/cwd`.
+  - Tests: test_osc7 (positive, 8 negatives, overlong). fuzz_term 60 s, 469k runs, clean. Live check: a new tab opened in `/usr/share` reported by OSC 7.
+- **OSC 133 deferred:** prompt marks need row-level metadata in the grid (a column-0 cell flag is overwritten by the prompt text). This is scoped as a core task for nt-terminal.
 - **Next:**
-  1. Independent review of the A4 diff.
-  2. Pane resize keys and divider drag, plus balance.
+  1. Pane resize keys and divider drag, plus balance.
   3. A5 frame: profile dropdown, menu, settings button, tab rename/reorder, context menus.
 
 ## Phase A2 (stability fixes) — DONE 2026-12-06

@@ -79,6 +79,12 @@ const char *aer_term_title(aer_term *t, bool *changed)
     return t->title;
 }
 
+const char *aer_term_cwd(const aer_term *t, const char **host)
+{
+    if (host) *host = t->cwd_host;
+    return t->cwd;
+}
+
 uint8_t *aer_term_take_clipboard(aer_term *t, size_t *len)
 {
     uint8_t *c = t->clip;

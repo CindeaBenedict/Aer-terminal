@@ -17,6 +17,7 @@
 #include <sys/epoll.h>
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -934,10 +935,20 @@ static void send_bytes(pane *p, const char *b, size_t n)
     if (aer_session_want_write(&p->s)) aer_loop_mod(&p->g->loop, p->s.pty.master, EPOLLIN | EPOLLOUT);
 }
 
-/* Working directory of the program in the foreground of p (or its shell), for new panes. */
+/* Working directory for a pane opened from p: the directory its shell reported with OSC 7 (when
+ * on this host and it exists), else that of the program in the foreground of p (or its shell). */
 static bool pane_cwd(pane *p, char *out, size_t cap)
 {
     if (!p || p->s.pty.master < 0) return false;
+    const char *host, *dir = aer_term_cwd(p->s.term, &host); /* OSC 7, if the shell reports it */
+    char me[256] = "";
+    gethostname(me, sizeof me - 1);
+    struct stat st;
+    if (dir[0] && (!host[0] || !strcmp(host, "localhost") || !strcmp(host, me)) && strlen(dir) < cap &&
+        stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+        memcpy(out, dir, strlen(dir) + 1);
+        return true;
+    }
     pid_t pid = tcgetpgrp(p->s.pty.master);
     if (pid <= 0) pid = p->s.pty.pid;
     if (pid <= 0) return false;
@@ -1034,7 +1045,12 @@ static void split(gui *g, pane *old, enum aer_split s)
     pane *p = pane_new(g, half, NULL, have ? cwd : NULL);
     if (!p) return;
     if (t->lay.zoomed >= 0) aer_layout_toggle_zoom(&t->lay);
-    if (aer_layout_split(&t->lay, s, p->id) < 0) { aer_session_stop(&p->s); pane_free(p); return; }
+    if (aer_layout_split(&t->lay, s, p->id) < 0) {
+        aer_loop_del(&g->loop, p->s.pty.master);
+        aer_session_stop(&p->s);
+        pane_free(p);
+        return;
+    }
     place_tab(g);
     focus_changed(g, old);
 }
@@ -1060,7 +1076,8 @@ static void pane_remove(gui *g, pane *p)
         for (int k = 0; k < AER_LAYOUT_MAX_NODES; k++)
             if (l->n[k].used && l->n[k].a < 0 && l->n[k].pane == p->id) { ti = i; break; }
     }
-    if (p->s.exited) { g->exit_status = p->s.pty.exit_status; g->any_exited = true; }
+    g->any_exited = p->s.exited; /* the status returned is the last removed pane's; a user close gives 0 */
+    if (p->s.exited) g->exit_status = p->s.pty.exit_status;
     if (!p->s.eof) aer_loop_del(&g->loop, p->s.pty.master);
     pid_t pid = p->s.exited ? -1 : p->s.pty.pid;
     aer_session_stop(&p->s); /* SIGHUP to the process group */
@@ -1342,18 +1359,20 @@ static bool mouse_report(pane *p, enum aer_ptr_ev ev, double lx, double ly, int 
     return true;
 }
 
+/* Close tab i with all its panes. */
+static void close_tab(gui *g, int i)
+{
+    while (i < g->ntabs && aer_layout_count(&g->tabs[i].lay) > 1)
+        pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
+    if (i < g->ntabs) pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
+}
+
 static void bar_click(gui *g, int hit, int button)
 {
-    if (hit >= HIT_TAB_CLOSE) { pane_remove(g, g->panes[aer_layout_focused(&g->tabs[hit - HIT_TAB_CLOSE].lay)]); return; }
-    if (hit >= HIT_TAB) {
-        int i = hit - HIT_TAB;
-        if (button == AER_BTN_MIDDLE) { /* middle click closes the tab and all its panes */
-            while (i < g->ntabs && aer_layout_count(&g->tabs[i].lay) > 1)
-                pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
-            if (i < g->ntabs) pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
-        } else {
-            switch_tab(g, i);
-        }
+    if (hit >= HIT_TAB) { /* close glyph (left button) or middle click anywhere on a tab closes it */
+        int i = hit >= HIT_TAB_CLOSE ? hit - HIT_TAB_CLOSE : hit - HIT_TAB;
+        if (hit >= HIT_TAB_CLOSE ? button == AER_BTN_LEFT || button == AER_BTN_MIDDLE : button == AER_BTN_MIDDLE) close_tab(g, i);
+        else if (button == AER_BTN_LEFT) switch_tab(g, i);
         return;
     }
     if (button != AER_BTN_LEFT) return;
@@ -1369,6 +1388,7 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
     if (!g->font || !g->ntabs) return;
     unsigned edge = edge_at(g, x, y);
     bool in_bar = !edge && y * g->wst.scale < g->bar_h;
+    if (ev == AER_PTR_RELEASE && g->ptr_pane) { edge = 0; in_bar = false; } /* press began in a pane: finish there */
     int hit = in_bar && ev != AER_PTR_LEAVE ? bar_hit(g, x, y) : HIT_NONE;
     if (hit != g->hover) { g->hover = hit; mark_title(g); }
     pane *under = in_bar || edge ? NULL : pane_at(g, x, y);

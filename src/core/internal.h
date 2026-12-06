@@ -9,6 +9,8 @@
 #define AER_OSC52_MAX (4u << 20) /* OSC 52 only: base64 bytes kept on the heap (3 MiB decoded) */
 #define AER_RESP_MAX 256u
 #define AER_TITLE_MAX 256u /* bytes, excluding NUL */
+#define AER_CWD_MAX 1024u  /* OSC 7 path bytes, excluding NUL */
+#define AER_HOST_MAX 255u  /* OSC 7 host bytes, excluding NUL */
 
 typedef struct aer_grid {
     aer_cell *cells; /* rows*cols */
@@ -107,6 +109,8 @@ struct aer_term {
     size_t resp_head, resp_len;
     char title[AER_TITLE_MAX + 1];
     bool title_changed;
+    char cwd[AER_CWD_MAX + 1];   /* OSC 7 working directory ("" = not reported) */
+    char cwd_host[AER_HOST_MAX + 1];
     uint8_t *clip;   /* decoded OSC 52 payload waiting for aer_term_take_clipboard */
     size_t clip_len;
     unsigned bell;
