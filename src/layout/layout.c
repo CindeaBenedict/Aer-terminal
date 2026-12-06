@@ -108,6 +108,23 @@ void aer_layout_toggle_zoom(aer_layout *l)
     l->zoomed = l->zoomed >= 0 ? -1 : (aer_layout_count(l) > 1 ? l->focus : -1);
 }
 
+/* Areas of the two children of internal node nd within r. */
+static void split_rect(const aer_lnode *nd, aer_rect r, int gap, aer_rect *ra, aer_rect *rb)
+{
+    *ra = *rb = r;
+    if (nd->split == AER_SPLIT_H) {
+        int avail = r.w - gap > 0 ? r.w - gap : 0;
+        ra->w = (int)((float)avail * nd->ratio + 0.5f);
+        rb->x = r.x + ra->w + gap;
+        rb->w = avail - ra->w;
+    } else {
+        int avail = r.h - gap > 0 ? r.h - gap : 0;
+        ra->h = (int)((float)avail * nd->ratio + 0.5f);
+        rb->y = r.y + ra->h + gap;
+        rb->h = avail - ra->h;
+    }
+}
+
 static void rects_rec(const aer_layout *l, int16_t i, aer_rect r, int gap, aer_pane_rect *out,
                       size_t cap, size_t *n)
 {
@@ -117,18 +134,8 @@ static void rects_rec(const aer_layout *l, int16_t i, aer_rect r, int gap, aer_p
         (*n)++;
         return;
     }
-    aer_rect ra = r, rb = r;
-    if (nd->split == AER_SPLIT_H) {
-        int avail = r.w - gap > 0 ? r.w - gap : 0;
-        ra.w = (int)((float)avail * nd->ratio + 0.5f);
-        rb.x = r.x + ra.w + gap;
-        rb.w = avail - ra.w;
-    } else {
-        int avail = r.h - gap > 0 ? r.h - gap : 0;
-        ra.h = (int)((float)avail * nd->ratio + 0.5f);
-        rb.y = r.y + ra.h + gap;
-        rb.h = avail - ra.h;
-    }
+    aer_rect ra, rb;
+    split_rect(nd, r, gap, &ra, &rb);
     rects_rec(l, nd->a, ra, gap, out, cap, n);
     rects_rec(l, nd->b, rb, gap, out, cap, n);
 }
@@ -142,6 +149,52 @@ size_t aer_layout_rects(const aer_layout *l, aer_rect area, int gap, aer_pane_re
     }
     rects_rec(l, l->root, area, gap, out, cap, &n);
     return n;
+}
+
+static int divider_rec(const aer_layout *l, int16_t i, aer_rect r, int gap, int x, int y, int slop)
+{
+    if (is_leaf(l, i)) return -1;
+    const aer_lnode *nd = &l->n[i];
+    aer_rect ra, rb;
+    split_rect(nd, r, gap, &ra, &rb);
+    bool hit = nd->split == AER_SPLIT_H
+                   ? x >= ra.x + ra.w - slop && x < rb.x + slop && y >= r.y && y < r.y + r.h
+                   : y >= ra.y + ra.h - slop && y < rb.y + slop && x >= r.x && x < r.x + r.w;
+    if (hit) return i;
+    int k = divider_rec(l, nd->a, ra, gap, x, y, slop);
+    return k >= 0 ? k : divider_rec(l, nd->b, rb, gap, x, y, slop);
+}
+
+int aer_layout_divider_at(const aer_layout *l, aer_rect area, int gap, int x, int y, int slop)
+{
+    if (l->zoomed >= 0 || slop < 0) return -1;
+    return divider_rec(l, l->root, area, gap, x, y, slop);
+}
+
+bool aer_layout_drag(aer_layout *l, aer_rect area, int gap, int node, int x, int y)
+{
+    if (node < 0 || node >= AER_LAYOUT_MAX_NODES || !l->n[node].used || is_leaf(l, (int16_t)node)) return false;
+    int16_t path[AER_LAYOUT_MAX_NODES];
+    int depth = 0; /* ancestors of node, root last */
+    for (int16_t i = l->n[node].parent; i >= 0 && depth < AER_LAYOUT_MAX_NODES; i = l->n[i].parent) path[depth++] = i;
+    aer_rect r = area;
+    int16_t child = (int16_t)node;
+    for (int k = depth - 1; k >= 0; k--) { /* descend from the root to node's area */
+        aer_rect ra, rb;
+        split_rect(&l->n[path[k]], r, gap, &ra, &rb);
+        child = k ? path[k - 1] : (int16_t)node;
+        r = l->n[path[k]].a == child ? ra : rb;
+    }
+    aer_lnode *nd = &l->n[node];
+    int avail = nd->split == AER_SPLIT_H ? r.w - gap : r.h - gap;
+    if (avail <= 0) return false;
+    int pos = nd->split == AER_SPLIT_H ? x - r.x : y - r.y;
+    float ratio = ((float)pos - (float)gap / 2.0f) / (float)avail;
+    if (ratio < 0.05f) ratio = 0.05f;
+    if (ratio > 0.95f) ratio = 0.95f;
+    bool changed = ratio != nd->ratio;
+    nd->ratio = ratio;
+    return changed;
 }
 
 /* Find the neighbour leaf in direction d: the pane whose edge is adjacent and whose span

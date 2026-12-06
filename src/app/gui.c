@@ -106,6 +106,7 @@ struct gui {
     double click_time;
     int click_count;
     pane *ptr_pane;         /* pane a pointer press started in (selection, mouse reports) */
+    int drag_node;          /* layout node whose divider is being dragged, or -1 */
 
     bool blink_on, blink_armed;
     double last_activity;
@@ -1008,6 +1009,7 @@ static void search_close(gui *g);
 static void focus_changed(gui *g, pane *old)
 {
     pane *p = focused(g);
+    g->drag_node = -1; /* tab or tree changed */
     if (old == p) return;
     if (g->search_p && g->search_p != p) search_close(g);
     if (g->focused) {
@@ -1068,6 +1070,7 @@ static void switch_tab(gui *g, int i)
 static void pane_remove(gui *g, pane *p)
 {
     pane *old = focused(g);
+    g->drag_node = -1; /* node indices change */
     if (g->search_p == p) search_close(g);
     if (g->ptr_pane == p) g->ptr_pane = NULL;
     int ti = -1;
@@ -1404,6 +1407,23 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
     pane *under = in_bar || edge ? NULL : pane_at(g, x, y);
     pane *p = g->ptr_pane ? g->ptr_pane : under;
 
+    /* Dividers between panes: drag with the left button to resize. */
+    double sc = g->wst.scale;
+    if (g->drag_node >= 0) {
+        if (ev == AER_PTR_MOTION &&
+            aer_layout_drag(&cur_tab(g)->lay, content_area(g), g->gap, g->drag_node, (int)(x * sc), (int)(y * sc)))
+            place_tab(g);
+        if (ev == AER_PTR_RELEASE) g->drag_node = -1;
+        return;
+    }
+    int div = in_bar || edge || g->ptr_pane || ev == AER_PTR_LEAVE ? -1
+              : aer_layout_divider_at(&cur_tab(g)->lay, content_area(g), g->gap, (int)(x * sc), (int)(y * sc), scaled(g, 3));
+    if (div >= 0) {
+        if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT) g->drag_node = div;
+        else aer_win_set_pointer(g->win, cur_tab(g)->lay.n[div].split == AER_SPLIT_H ? AER_PTR_RESIZE_E : AER_PTR_RESIZE_S);
+        return;
+    }
+
     if (ev == AER_PTR_MOTION || ev == AER_PTR_ENTER) {
         static const enum aer_ptr_shape shapes[16] = {
             [AER_EDGE_TOP] = AER_PTR_RESIZE_N, [AER_EDGE_BOTTOM] = AER_PTR_RESIZE_S,
@@ -1520,12 +1540,16 @@ static void on_watch(void *ud, int fd, unsigned events)
 
 /* Debug aid for visual verification of interactions (no input injection exists on some
  * compositors): AER_DEBUG_KEYS="ctrl+shift+f f o o Return @500 Escape" replays keys through
- * on_key, one every 120 ms after the first frame; "@ms" waits. Off unless the variable is set. */
+ * on_key, one every 120 ms after the first frame; "@ms" waits; "mv:X,Y", "dn:X,Y", "up:X,Y"
+ * (left button) and "mid:X,Y" (middle click) replay pointer events at logical coordinates.
+ * Off unless the variable is set. */
 static void keys_arm(gui *g, long ms)
 {
     struct itimerspec its = { .it_value = { ms / 1000, (ms % 1000) * 1000000L } };
     timerfd_settime(g->keys_fd, 0, &its, NULL);
 }
+
+static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int button, unsigned mods);
 
 static void on_keys_timer(void *ctx, int fd, uint32_t ev)
 {
@@ -1542,6 +1566,19 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
     tok[k] = 0;
     g->keys_next = p + k;
     if (tok[0] == '@') { keys_arm(g, strtol(tok + 1, NULL, 10)); return; }
+    double px, py;
+    char kind[4];
+    if (sscanf(tok, "%3[a-z]:%lf,%lf", kind, &px, &py) == 3) { /* pointer, logical px */
+        if (!strcmp(kind, "mv")) on_pointer(g, AER_PTR_MOTION, px, py, 0, 0);
+        else if (!strcmp(kind, "dn")) on_pointer(g, AER_PTR_PRESS, px, py, AER_BTN_LEFT, 0);
+        else if (!strcmp(kind, "up")) on_pointer(g, AER_PTR_RELEASE, px, py, AER_BTN_LEFT, 0);
+        else if (!strcmp(kind, "mid")) {
+            on_pointer(g, AER_PTR_PRESS, px, py, AER_BTN_MIDDLE, 0);
+            on_pointer(g, AER_PTR_RELEASE, px, py, AER_BTN_MIDDLE, 0);
+        }
+        if (g->keys_next) keys_arm(g, 120);
+        return;
+    }
     unsigned mods = 0;
     char *name = tok;
     for (;;) {
@@ -1641,7 +1678,7 @@ int aer_gui_main(const char *const *cmd)
 {
     static gui G;
     gui *g = &G;
-    g->sfd = g->ino = g->blink_fd = g->sync_fd = g->keys_fd = -1;
+    g->sfd = g->ino = g->blink_fd = g->sync_fd = g->keys_fd = g->drag_node = -1;
     g->blink_on = true;
     g->cmd = cmd;
     snprintf(g->title, sizeof g->title, "aer");

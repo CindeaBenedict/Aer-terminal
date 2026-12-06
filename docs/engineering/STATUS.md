@@ -110,8 +110,12 @@
   - Tests: test_osc7 (positive, 8 negatives, overlong). fuzz_term 60 s, 469k runs, clean. Live check: a new tab opened in `/usr/share` reported by OSC 7.
 - **OSC 133 deferred:** prompt marks need row-level metadata in the grid (a column-0 cell flag is overwritten by the prompt text). This is scoped as a core task for nt-terminal.
 - **Next:**
-  1. Divider drag with the mouse. Keyboard resize (alt+shift+arrows, 5% steps, clamped 5–95%) and balance (ctrl+shift+b) are done, with screenshot `shots/resize-balance.png`.
-  3. A5 frame: profile dropdown, menu, settings button, tab rename/reorder, context menus.
+  1. Done: keyboard resize (alt+shift+arrows, 5% steps, clamped 5–95%) and balance (ctrl+shift+b); screenshot `shots/resize-balance.png`.
+  2. Done: divider drag with the mouse.
+     - Layout API `aer_layout_divider_at` (±3 px slop, outer wins at junctions) and `aer_layout_drag`, with a resize cursor. Test: test_divider_drag.
+     - `AER_DEBUG_KEYS` now replays pointer events (`mv:`, `dn:`, `up:`, `mid:` X,Y in **logical** px; display scale is 1.25 here).
+     - Verified by replay (`shots/ptr.png`): divider dragged to x=300; middle-click closed a tab; a selection released on the window close button did not quit (review fix 1).
+  3. Next: A5 frame: profile dropdown, menu, settings button, tab rename/reorder, context menus.
 
 ## Phase A2 (stability fixes) — DONE 2026-12-06
 - **48d1512** (F9, F10): spawn plans envp, PATH and argv before fork; the child is async-signal-safe; close fallback bounded by RLIMIT_NOFILE.

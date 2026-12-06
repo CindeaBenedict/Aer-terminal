@@ -109,12 +109,44 @@ static void test_capacity(void)
     CHECK(aer_layout_rects(&l, A, 1, rs, AER_LAYOUT_MAX_PANES) == AER_LAYOUT_MAX_PANES);
 }
 
+static void test_divider_drag(void)
+{
+    aer_layout l;
+    aer_layout_init(&l, 1);
+    aer_layout_split(&l, AER_SPLIT_H, 2);
+    aer_layout_split(&l, AER_SPLIT_V, 3); /* 1 | (2 / 3), dividers at x=500 and y=300 (x>500) */
+    int root = l.root, inner = l.n[l.root].b;
+    CHECK(aer_layout_divider_at(&l, A, 1, 500, 10, 0) == root);
+    CHECK(aer_layout_divider_at(&l, A, 1, 499, 10, 0) == -1);
+    CHECK(aer_layout_divider_at(&l, A, 1, 498, 10, 2) == root);
+    CHECK(aer_layout_divider_at(&l, A, 1, 700, 300, 0) == inner);
+    CHECK(aer_layout_divider_at(&l, A, 1, 100, 300, 0) == -1); /* inner divider spans only the right side */
+    CHECK(aer_layout_divider_at(&l, A, 1, 500, 300, 3) == root); /* junction: outer wins */
+    CHECK(aer_layout_divider_at(&l, A, 1, -5, 300, 3) == -1);
+    CHECK(aer_layout_drag(&l, A, 1, root, 700, 10));
+    CHECK(rect_of(&l, 1).w == 700 && rect_of(&l, 2).x == 701);
+    CHECK(!aer_layout_drag(&l, A, 1, root, 700, 10)); /* unchanged */
+    CHECK(aer_layout_drag(&l, A, 1, inner, 0, 450));
+    int h2 = rect_of(&l, 2).h;
+    CHECK(h2 >= 449 && h2 <= 450 && rect_of(&l, 3).y == h2 + 1);
+    aer_layout_drag(&l, A, 1, root, -1000, 0); /* clamped to 5% */
+    CHECK(rect_of(&l, 1).w == 50);
+    aer_layout_drag(&l, A, 1, root, 99999, 0); /* clamped to 95% */
+    CHECK(rect_of(&l, 1).w == 950);
+    CHECK(!aer_layout_drag(&l, A, 1, -1, 0, 0) && !aer_layout_drag(&l, A, 1, AER_LAYOUT_MAX_NODES, 0, 0));
+    int leaf = l.n[root].a;
+    CHECK(!aer_layout_drag(&l, A, 1, leaf, 10, 10));
+    aer_layout_toggle_zoom(&l);
+    CHECK(aer_layout_divider_at(&l, A, 1, 500, 10, 0) == -1);
+}
+
 int main(void)
 {
     test_split_geometry_and_focus();
     test_close_resize_zoom_swap();
     test_serialize();
     test_capacity();
+    test_divider_drag();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("layout: all tests passed");
     return 0;

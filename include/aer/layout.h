@@ -47,6 +47,12 @@ bool aer_layout_resize(aer_layout *l, enum aer_dir d, float delta);
 /* Swap the focused pane with its neighbour in a direction (keyboard pane rearrangement). */
 bool aer_layout_swap_dir(aer_layout *l, aer_rect area, int gap, enum aer_dir d);
 void aer_layout_toggle_zoom(aer_layout *l);
+/* Internal node whose divider (the gap between its children, widened by slop px on each side)
+ * contains (x, y), or -1. Outer dividers win at junctions. -1 while zoomed. */
+int aer_layout_divider_at(const aer_layout *l, aer_rect area, int gap, int x, int y, int slop);
+/* Move node's divider so it is centred on the pointer (x for side-by-side, y for stacked),
+ * clamped to 5..95%. Returns true if the ratio changed. */
+bool aer_layout_drag(aer_layout *l, aer_rect area, int gap, int node, int x, int y);
 /* Equalize all ratios. */
 void aer_layout_balance(aer_layout *l);
 
