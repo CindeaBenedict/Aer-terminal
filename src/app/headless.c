@@ -159,6 +159,7 @@ int nt_headless_main(const char *const *argv, uint16_t cols, uint16_t rows)
     nt_session_stop(&h.s);
     close(h.sfd);
     nt_loop_fini(&h.loop);
+    if (fl >= 0) fcntl(0, F_SETFL, fl); /* stdin may be the user's tty: restore its flags */
     if (h.quit_sig) return 128 + h.quit_sig; /* interrupted run is never reported as success */
     if (WIFEXITED(st)) return WEXITSTATUS(st);
     return 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);

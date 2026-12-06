@@ -575,6 +575,8 @@ static void dd_selection(void *data, struct wl_data_device *dd, struct wl_data_o
         w->offer_utf8 = w->pending_utf8;
         w->offer_text = w->pending_text;
         w->pending = NULL;
+    } else if (o) {
+        wl_data_offer_destroy(o); /* not announced by data_offer: protocol violation */
     }
 }
 static const struct wl_data_device_listener dd_listener = { dd_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };

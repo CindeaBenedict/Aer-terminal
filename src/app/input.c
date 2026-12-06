@@ -120,7 +120,7 @@ size_t nt_paste_encode(const char *text, size_t len, uint32_t modes, char *out, 
 {
     bool br = modes & NT_MODE_BRACKETED_PASTE;
     size_t n = 0;
-    if (cap < len + 12) return 0;
+    if (len > SIZE_MAX - 12 || cap < len + 12) return 0;
     if (br) { memcpy(out, "\x1b[200~", 6); n = 6; }
     const unsigned char *u = (const unsigned char *)text;
     for (size_t i = 0; i < len;) {

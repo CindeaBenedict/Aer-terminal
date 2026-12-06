@@ -6,12 +6,13 @@
 - Scope: `src/pty/pty.c`; `src/core/parser.c dispatch.c grid.c term.c`; clipboard, paste and key input
   (`src/wl/wayland.c`, `src/app/gui.c`, `src/app/input.c`); `nt --headless`. Items in REVIEW-M3.md
   are not repeated here.
+- Re-review of fixes 30f26cb (nt-security, read-only): accept with changes; changes applied.
 - Verdict: no Critical or High findings. PTY, parser, dispatch and grid were found sound by reading:
   memory safety, parameter clamps, the response allowlist and title sanitization.
 
 | ID | Sev | Finding | Status |
 |---|---|---|---|
-| F1 | Medium | `src_send` (wayland.c) wrote to the receiver's fd, which may be blocking, after `poll(POLLOUT)`, and had no overall deadline. A reader that stops reading (`wl-paste \| sleep 1000` with more than 64 KiB on the clipboard) froze the GUI thread. | Fixed: the fd is set to O_NONBLOCK and the whole send gets a 500 ms budget. A stalled reader receives a truncated paste. Not tested automatically: it needs a second Wayland client and an owner-initiated copy (owner check). |
+| F1 | Medium | `src_send` (wayland.c) wrote to the receiver's fd, which may be blocking, after `poll(POLLOUT)`, and had no overall deadline. A reader that stops reading (`wl-paste \| sleep 1000` with more than 64 KiB on the clipboard) froze the GUI thread. | Fixed: the fd is set to O_NONBLOCK and the whole send gets a 500 ms budget. A stalled reader receives a truncated paste. Not tested automatically: it needs a second Wayland client and an owner-initiated copy (owner check). Re-review residual: the bound is 500 ms *per receive request*; a client issuing repeated receives on unread pipes can stall the UI repeatedly. Open, M2: asynchronous send via the event loop. |
 | F2 | Low | The title was truncated to 255 bytes without regard to UTF-8 boundaries, so invalid UTF-8 could reach `xdg_toplevel.set_title`. | Fixed: a split sequence at the end is dropped. The ASan GUI run with a 270-byte title of € signs was clean. |
 | F3 | Low | `dd_offer` adopted every new offer, including drag-and-drop offers, as the clipboard offer, and destroyed the real one. | Fixed: a new offer is held as pending until `selection` adopts it or `enter` (drag and drop, not supported) destroys it. Mime flags are tracked per pending offer. Interactive check: owner. |
 | F4 | Low | Headless: when backpressured, the level-triggered stdin kept firing, so `yes \| nt --headless -- sleep 30` spun at 100 % CPU. | Fixed: stdin is removed from epoll while the PTY queue is more than half full, and re-added once it drains. Verified: `yes \| nt --headless -- sleep 3` used 0.00 s user and 0.00 s sys. |
@@ -22,6 +23,8 @@
 | F9 | Info | The child calls `setenv`, `unsetenv` and `execvp` after `fork`, which are not async-signal-safe. This is safe today because the spawn happens before any thread exists. | Open, M2 (panes spawn while threads run): build envp and resolve the path before fork, then use `execve`. |
 | F10 | Info | The fallback when `close_range` is unavailable closes only fds 3–1023 (kernels older than 5.9). | Open, M2. |
 | F11 | Info | A paste larger than the free space in the 256 KiB write queue is dropped whole and only reported on stderr. | Open, M2: document it or stream large pastes. |
+| R1 | Info | Re-review: a `selection` offer not announced by `data_offer` would leak; `len + 12` could wrap for huge `len`; headless left O_NONBLOCK on stdin (pre-existing). | Fixed (destroy offer, overflow guard, restore stdin flags). |
+| R2 | Info | Headless interrupt kills only the child's process group; jobs moved to other groups that ignore SIGHUP survive. | Accepted, documented. |
 | F12 | Info | Terminal replies (DA, DSR, CPR, DECRQM) are queued as child input. Their grammar is fixed: digits and `;?$yRc[`. | Accepted (same as xterm). |
 
 Untested surfaces: the `close_range` fallback on old kernels, and DnD and clipboard behaviour with real
