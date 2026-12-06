@@ -1,2 +1,5 @@
-# Library-internal one-time allocations (config parsing caches), not owned by aer.
+# LeakSanitizer suppressions for leaks inside libraries that aer cannot free.
+# fontconfig 2.17.1: FcInit() leaks 320 B in 3 allocations while parsing its XML config;
+# a program that only calls FcInit() reports the same (R0, 2026-12-06).
+# Use: LSAN_OPTIONS=suppressions=$PWD/tests/lsan.supp
 leak:libfontconfig.so
