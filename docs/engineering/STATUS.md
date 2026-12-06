@@ -4,6 +4,13 @@
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
 
+## Active task: M1.4/independent-review (2026-12-06)
+- Objective: independent review of untrusted-input paths for the M1 gate: PTY lifecycle (`src/pty`), VT parser/dispatch/grid (`src/core`), clipboard + paste + key input (`src/wl/wayland.c`, `src/app/gui.c`, `src/app/input*`).
+- Base: a49b7e7. Reviewers: nt-security (read-only, threat/security review → `docs/security/REVIEW-M1.md` written by lead from its report); nt-qa (writer, worktree, new negative/regression tests only under `tests/` + `fuzz/`; no `src/` edits; findings reported, fixes done by lead).
+- Acceptance: findings with severity/file:line/evidence; nt-qa tests pass or fail with documented defects under gcc/clang debug + ASan/UBSan (`tools/nt-check.sh`, `CC=clang tools/nt-check.sh sanitize`); no unexecuted test reported as passed.
+- Stop: any change needing `src/`, root CMake or public header edits is returned as a proposal.
+- Results: (pending)
+
 ## Done and verified (2026-12-05)
 | Area | What | Evidence |
 |---|---|---|
