@@ -111,7 +111,11 @@
   - Formal tools: frama-c (opam), cbmc, z3, cvc5, why3 are absent.
   - The CPU platform profile is "balanced"; benchmarks on "performance" would be less noisy (root needed).
 - **Next unblocked work:**
-  0. In-window ascii drain vs zt: profile the pump (read/parse overlap, per-feed overhead); add a geometry option (cols×rows) for matched comparisons.
+  0. In-window ascii drain vs zt. Findings (EXPERIMENTS: E17, E18, probes P1–P6):
+     - air and zt make the same number of reads (~25 k) and spend the same system time; zt uses ~30–40 ms less user time.
+     - air's ascii time is ~45 % history push, and it is bound by history write traffic: 1 MiB budget +9 %, 64 MiB budget −40 %.
+     - E17 (SSE2 scan) and E18 (SSE2 trim) were rejected.
+     - **Proposal awaiting owner approval:** compact plain-text history lines (ADR-0003 change). Also pending: a geometry option for matched comparisons.
   1. Reserve the window buffer's pages during the compositor wait from a cached last device size (~2.5 ms of first frame).
   2. Lazy fontconfig teardown, measured against first-fallback-glyph latency.
   3. Exhaustive/model tests for `aer_grid_print_text` UTF-8 validity, as a proof stand-in until CBMC is available.

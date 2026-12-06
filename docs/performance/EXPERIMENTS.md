@@ -343,3 +343,20 @@ A/B (`ab-e18-simd-trim.json`, 11 rounds, cpu 2, base 3b0a8ef): **ascii −4.6 % 
 holdout −2.5 %, sgr −2.0 %, unicode −1.1 %, mixed −0.8 %, scroll ±0. Rejected: the scalar u64
 ORs were already efficient; the trim cost is more likely the unpredictable loop exits (variable
 line lengths) than load/OR work.
+
+## Probes P5/P6 — history budget vs throughput (mechanism check)
+Same code, only the history budget in `bench_core` changed (8 MiB default; cpu 2, 7 rounds, paired
+against the default): **1 MiB (fits the 3 MiB P-core L2): ascii +7 %, holdout +8.9 %
+[1.074, 1.094]; 64 MiB (spills past the 24 MiB L3): ascii −40 % [0.577, 0.613], holdout −43 %.**
+Conclusion: bulk-output throughput is bound by history write traffic (12-byte cells per scrolled
+character). Larger user budgets make it much worse. This meets the ADR-0003 re-open criterion for
+compact history storage ("profiles stay dominated by cell bytes").
+Proposal (needs owner approval: ADR-0003 change): a compact history line kind, used when a trimmed
+row has one style (fg/bg/attrs), no marks, no wide cells and only code points < 0x80. It is stored
+as 1 byte per character plus the style once. Other lines keep 12-byte cells. Detection is fused
+with the trim pass. Readers move from a pointer API (`air_sb_line`) to copy-out decoding (render
+scrollback view, search, reflow, selection, headless dump).
+Expected: plain-text history writes −90 % (≈ 44 B instead of 528 B per 44-char line), up to ~12×
+plain-text lines per MiB. Ceiling ≈ P2 (ascii 1.84×) minus detection/decode cost. Acceptance as
+usual: differential tests vs the cell format, fuzz, A/B ≥ 5 %, no workload regression, reflow and
+search unchanged.
