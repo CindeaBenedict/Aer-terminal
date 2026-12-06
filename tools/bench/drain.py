@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """In-window output throughput: time for `cat W` to drain inside each terminal, measured by the
 child shell (wall clock around cat; the terminal must consume the PTY for cat to finish).
-Usage: python3 -I tools/bench/drain.py OUT.json AER_BIN WORKLOAD... [--runs N] [--terms aer,kitty]
+Usage: python3 -I tools/bench/drain.py OUT.json AER_BIN WORKLOAD... [--runs N] [--terms aer,kitty,foot,alacritty,st,xterm,ghostty,zt]
 
 Matched settings: 100x30 cells, font family "monospace" at 11 pt, scrollback ~ 8 MiB
 (kitty: scrollback_lines 10000; aer: 8 MiB byte budget), no user config for kitty (--config NONE).
@@ -37,6 +37,23 @@ def argv(term, script):
                 "-o", "confirm_os_window_close=0", *cmd]
     if term == "zt":  # compile-time config: 80x24, built-in 8x16 bitmap font, 10000 lines, 120 fps cap
         return [os.environ["ZT_BIN"], "-e", *cmd]
+    # Matched settings for the rest: monospace 11 pt, 100x30 cells, 10000 lines of scrollback where
+    # the terminal has scrollback (st has none by design), no user config.
+    if term == "foot":
+        return ["foot", "--config=/dev/null", "-o", "font=monospace:size=11", "-o", "scrollback.lines=10000",
+                "--window-size-chars=100x30", *cmd]
+    if term == "alacritty":
+        return ["alacritty", "--config-file", "/dev/null", "-o", 'font.normal.family="monospace"', "-o", "font.size=11",
+                "-o", "scrolling.history=10000", "-o", "window.dimensions.columns=100",
+                "-o", "window.dimensions.lines=30", "-e", *cmd]
+    if term == "st":  # X11 (XWayland)
+        return ["st", "-f", "monospace:size=11", "-g", "100x30", "-e", *cmd]
+    if term == "xterm":  # X11 (XWayland)
+        return ["xterm", "-fa", "monospace", "-fs", "11", "-geometry", "100x30", "-sl", "10000", "-e", *cmd]
+    if term == "ghostty":  # bytes-based scrollback: 10000 lines x 100 cols x ~16 B/cell
+        return ["ghostty", "--config-default-files=false", "--gtk-single-instance=false", "--font-family=monospace",
+                "--font-size=11", "--window-width=100", "--window-height=30", "--scrollback-limit=16000000",
+                "--confirm-close-surface=false", "--quit-after-last-window-closed=true", "-e", *cmd]
     raise SystemExit(f"unknown terminal {term}")
 
 

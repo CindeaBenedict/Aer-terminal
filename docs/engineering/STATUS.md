@@ -4,6 +4,34 @@
 - Base commits: 75faf58 (M0), 9d6d9be (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
 
+## v1.0 release preparation — IN PROGRESS 2026-12-06 (owner /goal "Prepare aer v1.0")
+**Feature freeze** from 8e5c68c: only fixes, optimisation, verification, polish, packaging, docs.
+Phases: R1 stability, R2 competitive gate, R3 final optimisation, R4 verification, R5 UI polish,
+R6 packaging, R7 public docs, R8 readiness report and proposed tag. Publishing needs owner approval.
+- **R0 (lead):** the 320 B LSan report in every GUI run comes from fontconfig 2.17.1 itself: a
+  program that only calls `FcInit()` reports the same 320 B in 3 allocations. It is suppressed
+  through `tests/lsan.supp` (documented). Tools unpacked into `build/scratch/comp/root` with
+  `apt-get download` and `dpkg -x` (no system install; `. build/scratch/comp/root/env.sh`): foot
+  1.25.0, Alacritty 0.16.1, st 0.9.3, Ghostty 1.3.0, xterm 407, vttest 2.7, CBMC 6.6.0, Z3
+  4.13.3, htop, fish. zt rebuilt at 85f5b52 with Zig 0.17.0 (checksum verified).
+  WezTerm is not in the archive; TildaZ still needs owner approval (installs GNOME extensions on
+  first run); "cotty" still unresolved.
+- **R6 packaging `dea465c`:**
+  - `tools/release/package.sh` builds `build/dist/`: a portable tarball with manifest-based
+    `install.sh`/`uninstall.sh` (per user `~/.local` by default), an `.deb` and `SHA256SUMS`.
+  - Also added: generated `THIRD_PARTY_NOTICES.md` (Wayland protocol notices, Unicode License
+    v3, run-time libraries), a **draft** proprietary `LICENSE` (owner must approve the final
+    terms) and `aer --version`.
+  - The tarball install/uninstall was tested in a scratch `HOME`: every installed file was
+    removed and the config kept.
+  - The binary needs glibc ≥ 2.38 (the `__isoc23_*` symbols come from the host's glibc headers).
+    A build in an Ubuntu 22.04 container (glibc 2.35) was blocked by the permission check
+    (docker run as root with host mounts). It needs owner approval.
+- **R5 polish `6779a27`:** the Settings page broke at the default window width (~500 logical
+  px): header buttons were clipped, labels were reduced to "D…" under a Reset link, the search
+  placeholder was cut. It now has a responsive layout (compact nav, wrapping actions, stacked
+  rows; one geometry function for drawing and hit-testing). A narrow-layout test was added.
+
 ## Phase B (premium native interface) — B1–B3 DONE 2026-12-06 (owner /goal)
 - **B1 `e820b41`:** design system (`docs/design/DESIGN_SYSTEM.md`): the owner's exact palettes for
   both themes, metrics, states, materials and a surface-status table. The dark accent's ink is
