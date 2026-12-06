@@ -9,4 +9,4 @@ font, scratch config (`shell = /bin/sh`), driven by `AER_DEBUG_KEYS`.
 | dark-workspace.png / light-workspace.png | Menu sidebar, three auto-tiled panes, focused-pane accent rule |
 | light-focus.png | Focus mode: title bar and sidebar hidden |
 
-Reproduce: `build/scratch/shot.sh NAME "KEYS"` (see STATUS, Phase B).
+Reproduce: `tools/aer-shot.sh NAME "KEYS"` with `XDG_CONFIG_HOME` pointing at a scratch directory.
