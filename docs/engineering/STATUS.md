@@ -4,12 +4,21 @@
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
 
-## Active task: M1.4/independent-review (2026-12-06)
+## Task M1.4/independent-review (2026-12-06) — DONE except owner interactive check
 - Objective: independent review of untrusted-input paths for the M1 gate: PTY lifecycle (`src/pty`), VT parser/dispatch/grid (`src/core`), clipboard + paste + key input (`src/wl/wayland.c`, `src/app/gui.c`, `src/app/input*`).
 - Base: a49b7e7. Reviewers: nt-security (read-only, threat/security review → `docs/security/REVIEW-M1.md` written by lead from its report); nt-qa (writer, worktree, new negative/regression tests only under `tests/` + `fuzz/`; no `src/` edits; findings reported, fixes done by lead).
 - Acceptance: findings with severity/file:line/evidence; nt-qa tests pass or fail with documented defects under gcc/clang debug + ASan/UBSan (`tools/nt-check.sh`, `CC=clang tools/nt-check.sh sanitize`); no unexecuted test reported as passed.
 - Stop: any change needing `src/`, root CMake or public header edits is returned as a proposal.
-- Results: (pending)
+- Results:
+  - **Security** (nt-security): no Critical or High findings; 1 Medium (F1), 7 Low, 4 Info. `docs/security/REVIEW-M1.md`.
+    - Fixes F1–F8: 30f26cb. Re-review verdict "accept with changes"; changes applied in c612d93.
+    - Open, M2: F1 residual (the 500 ms bound is per receive request; make the send async), F8 timer, F9 (exec after fork), F10, F11.
+  - **QA** (nt-qa, worktree branch `worktree-agent-a00e1057b861c9a94`, f5279b9, cherry-picked as 25b557b): hostile tests for core (CSI sweep of about 79k sequences, OSC/DCS bounds, split differential, random resize), PTY (queue bound, rlimit spawn failure, fd leaks, signal state) and input (paste property, about 900k key combinations), plus fuzz wide-pair invariants.
+    - Found K1 (ALM not stripped from titles), K2 (stale pending wrap restored after a widen) and K3 (Alt key encoding not all-or-nothing), all Low. All fixed in a3589c0, together with paste CRLF→CR.
+  - **Gate on a3589c0:** gcc/clang × debug/sanitize/release all 7 suites pass, 0 warnings. test_core: 7,413,343 checks.
+    - fuzz_term: 60 s, 337 k runs clean with the new invariants. ASan GUI smoke run clean.
+    - headless F4/F5 checked by running them (no CPU spin; SIGTERM with a HUP-ignoring child gives rc 143 in 1.04 s).
+  - **Remaining for the M1 gate:** the owner's interactive check (typing, vim/htop, resize, selection+copy/paste, a clipboard paste to another app with more than 64 KiB, drag over the window then paste, scroll, close button).
 
 ## Done and verified (2026-12-05)
 | Area | What | Evidence |
@@ -71,7 +80,7 @@ Combining marks stored/rendered without shaping (stacked marks overlap, Mc not r
    Formal proofs wait on blocker 5 (`/nt-prove` skill has the procedure).
 
 ## Next actions (M1/M2 carry-over)
-1. M1.4 gate: owner interactive check (typing, vim/htop, resize, selection+copy/paste, scroll, close button); independent nt-qa + nt-security review of PTY/parser/clipboard paths; then M2 (X11, keybindings config, mouse reporting, OSC 8/52/133, search, reflow, combining marks) and M3 startup/memory work (fontconfig cost, double font open, idle buffer release).
+1. M1.4 gate: independent reviews DONE (see task above); only the owner interactive check is left. Then M2 (X11, keybindings config, mouse reporting, OSC 8/52/133, search, reflow, combining marks) and M3 startup/memory work (fontconfig cost, double font open, idle buffer release).
 2. Unblocked meanwhile: M2 core items (combining marks, reflow, mouse modes, OSC 8/52/133, search API), M5 agent adapter core (process/worktree management, verified with Claude Code), M9 plugin C ABI (dlopen).
 
 ## Work log
@@ -81,3 +90,4 @@ Combining marks stored/rendered without shaping (stacked marks overlap, Mc not r
 - 2026-12-05 M1.3 (lead): GUI 49a74d2; owner installed Wayland/font dev packages; bugs found+fixed during bring-up: configure-before-assign crash, oversized colour emoji, monochrome emoji preference, Wayland global leaks (ASan). Baselines in docs/benchmarks/m1/RESULTS.md.
 - 2026-12-06 M3 (lead + nt-security reviewer): E6 arena, F1 combining marks, startup/PSS re-run, bench_render + core-type methodology, skills nt-benchmark/nt-optimize/nt-prove, review fixes 9405827. Gates gcc/clang debug+ASan/UBSan green; fuzz 60–90 s clean after each grid change.
 - 2026-12-06 (lead): E7 fuzz clean; L5 (`nt_font_quiesce` before re-open) and I4 (inline validation if thread creation fails) fixed. Gate: gcc/clang debug, sanitize, release all 7 tests, 0 warnings; TSan bench_render with CJK+emoji fallback clean.
+- 2026-12-06 M1.4 (lead + nt-security + nt-qa worktree): independent review, fixes 30f26cb, c612d93, a3589c0; QA tests 25b557b. The QA worktree `.claude/worktrees/agent-a00e1057b861c9a94` is merged and can be removed (owner approval).
