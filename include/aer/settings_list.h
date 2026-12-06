@@ -76,5 +76,11 @@
     X(KEY_RESIZE_DOWN, "keybindings", "resize-down", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+Down", AER_APPLY_LIVE, \
       "Move divider down", "Move the nearest horizontal divider of the focused pane down.") \
     X(KEY_BALANCE, "keybindings", "balance-panes", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+b", AER_APPLY_LIVE, \
-      "Balance panes", "Give every pane of the tab an equal share.")
+      "Balance panes", "Give every pane of the tab an equal share.") \
+    X(KEY_SPLIT_AUTO, "keybindings", "split-auto", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+Return", AER_APPLY_LIVE, \
+      "Split (auto-tile)", "Split the focused pane along its longer side.") \
+    X(KEY_NEXT_LAYOUT, "keybindings", "next-layout", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+space", AER_APPLY_LIVE, \
+      "Next tiling layout", "Arrange the tab's panes: columns, rows, grid, main and stack.") \
+    X(KEY_SIDEBAR, "keybindings", "toggle-sidebar", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+m", AER_APPLY_LIVE, \
+      "Toggle sidebar", "Open or close the menu sidebar.")
 #endif

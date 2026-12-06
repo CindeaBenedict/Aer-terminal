@@ -47,6 +47,8 @@
 #define TAB_MAX_LOGICAL 220
 #define NEWTAB_LOGICAL 36
 #define BTN_LOGICAL 40
+#define MENU_LOGICAL 36
+#define SIDEBAR_LOGICAL 240
 
 typedef struct sel_pt { int x; long line; } sel_pt; /* line: absolute (history index space) */
 
@@ -72,6 +74,7 @@ typedef struct pane {
 
 typedef struct tab {
     aer_layout lay;
+    int arrange;            /* next tiling preset for next-layout (enum aer_arrange) */
 } tab;
 
 struct gui {
@@ -96,6 +99,8 @@ struct gui {
     /* geometry in device pixels */
     int dev_w, dev_h, bar_h, pad, edge, gap;
     bool configured, focused, ssd, csd;
+    bool side_open;         /* menu sidebar shown (docked left of the panes) */
+    int side_w;             /* its width in device px, 0 when closed */
 
     /* damage tracking */
     uint64_t frame;         /* id of the last committed frame */
@@ -315,7 +320,7 @@ static int pane_place(pane *p, aer_rect box)
     return 0;
 }
 
-static aer_rect content_area(gui *g) { return (aer_rect){ 0, g->bar_h, g->dev_w, g->dev_h - g->bar_h }; }
+static aer_rect content_area(gui *g) { return (aer_rect){ g->side_w, g->bar_h, g->dev_w - g->side_w, g->dev_h - g->bar_h }; }
 
 /* Place the panes of the active tab. Hidden tabs keep their sizes until shown. */
 static void place_tab(gui *g)
@@ -340,6 +345,8 @@ static void layout(gui *g)
     g->pad = scaled(g, (int)aer_cfg_i(&g->cfg, AER_SET_PADDING));
     g->gap = scaled(g, 1) > 0 ? scaled(g, 1) : 1;
     g->edge = (g->csd && !st->maximized && !st->tiled) ? EDGE_LOGICAL : 0;
+    g->side_w = g->side_open ? scaled(g, SIDEBAR_LOGICAL) : 0;
+    if (g->side_w > g->dev_w / 2) g->side_w = g->dev_w / 2; /* never squeeze the panes away */
     place_tab(g);
     mark_title(g);
 }
@@ -460,10 +467,11 @@ static void select_word(pane *p, int x, long line)
 
 /* ---- title bar: tabs and window controls ---- */
 
-enum { HIT_NONE = 0, HIT_MIN = 1, HIT_MAX = 2, HIT_CLOSE = 3, HIT_NEW = 4, HIT_TAB = 100, HIT_TAB_CLOSE = 200 };
+enum { HIT_NONE = 0, HIT_MIN = 1, HIT_MAX = 2, HIT_CLOSE = 3, HIT_NEW = 4, HIT_MENU = 5, HIT_TAB = 100, HIT_TAB_CLOSE = 200,
+       HIT_SIDE = 300 /* + sidebar item index */ };
 
 typedef struct bar_geo {
-    int tab_x, tab_w, new_x, new_w, btn_w, nbtn;
+    int menu_x, menu_w, tab_x, tab_w, new_x, new_w, btn_w, nbtn;
 } bar_geo;
 
 static bar_geo bar_layout(gui *g)
@@ -472,7 +480,9 @@ static bar_geo bar_layout(gui *g)
     b.btn_w = scaled(g, BTN_LOGICAL);
     b.nbtn = g->csd ? 3 : 0;
     b.new_w = scaled(g, NEWTAB_LOGICAL);
-    b.tab_x = scaled(g, 8);
+    b.menu_x = scaled(g, 6);
+    b.menu_w = scaled(g, MENU_LOGICAL);
+    b.tab_x = b.menu_x + b.menu_w + scaled(g, 4);
     int avail = g->dev_w - b.tab_x - b.new_w - b.nbtn * b.btn_w - scaled(g, 48); /* keep a drag area */
     int n = g->ntabs > 0 ? g->ntabs : 1;
     b.tab_w = avail / n;
@@ -503,6 +513,7 @@ static int bar_hit(gui *g, double lx, double ly)
         return HIT_TAB + i;
     }
     if (x >= b.new_x && x < b.new_x + b.new_w) return HIT_NEW;
+    if (x >= b.menu_x && x < b.menu_x + b.menu_w) return HIT_MENU;
     return HIT_NONE;
 }
 
@@ -592,6 +603,13 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
             draw_x(cv, c.x + c.w / 2, c.y + c.h / 2, scaled(g, 4), lw, active ? fg : g->pal.text_muted);
         }
     }
+    /* Menu button: three bars; raised while the sidebar is open or hovered. */
+    {
+        int cx = b.menu_x + b.menu_w / 2, cy = h / 2, r = scaled(g, 13), hi = scaled(g, 7), dy = scaled(g, 5);
+        if (g->hover == HIT_MENU || g->side_open)
+            aer_fill_rounded(cv, cx - r, cy - r, 2 * r, 2 * r, scaled(g, 6), g->pal.surface_raised, 255);
+        for (int k = -1; k <= 1; k++) aer_stroke_line(cv, cx - hi, cy + k * dy + 0.5, cx + hi, cy + k * dy + 0.5, lw, fg);
+    }
     /* New-tab button. */
     {
         int cx = b.new_x + b.new_w / 2, cy = h / 2, r = scaled(g, 13), hi = scaled(g, 5);
@@ -620,6 +638,100 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
         }
     }
     aer_win_damage(g->win, 0, 0, w, h);
+}
+
+/* ---- menu sidebar ---- */
+
+/* One table drives both drawing and hit-testing, so they cannot disagree. Rows are laid out from
+ * the top of the content area; rows below the window are not shown. */
+enum side_act { SA_HEADER, SA_TAB, SA_NEW_TAB, SA_SPLIT_RIGHT, SA_SPLIT_DOWN, SA_SPLIT_AUTO, SA_ZOOM,
+                SA_CLOSE_PANE, SA_COLUMNS, SA_ROWS, SA_GRID, SA_MAIN, SA_BALANCE };
+typedef struct side_item { int act, arg, y, h; const char *label; int key; } side_item;
+#define SIDE_MAX (MAX_TABS + 24)
+
+static int side_items(gui *g, side_item *it)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    int row = m->ch + scaled(g, 14), head = m->ch + scaled(g, 18), y = g->bar_h + scaled(g, 6), n = 0;
+#define SIDE_HEAD(t) (it[n++] = (side_item){ SA_HEADER, 0, y, head, (t), -1 }, y += head)
+#define SIDE_ITEM(a, arg, t, k) (it[n++] = (side_item){ (a), (arg), y, row, (t), (k) }, y += row)
+    SIDE_HEAD("Tabs");
+    for (int i = 0; i < g->ntabs; i++) SIDE_ITEM(SA_TAB, i, NULL, -1);
+    SIDE_ITEM(SA_NEW_TAB, 0, "New tab", AER_SET_KEY_NEW_TAB);
+    SIDE_HEAD("Panes");
+    SIDE_ITEM(SA_SPLIT_RIGHT, 0, "Split right", AER_SET_KEY_SPLIT_RIGHT);
+    SIDE_ITEM(SA_SPLIT_DOWN, 0, "Split down", AER_SET_KEY_SPLIT_DOWN);
+    SIDE_ITEM(SA_SPLIT_AUTO, 0, "Split (auto-tile)", AER_SET_KEY_SPLIT_AUTO);
+    SIDE_ITEM(SA_ZOOM, 0, cur_tab(g)->lay.zoomed >= 0 ? "Unzoom pane" : "Zoom pane", AER_SET_KEY_ZOOM);
+    SIDE_ITEM(SA_CLOSE_PANE, 0, "Close pane", AER_SET_KEY_CLOSE);
+    SIDE_HEAD("Tiling");
+    SIDE_ITEM(SA_COLUMNS, AER_ARRANGE_COLUMNS, "Columns", -1);
+    SIDE_ITEM(SA_ROWS, AER_ARRANGE_ROWS, "Rows", -1);
+    SIDE_ITEM(SA_GRID, AER_ARRANGE_GRID, "Grid", -1);
+    SIDE_ITEM(SA_MAIN, AER_ARRANGE_MAIN, "Main + stack", -1);
+    SIDE_ITEM(SA_BALANCE, 0, "Balance", AER_SET_KEY_BALANCE);
+#undef SIDE_HEAD
+#undef SIDE_ITEM
+    return n;
+}
+
+static int side_hit(gui *g, double lx, double ly)
+{
+    int x = (int)(lx * g->wst.scale), y = (int)(ly * g->wst.scale);
+    if (!g->side_w || x < 0 || x >= g->side_w) return HIT_NONE;
+    side_item it[SIDE_MAX];
+    int n = side_items(g, it);
+    for (int i = 0; i < n; i++)
+        if (it[i].act != SA_HEADER && y >= it[i].y && y < it[i].y + it[i].h && it[i].y + it[i].h <= g->dev_h)
+            return HIT_SIDE + i;
+    return HIT_NONE;
+}
+
+static void draw_sidebar(gui *g, aer_canvas *cv)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    int w = g->side_w, top = g->bar_h, h = g->dev_h - top, pad = scaled(g, 14), inset = scaled(g, 6);
+    aer_fill(cv, 0, top, w - g->gap, h, g->pal.surface, 255);
+    aer_fill(cv, w - g->gap, top, g->gap, h, g->pal.border, 255);
+    side_item it[SIDE_MAX];
+    int n = side_items(g, it);
+    for (int i = 0; i < n; i++) {
+        const side_item *e = &it[i];
+        if (e->y + e->h > g->dev_h) break;
+        int base = e->y + (e->h - m->ch) / 2 + m->ascent;
+        if (e->act == SA_HEADER) {
+            draw_text(g, cv, pad, base + scaled(g, 3), e->label, g->pal.text_muted, w - 2 * pad);
+            continue;
+        }
+        bool hov = g->hover == HIT_SIDE + i, cur = e->act == SA_TAB && e->arg == g->cur;
+        if (hov || cur)
+            aer_fill_rounded(cv, inset, e->y + scaled(g, 1), w - g->gap - 2 * inset, e->h - scaled(g, 2), scaled(g, 6),
+                             g->pal.surface_raised, 255);
+        if (cur) aer_fill_rounded(cv, inset, e->y + scaled(g, 7), scaled(g, 3), e->h - scaled(g, 14), scaled(g, 1), g->pal.accent, 255);
+        int tx = pad, tw = w - g->gap - 2 * pad;
+        uint32_t col = cur || hov ? g->pal.text : g->pal.text_muted;
+        if (e->act == SA_TAB) {
+            tab *t = &g->tabs[e->arg];
+            pane *fp = g->panes[aer_layout_focused(&t->lay)];
+            if (aer_layout_count(&t->lay) > 1) {
+                char nb[8];
+                snprintf(nb, sizeof nb, "%zu", aer_layout_count(&t->lay));
+                tw -= draw_text(g, cv, w - g->gap - pad - (int)strlen(nb) * m->cw, base, nb, g->pal.text_muted, tw) + m->cw;
+            }
+            draw_text_fit(g, cv, tx, base, fp->title[0] ? fp->title : "aer", col, tw);
+            continue;
+        }
+        char hint[32] = "";
+        if (e->key >= 0) { /* first binding of the action, e.g. "ctrl+shift+t" */
+            const char *k = aer_cfg_s(&g->cfg, (size_t)e->key);
+            size_t kl = k ? strcspn(k, " ") : 0;
+            if (kl && kl < sizeof hint && strncmp(k, "none", kl) != 0) { memcpy(hint, k, kl); hint[kl] = 0; }
+        }
+        int hw = (int)strlen(hint) * m->cw, lw = (int)strlen(e->label) * m->cw;
+        if (hint[0] && lw + m->cw + hw <= tw) draw_text(g, cv, w - g->gap - pad - hw, base, hint, g->pal.text_muted, hw);
+        draw_text_fit(g, cv, tx, base, e->label, col, tw);
+    }
+    aer_win_damage(g->win, 0, top, w, h);
 }
 
 /* Search bar: a raised panel over the top-right of the searched pane's grid. */
@@ -799,6 +911,7 @@ static void render_frame(gui *g)
         aer_win_damage(g->win, a.x, a.y, a.w, a.h);
     }
     if (g->bar_h && (last == 0 || g->title_mod > last)) draw_titlebar(g, cv);
+    if (g->side_w && (last == 0 || g->title_mod > last)) draw_sidebar(g, cv); /* same damage as the bar */
     for (size_t i = 0; i < n; i++) render_pane(g, g->panes[rs[i].pane], cv, last, alpha, n > 1);
 
     /* Debug aid for visual verification: AER_SCREENSHOT=path.ppm dumps every committed frame
@@ -1036,18 +1149,20 @@ static void new_tab(gui *g)
     focus_changed(g, old);
 }
 
-static void split(gui *g, pane *old, enum aer_split s)
+/* s: AER_SPLIT_H / AER_SPLIT_V, or -1 to split along the focused pane's longer side (auto-tiling). */
+static void split(gui *g, pane *old, int s)
 {
     tab *t = cur_tab(g);
     if (aer_layout_count(&t->lay) >= AER_LAYOUT_MAX_PANES) return;
     char cwd[PATH_MAX];
     bool have = pane_cwd(old, cwd, sizeof cwd);
     aer_rect half = old->box; /* initial size; place_tab sets the real one */
-    if (s == AER_SPLIT_H) half.w /= 2; else half.h /= 2;
+    if (s == AER_SPLIT_H || (s < 0 && half.w > half.h)) half.w /= 2; else half.h /= 2;
     pane *p = pane_new(g, half, NULL, have ? cwd : NULL);
     if (!p) return;
     if (t->lay.zoomed >= 0) aer_layout_toggle_zoom(&t->lay);
-    if (aer_layout_split(&t->lay, s, p->id) < 0) {
+    if ((s < 0 ? aer_layout_split_auto(&t->lay, content_area(g), g->gap, p->id)
+               : aer_layout_split(&t->lay, (enum aer_split)s, p->id)) < 0) {
         aer_loop_del(&g->loop, p->s.pty.master);
         aer_session_stop(&p->s);
         pane_free(p);
@@ -1225,6 +1340,9 @@ static void search_toggle(gui *g, pane *p)
     mark_pane(p);
 }
 
+static void side_toggle(gui *g);
+static void arrange(gui *g, int mode);
+
 static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned mods)
 {
     gui *g = ud;
@@ -1272,6 +1390,9 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
         return;
     }
     case AER_SET_KEY_BALANCE: aer_layout_balance(&t->lay); place_tab(g); return;
+    case AER_SET_KEY_SPLIT_AUTO: split(g, p, -1); return;
+    case AER_SET_KEY_NEXT_LAYOUT: arrange(g, t->arrange); return;
+    case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
     default: break;
     }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }
@@ -1380,6 +1501,46 @@ static void close_tab(gui *g, int i)
     if (i < g->ntabs) pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
 }
 
+static void side_toggle(gui *g)
+{
+    g->side_open = !g->side_open;
+    g->hover = HIT_NONE;
+    layout(g); /* panes reflow beside (or over the old place of) the sidebar */
+    mark_bg(g);
+}
+
+static void arrange(gui *g, int mode)
+{
+    tab *t = cur_tab(g);
+    if (aer_layout_arrange(&t->lay, (enum aer_arrange)mode) < 0) return;
+    t->arrange = (mode + 1) % (AER_ARRANGE_MAIN + 1);
+    g->drag_node = -1;
+    place_tab(g);
+    mark_title(g);
+}
+
+static void side_action(gui *g, int i)
+{
+    side_item it[SIDE_MAX];
+    int n = side_items(g, it);
+    pane *p = focused(g);
+    if (i < 0 || i >= n || !p) return;
+    tab *t = cur_tab(g);
+    switch (it[i].act) {
+    case SA_TAB: switch_tab(g, it[i].arg); break;
+    case SA_NEW_TAB: new_tab(g); break;
+    case SA_SPLIT_RIGHT: split(g, p, AER_SPLIT_H); break;
+    case SA_SPLIT_DOWN: split(g, p, AER_SPLIT_V); break;
+    case SA_SPLIT_AUTO: split(g, p, -1); break;
+    case SA_ZOOM: aer_layout_toggle_zoom(&t->lay); place_tab(g); break;
+    case SA_CLOSE_PANE: pane_remove(g, p); break;
+    case SA_COLUMNS: case SA_ROWS: case SA_GRID: case SA_MAIN: arrange(g, it[i].arg); break;
+    case SA_BALANCE: aer_layout_balance(&t->lay); place_tab(g); break;
+    default: break;
+    }
+    mark_title(g);
+}
+
 static void bar_click(gui *g, int hit, int button)
 {
     if (hit >= HIT_TAB) { /* close glyph (left button) or middle click anywhere on a tab closes it */
@@ -1390,6 +1551,7 @@ static void bar_click(gui *g, int hit, int button)
     }
     if (button != AER_BTN_LEFT) return;
     if (hit == HIT_NEW) new_tab(g);
+    else if (hit == HIT_MENU) side_toggle(g);
     else if (hit == HIT_MIN) aer_win_minimize(g->win);
     else if (hit == HIT_MAX) aer_win_toggle_maximize(g->win);
     else if (hit == HIT_CLOSE) g->quit = true;
@@ -1401,10 +1563,13 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
     if (!g->font || !g->ntabs) return;
     unsigned edge = edge_at(g, x, y);
     bool in_bar = !edge && y * g->wst.scale < g->bar_h;
-    if (ev == AER_PTR_RELEASE && g->ptr_pane) { edge = 0; in_bar = false; } /* press began in a pane: finish there */
-    int hit = in_bar && ev != AER_PTR_LEAVE ? bar_hit(g, x, y) : HIT_NONE;
+    bool in_side = g->side_w && !edge && !in_bar && x * g->wst.scale < g->side_w;
+    if ((ev == AER_PTR_RELEASE || ev == AER_PTR_MOTION) && (g->ptr_pane || g->drag_node >= 0)) {
+        edge = 0; in_bar = in_side = false; /* press began in a pane or on a divider: finish there */
+    }
+    int hit = ev == AER_PTR_LEAVE ? HIT_NONE : in_bar ? bar_hit(g, x, y) : in_side ? side_hit(g, x, y) : HIT_NONE;
     if (hit != g->hover) { g->hover = hit; mark_title(g); }
-    pane *under = in_bar || edge ? NULL : pane_at(g, x, y);
+    pane *under = in_bar || edge || in_side ? NULL : pane_at(g, x, y);
     pane *p = g->ptr_pane ? g->ptr_pane : under;
 
     /* Dividers between panes: drag with the left button to resize. */
@@ -1416,7 +1581,7 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
         if (ev == AER_PTR_RELEASE) g->drag_node = -1;
         return;
     }
-    int div = in_bar || edge || g->ptr_pane || ev == AER_PTR_LEAVE ? -1
+    int div = in_bar || edge || in_side || g->ptr_pane || ev == AER_PTR_LEAVE ? -1
               : aer_layout_divider_at(&cur_tab(g)->lay, content_area(g), g->gap, (int)(x * sc), (int)(y * sc), scaled(g, 3));
     if (div >= 0) {
         if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT) g->drag_node = div;
@@ -1431,7 +1596,7 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
             [AER_EDGE_TOP | AER_EDGE_LEFT] = AER_PTR_RESIZE_NW, [AER_EDGE_TOP | AER_EDGE_RIGHT] = AER_PTR_RESIZE_NE,
             [AER_EDGE_BOTTOM | AER_EDGE_LEFT] = AER_PTR_RESIZE_SW, [AER_EDGE_BOTTOM | AER_EDGE_RIGHT] = AER_PTR_RESIZE_SE,
         };
-        aer_win_set_pointer(g->win, edge ? shapes[edge] : in_bar ? AER_PTR_DEFAULT : AER_PTR_TEXT);
+        aer_win_set_pointer(g->win, edge ? shapes[edge] : in_bar || in_side ? AER_PTR_DEFAULT : AER_PTR_TEXT);
         if (!p) return;
         if (ev == AER_PTR_MOTION && mouse_report(p, ev, x, y, 0, mods, edge || in_bar)) return;
         if (p->selecting && ev == AER_PTR_MOTION) {
@@ -1442,6 +1607,10 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
     }
     if (ev == AER_PTR_LEAVE) return;
     if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT && edge) { aer_win_begin_resize(g->win, edge); return; }
+    if (in_side) {
+        if (ev == AER_PTR_RELEASE && button == AER_BTN_LEFT && hit >= HIT_SIDE) side_action(g, hit - HIT_SIDE);
+        return;
+    }
     if (in_bar) {
         if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT && hit == HIT_NONE) {
             double t = now_ms();

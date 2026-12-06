@@ -4,6 +4,20 @@
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
 
+## Phase A7 (menu sidebar, splits, tiling) — DONE 2026-12-06 (owner request)
+- **Sidebar:**
+  - Toggled with the ≡ title-bar button or `ctrl+shift+m`. Docked on the left; the panes reflow beside it.
+  - Shows tabs (click to switch, pane-count badge, Swiss-red active indicator, new tab), pane actions (split right, split down, auto-tile split, zoom/unzoom, close) and tiling presets (columns, rows, grid, main + stack, balance).
+  - Key hints are shown when they fit. One item table drives drawing and hit-testing. It is redrawn only with the title bar's damage, allocates nothing, and does no work while closed.
+- **Tiling:** `aer_layout_arrange` (COLUMNS/ROWS/GRID/MAIN) rebuilds the tree over the same panes, keeping focus. `aer_layout_split_auto` splits along the focused pane's longer side. New keys:
+  - `split-auto` alt+shift+Return;
+  - `next-layout` alt+shift+space (cycles the presets);
+  - `toggle-sidebar` ctrl+shift+m.
+- **Tests:** layout exact-cover tests for 1–9 panes × 4 presets (disjoint, inside the area, areas sum to the area, serializable, focus kept), shape tests, auto-split direction and capacity.
+- **GUI replay:** screenshots of the sidebar, three auto-splits, the Grid click and the close all checked. ASan/UBSan GUI replay (gcc and clang): sidebar clicks, presets, auto-splits, closing all panes. No ASan/UBSan errors; LSan reports only 320 B inside fontconfig/expat config parsing (library-internal).
+- **Gate:** gcc/clang × 3 modes 12/12, 0 warnings. Stripped binary 248 632 B (+8.2 KB).
+- **Not yet:** keyboard navigation inside the sidebar, drag-reordering tabs, a settings entry, persisting sidebar state.
+
 ## Phase A6b (rename back to aer) — DONE 2026-12-06 (owner request)
 - **A6 reverted.** The product name is **aer** again: binary `aer`, `aer_`/`AER_`, `include/aer/`, `dev.aer.terminal`, `tools/aer-check.sh`, `AER_*` debug env.
 - **Code:** identical to d70e31b (pre-A6) except the config fallback, which is now `aer/aer.conf`, else `air/air.conf`, else `nt/nt.conf` (tested).
