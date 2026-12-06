@@ -44,5 +44,27 @@
     X(KEY_SCROLL_TOP, "keybindings", "scroll-top", AER_CFG_KEYS, 0, 256, NULL, "shift+Home", AER_APPLY_LIVE, \
       "Scroll to top", "Show the oldest history.") \
     X(KEY_SCROLL_BOTTOM, "keybindings", "scroll-bottom", AER_CFG_KEYS, 0, 256, NULL, "shift+End", AER_APPLY_LIVE, \
-      "Scroll to bottom", "Return to the live screen.")
+      "Scroll to bottom", "Return to the live screen.") \
+    X(KEY_NEW_TAB, "keybindings", "new-tab", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+t", AER_APPLY_LIVE, \
+      "New tab", "Open a tab with the default shell in the current directory.") \
+    X(KEY_CLOSE, "keybindings", "close", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+w", AER_APPLY_LIVE, \
+      "Close pane", "Close the focused pane; the tab closes with its last pane.") \
+    X(KEY_NEXT_TAB, "keybindings", "next-tab", AER_CFG_KEYS, 0, 256, NULL, "ctrl+Tab ctrl+Page_Down", AER_APPLY_LIVE, \
+      "Next tab", "Switch to the tab on the right.") \
+    X(KEY_PREV_TAB, "keybindings", "previous-tab", AER_CFG_KEYS, 0, 256, NULL, \
+      "ctrl+shift+Tab ctrl+shift+ISO_Left_Tab ctrl+Page_Up", AER_APPLY_LIVE, "Previous tab", "Switch to the tab on the left.") \
+    X(KEY_SPLIT_RIGHT, "keybindings", "split-right", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+plus alt+shift+equal", \
+      AER_APPLY_LIVE, "Split right", "Split the focused pane side by side.") \
+    X(KEY_SPLIT_DOWN, "keybindings", "split-down", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+minus alt+shift+underscore", \
+      AER_APPLY_LIVE, "Split down", "Split the focused pane top and bottom.") \
+    X(KEY_FOCUS_LEFT, "keybindings", "focus-left", AER_CFG_KEYS, 0, 256, NULL, "alt+Left", AER_APPLY_LIVE, \
+      "Focus left", "Move focus to the pane on the left.") \
+    X(KEY_FOCUS_RIGHT, "keybindings", "focus-right", AER_CFG_KEYS, 0, 256, NULL, "alt+Right", AER_APPLY_LIVE, \
+      "Focus right", "Move focus to the pane on the right.") \
+    X(KEY_FOCUS_UP, "keybindings", "focus-up", AER_CFG_KEYS, 0, 256, NULL, "alt+Up", AER_APPLY_LIVE, \
+      "Focus up", "Move focus to the pane above.") \
+    X(KEY_FOCUS_DOWN, "keybindings", "focus-down", AER_CFG_KEYS, 0, 256, NULL, "alt+Down", AER_APPLY_LIVE, \
+      "Focus down", "Move focus to the pane below.") \
+    X(KEY_ZOOM, "keybindings", "zoom-pane", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+z", AER_APPLY_LIVE, \
+      "Zoom pane", "Show the focused pane alone, or restore the split.")
 #endif

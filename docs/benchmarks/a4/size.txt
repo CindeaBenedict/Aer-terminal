@@ -1,0 +1,2 @@
+219960 .text=133479 /tmp/claude-1000/s/917005351313/scratchpad/base-a4/build-gcc/src/app/aer
+265016 .text=167591 build/aer-release-gcc/src/app/aer

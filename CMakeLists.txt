@@ -17,7 +17,8 @@ target_compile_options(aer_warnings INTERFACE
   $<$<BOOL:${AER_WERROR}>:-Werror>)
 target_compile_definitions(aer_warnings INTERFACE _GNU_SOURCE)
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-  target_compile_options(aer_warnings INTERFACE -fstack-protector-strong -D_FORTIFY_SOURCE=3)
+  target_compile_options(aer_warnings INTERFACE -fstack-protector-strong -D_FORTIFY_SOURCE=3
+    -ffunction-sections -fdata-sections) # lets --gc-sections drop unused functions
   target_link_options(aer_warnings INTERFACE -Wl,-z,relro,-z,now -Wl,--gc-sections)
 endif()
 

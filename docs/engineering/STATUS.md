@@ -49,7 +49,60 @@
     - resize briefly reserves a second scrollback arena (virtual, up to the budget).
   - **Not verified:** reflow while dragging the window interactively (owner check).
 - **Remaining for A3:** OSC 8 hyperlinks, OSC 7 cwd, OSC 133 prompt marks.
-- **Next (A4):** refactor the GUI to a `pane` struct (no behaviour change), then splits on the layout library, then tabs in the frame (A5).
+- **A4 panes/splits/tabs:** landed (see Phase A4 below).
+
+## Phase A4 (panes, splits, tabs) — IN PROGRESS 2026-12-06
+- **Done (gui.c refactor, lead, serial):**
+  - **Panes:** `pane` struct owning a session, row damage, selection, scroll view and mouse state. Each tab is an `aer_layout` tree; up to 32 panes in total (the epoll fd table holds 64).
+  - **Splits and tabs:** split right/down, focus by direction, zoom and close.
+    - New panes and tabs start in the focused pane's cwd (`/proc/<fg pgrp>/cwd`).
+    - A pane whose shell exits closes; the window quits after the last one, returning the exit status of the last pane to exit (`-e` behaviour kept).
+    - Children of panes closed by the user are reaped on SIGCHLD (verified: no zombies after closing 3 of 4).
+  - **Tab strip in the CSD title bar:** tabs with a Swiss-red active indicator, hover, close ×, pane-count badge and ellipsis titles, plus a + button.
+    - Mouse: middle-click closes a tab with all its panes; empty space drags or double-click maximizes.
+    - With SSD the strip shows only when there is more than one tab.
+  - **Split rendering:** 1 px border gaps; the focused pane of a split gets a 2 px accent rule; the window title follows the focused pane.
+  - **Per-pane features:** search, mouse reporting, focus events (sent on pane switch too), OSC 52 and sync output (any visible pane).
+  - **Keybindings (configurable):**
+
+    | Action | Default |
+    |---|---|
+    | new-tab | ctrl+shift+t |
+    | close | ctrl+shift+w |
+    | next-tab | ctrl+Tab / ctrl+Page_Down |
+    | previous-tab | ctrl+shift+Tab / ctrl+Page_Up |
+    | split-right | alt+shift+plus |
+    | split-down | alt+shift+minus |
+    | focus-left/right/up/down | alt+arrows |
+    | zoom-pane | ctrl+shift+z |
+
+  - **Build:** Release now compiles with `-ffunction-sections -fdata-sections` (the existing `--gc-sections` was inert without them); the cold layout library is built `-Os`.
+- **Evidence:**
+  - Gate: gcc/clang × debug/sanitize/release, 12/12 suites, 0 warnings. ASan GUI runs (split/tab/focus/zoom/close/search) were clean.
+  - Screenshots: scratchpad `shots/split-{dark,light}.png`, `focus.png`, `zoom.png`, `search-dark-crop.png`.
+  - Startup A/B vs 9ce9014, clang Release, 3 interleaved rounds × 5 (`docs/benchmarks/a4/startup/`):
+
+    | Measure | Base (median) | A4 (median) |
+    |---|---|---|
+    | Shell ready | 12.71 ms | 12.08 ms |
+    | First frame | 27.52 ms | 24.72 ms |
+    | Idle PSS | 5,182–5,196 KB | 5,222–5,256 KB |
+
+    Ready and first frame are within spread. Idle PSS is +40–70 KB (+1%); it is a regression, not hidden. On today's machine state the base also measures 5.1 MiB, above the 4.7 MiB baseline recorded earlier.
+  - Stripped binary, gcc (`docs/benchmarks/a4/size.txt`):
+    - base 219,960 B; base with function-sections 215,864 B; A4 236,344 B.
+    - Tabs/splits cost **+20.5 KB at equal flags**.
+    - Before the section/-Os fix A4 was 265,016 B, mostly unused layout save/load plus `aer_layout_balance` inlined to 11 KB.
+  - Core A/B with sections vs without (`docs/benchmarks/a4/core-sections-ab.txt`): neutral, 0.98–1.00. The ascii workload is bimodal from CPU boost (~340 vs ~160 MiB/s); a re-run with alternating order gave 162.5 vs 158.2.
+- **Known limits:**
+  - Hidden tabs are resized when shown, not while hidden.
+  - No pane resize by keyboard or drag yet; no tab rename, reorder or context menu (A5).
+  - Reflow of cursor-positioned output (e.g. fastfetch) in a narrowed pane looks clipped; expected for absolute-positioned output.
+- **Not verified:** real-compositor mouse interaction with tabs and splits (owner check; the screenshots used key replay).
+- **Next:**
+  1. Independent review of the A4 diff.
+  2. Pane resize keys and divider drag, plus balance.
+  3. A5 frame: profile dropdown, menu, settings button, tab rename/reorder, context menus.
 
 ## Phase A2 (stability fixes) — DONE 2026-12-06
 - **48d1512** (F9, F10): spawn plans envp, PATH and argv before fork; the child is async-signal-safe; close fallback bounded by RLIMIT_NOFILE.

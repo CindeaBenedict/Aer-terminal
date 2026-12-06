@@ -1,0 +1,14 @@
+== base
+aer pid 214855 aer pss_kb=5196
+aer total_pss_kb=5196
+aer pid 213881 aer pss_kb=5186
+aer total_pss_kb=5186
+aer pid 214204 aer pss_kb=5182
+aer total_pss_kb=5182
+== cand
+aer pid 214739 aer pss_kb=5225
+aer total_pss_kb=5225
+aer pid 214979 aer pss_kb=5256
+aer total_pss_kb=5256
+aer pid 214014 aer pss_kb=5222
+aer total_pss_kb=5222
