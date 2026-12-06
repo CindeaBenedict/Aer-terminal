@@ -380,6 +380,11 @@ nt_font *nt_font_open(const char *family, double size_pt, double scale)
         f->vpx = f->px;
         atomic_init(&f->vdone, false);
         f->vthread_live = pthread_create(&f->vthread, NULL, validate_main, f) == 0;
+        if (!f->vthread_live) { /* no thread: validate inline so fallback fonts still work */
+            validate_main(f);
+            f->pattern = f->vpattern;
+            f->vpattern = NULL;
+        }
         ok = true;
     } else if (m) {
         for (int i = 0; i < 4; i++) if (f->styles[i].ft) FT_Done_Face(f->styles[i].ft);
@@ -427,6 +432,8 @@ bool nt_font_set_size(nt_font *f, double size_pt, double scale)
     compute_metrics(f);
     return true;
 }
+
+void nt_font_quiesce(nt_font *f) { if (f) fc_sync(f); }
 
 void nt_font_close(nt_font *f)
 {

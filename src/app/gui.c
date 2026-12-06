@@ -173,6 +173,7 @@ static bool open_font(gui *g, double scale)
         return true;
     }
     g->font_reopen = false;
+    nt_font_quiesce(g->font); /* one fontconfig thread at a time */
     nt_font *f = nt_font_open(nt_cfg_s(&g->cfg, NT_SET_FONT_FAMILY), size, scale);
     if (!f) { fprintf(stderr, "nt: cannot open font '%s'\n", nt_cfg_s(&g->cfg, NT_SET_FONT_FAMILY)); return false; }
     nt_font_close(g->font);

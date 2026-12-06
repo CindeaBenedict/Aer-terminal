@@ -59,10 +59,9 @@ started: tools absent (blocker 5).
 Combining marks stored/rendered without shaping (stacked marks overlap, Mc not reordered, ZWJ not joined); no reflow on resize (M2); mouse modes, 2026 sync output, OSC 8/52/7/133 unsupported yet (M2); DECRQM answers 0 for unknown modes (spec-compliant); double-line box corners approximate; licence table in ADR-0005 unverified; nt_term_new at max 4096² allocates 2×256 MiB (bounded but large).
 
 ## Next actions (M3, resume here)
-0. FIRST: 60 s fuzz_term on E7 parser fast path (not yet fuzzed). Owner: typing run for key->commit latency (EXPERIMENTS). Next: input latency method (key → commit, internal p99), then compact cells (8 B + style table) if
+0. Done 2026-12-06: E7 fuzzed (91 s, 757 k runs, CSI seeds, clean); review L5/I4 fixed. Owner: typing run for key->commit latency (EXPERIMENTS). Next: input latency method (key → commit, internal p99), then compact cells (8 B + style table) if
    profiling still shows parse/memory traffic dominant; E8 (util-clamp hint) is a candidate.
-   Formal proofs wait on blocker 5 (`/nt-prove` skill has the procedure). Still open from review:
-   L5 (fontconfig on two threads during font re-open), I4 (no fallback if thread creation fails).
+   Formal proofs wait on blocker 5 (`/nt-prove` skill has the procedure).
 
 ## Next actions (M1/M2 carry-over)
 1. M1.4 gate: owner interactive check (typing, vim/htop, resize, selection+copy/paste, scroll, close button); independent nt-qa + nt-security review of PTY/parser/clipboard paths; then M2 (X11, keybindings config, mouse reporting, OSC 8/52/133, search, reflow, combining marks) and M3 startup/memory work (fontconfig cost, double font open, idle buffer release).
@@ -74,3 +73,4 @@ Combining marks stored/rendered without shaping (stacked marks overlap, Mc not r
 - 2026-12-05 M3 (lead): E1–E5 + kitty drain comparison, commits 7442728..f87f79e; gates gcc/clang debug+ASan/UBSan green each commit, fuzz 60 s clean after grid change, TSan GUI clean after E5.
 - 2026-12-05 M1.3 (lead): GUI 49a74d2; owner installed Wayland/font dev packages; bugs found+fixed during bring-up: configure-before-assign crash, oversized colour emoji, monochrome emoji preference, Wayland global leaks (ASan). Baselines in docs/benchmarks/m1/RESULTS.md.
 - 2026-12-06 M3 (lead + nt-security reviewer): E6 arena, F1 combining marks, startup/PSS re-run, bench_render + core-type methodology, skills nt-benchmark/nt-optimize/nt-prove, review fixes 9405827. Gates gcc/clang debug+ASan/UBSan green; fuzz 60–90 s clean after each grid change.
+- 2026-12-06 (lead): E7 fuzz clean; L5 (`nt_font_quiesce` before re-open) and I4 (inline validation if thread creation fails) fixed. Gate: gcc/clang debug, sanitize, release all 7 tests, 0 warnings; TSan bench_render with CJK+emoji fallback clean.

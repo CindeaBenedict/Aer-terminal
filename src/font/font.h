@@ -17,6 +17,9 @@ void nt_font_close(nt_font *f);
  * chose different faces (the cache is already rewritten; the caller should re-open the font),
  * else 0. Non-blocking. */
 int nt_font_check(nt_font *f);
+/* Blocks until background validation (if any) has finished, so the caller may make
+ * fontconfig calls, e.g. open another font, without two threads in fontconfig. */
+void nt_font_quiesce(nt_font *f);
 /* Change size/scale of an open font without re-matching (faces already chosen are kept).
  * Invalidates all glyph pointers previously returned. false on invalid arguments. */
 bool nt_font_set_size(nt_font *f, double size_pt, double scale);

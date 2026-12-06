@@ -12,8 +12,8 @@ fuzz_term clean, font-cache tamper test run by hand.
 | L2 | Low | `sscanf %d` without widths (UB on overflow). | Fixed: `%1d`/`%9d` widths. |
 | L3 | Low | Temp file `path.<pid>` opened without O_EXCL; the cache directory's ownership was not checked. | Fixed: `mkostemp` (O_EXCL, 0600); the directory must be owned by euid and not group- or world-writable; the cache is read with O_NOFOLLOW. |
 | L4 | Low | A stale cache that cannot be rewritten caused an endless re-open loop. | Fixed: if the rewrite fails, the stale cache is unlinked. |
-| L5 | Info | `open_font` opens the new font before closing the old one, so fontconfig could run on two threads. fontconfig is thread-safe, but this breaks the stated ownership rule. | Open (low risk); fix when config reload lands. |
+| L5 | Info | `open_font` opens the new font before closing the old one, so fontconfig could run on two threads. fontconfig is thread-safe, but this breaks the stated ownership rule. | Fixed: `nt_font_quiesce` joins the old font's validator before a re-open (gui `open_font`). |
 | I1 | Info | ED3 freed and re-allocated the arena (mmap churn). | Fixed: `nt_sb_reset` keeps the storage. |
 | I2 | Info | A trimmed history row can end in a wide lead without its spacer. | Accepted (cosmetic, bounds-safe). |
 | I3 | Info | `attach_mark` lacked an id range guard. | Fixed (defensive). |
-| I4 | Info | If the validation thread cannot be created, fallback fonts are disabled. | Open. |
+| I4 | Info | If the validation thread cannot be created, fallback fonts are disabled. | Fixed: validation runs inline instead (stale-cache detection is skipped on that path). Not unit-tested: failure of `pthread_create` is not injectable without a seam. |

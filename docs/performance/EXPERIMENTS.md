@@ -164,5 +164,6 @@ Change: a tight loop over digits and ';' in CSI_ENTRY/PARAM with the accumulator
 same semantics (clamp at 65535, param_push on ';'). Verification: split-at-every-byte equivalence
 test and all core tests pass under gcc/clang ASan/UBSan. A/B (`ab-07-csi-fastpath.json`, 11 rounds;
 the base is the F1 build, without the review fixes, which do not touch the parser): sgr **+12.1 %
-[1.104, 1.143]**, p = 0.001; ascii and holdout show no change. Fuzzing this change is still
-pending (session ended).
+[1.104, 1.143]**, p = 0.001; ascii and holdout show no change. Fuzzing (2026-12-06): `fuzz_term`
+(clang, libFuzzer + ASan/UBSan) 91 s, 756 646 runs, 16 CSI-heavy seeds (overflowing, empty,
+40+ params, colon sub-params, interrupted sequences), 10 674 new units, no findings.
