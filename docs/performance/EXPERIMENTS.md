@@ -200,3 +200,39 @@ A/B (`docs/benchmarks/v2/ab-h1-utf8-text-run.json`, 11 rounds, pinned cpu 2): un
 scroll +1.0 %, ascii +0.5 % — no workload regressed.
 Remaining gap to the goal's stretch targets (absolute numbers drift; see method note): unicode
 ≈ 103 vs 250 MiB/s, sgr ≈ 189 vs 350, ascii 195–430 vs 500.
+
+## E11 — text-run cursor state in locals + combined wide-cell check — REJECTED, reverted
+Hypothesis (callgrind, unicode after E10): `t->cx`, `t->pending_wrap` and the row pointer are
+reloaded per character because cell stores may alias `aer_term` fields (~6 % of instructions);
+fix_halves' two branches ~9 %. Change: locals synced around slow-path calls; one combined flag
+test. A/B (`docs/benchmarks/v2/ab-e11-text-locals.json`, 11 rounds, cpu 2): unicode +1.3 %
+[1.008, 1.017] (below the 5 % minimum effect), sgr/scroll/mixed/holdout −0.9…−1.3 % (CIs below 1).
+Lesson: the removed loads hit store-to-load forwarding and cost little in time; instruction
+counts overstate them. Do not retry without a cycle-level profile (perf is blocked, blocker 2).
+
+## Measurement fix (2026-12-06) — first-frame timestamp included Compose loading
+`aer_win_commit` flushed the first frame to the compositor and then loaded the xkb Compose
+table synchronously (2.5–6 ms) before returning; `first frame committed` /
+`first-frame-realtime-ns` are taken after it returns. All earlier first-frame figures (incl. the
+23.1 ms baseline and C2) therefore overstate the time the first frame was sent by that amount.
+Compose now loads in `aer_win_prepare` after the first commit (before the loop next blocks; a
+key event earlier still loads it on demand). This is a measurement correction, not a speed-up
+of what the user sees. Also: startup must not be pinned to one CPU — `taskset -c 2` is inherited
+by the shell child and both then compete for one core; use the P-core set (`taskset -c 0-5`).
+
+## E12 — populate the shm buffer at mmap (MAP_POPULATE) — ACCEPTED
+Phase trace: configure → first frame sent ≈ 5 ms, of which 3–7 ms (pinned) in the first fill of
+the freshly mapped 3.9 MB memfd buffer (per-page shmem faults). Microbenchmark
+(`/tmp/.../mb/shm.c`, cold process): touch-on-demand 9.5 ms vs MAP_POPULATE 1.8 ms;
+fallocate+populate 1.75 ms (no better, not used); a 5–20 ms idle sleep first adds ~0.3–0.8 ms
+(frequency ramp is not the main cost). Every buffer is fully painted on its first frame, so
+populating commits no extra memory.
+A/B (`docs/benchmarks/v2/startup-e12-internal.txt`, 20 interleaved rounds, P-cores 0-5, both
+with the timestamp fix): configure → sent median 5.00 → 4.23 ms, paired ratio **0.850
+[0.829, 0.885]**; main → sent median 24.0 → 21.3 ms, best 9.2 → 8.8 ms (dominated by when the
+compositor answers: configure arrives 4.7–17 ms after main). Wall-clock launch → first frame
+(`startup-ab-e12-populate.json`, 30 rounds, mis-pinned to one core): 26.4 → 24.8 ms, CI
+[0.856, 1.046] n.s. — superseded by the internal measurement above.
+Next startup candidates: (a) reserve the buffer's pages during the compositor wait from a
+cached last device size (saves the remaining ~2.5 ms populate); (b) launch → main (dynamic
+loading) not yet measured separately.

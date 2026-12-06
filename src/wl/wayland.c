@@ -84,6 +84,7 @@ struct aer_win {
     struct xkb_compose_table *ctable;
     struct xkb_compose_state *cstate;
     bool compose_tried;
+    bool committed;      /* a frame was committed: deferred startup work may run */
     int repeat_rate, repeat_delay, tfd;
     uint32_t repeat_key;
     uint32_t last_serial;   /* most recent input serial (move/resize/selection) */
@@ -136,7 +137,9 @@ static bool buf_alloc(aer_win *w, wbuf *b, int width, int height)
     if (fd < 0) return false;
     if (ftruncate(fd, (off_t)size) < 0) { close(fd); return false; }
     fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_SEAL);
-    void *px = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    /* Populate in one kernel pass: the frame writes every pixel anyway, and per-page shmem faults
+     * on first touch cost ~5-9 ms for a 4 MB buffer (E12). */
+    void *px = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_POPULATE, fd, 0);
     if (px == MAP_FAILED) { close(fd); return false; }
     struct wl_shm_pool *pool = wl_shm_create_pool(w->shm, fd, (int32_t)size);
     b->b = wl_shm_pool_create_buffer(pool, 0, width, height, (int32_t)stride,
@@ -214,10 +217,8 @@ void aer_win_commit(aer_win *w, uint64_t frame_id)
     wl_callback_add_listener(w->frame_cb, &frame_listener, w);
     wl_surface_commit(w->surf);
     w->cur = NULL;
-    if (!w->compose_tried) {
-        wl_display_flush(w->dpy); /* frame reaches the compositor before the deferred work */
-        ensure_compose(w);
-    }
+    if (!w->compose_tried) wl_display_flush(w->dpy); /* first frame: send now; Compose loads in prepare */
+    w->committed = true;
 }
 
 bool aer_win_frame_pending(const aer_win *w) { return w->frame_cb != NULL; }
@@ -929,6 +930,9 @@ int aer_win_timer_fd(const aer_win *w) { return w->tfd; }
 
 int aer_win_prepare(aer_win *w)
 {
+    /* Compose table (~3-6 ms) loads after the first frame was sent and before the loop next
+     * blocks, so it is ready before any key event is dispatched. */
+    if (!w->compose_tried && w->committed) ensure_compose(w);
     while (wl_display_prepare_read(w->dpy) != 0)
         if (wl_display_dispatch_pending(w->dpy) < 0) return -1;
     w->read_prepared = true;
