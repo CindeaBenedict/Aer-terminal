@@ -23,6 +23,16 @@ static void fill_cells(aer_cell *p, size_t n, aer_cell v)
 
 /* ---- allocation ---- */
 
+/* Test hook (internal.h): when non-zero, the Nth allocation made by grid/scrollback setup and
+ * resize fails (one-shot), to exercise the all-or-nothing resize path. */
+unsigned aer_test_fail_alloc;
+
+static void *rf_alloc(size_t n, bool zero)
+{
+    if (aer_test_fail_alloc && --aer_test_fail_alloc == 0) return NULL;
+    return zero ? calloc(n, 1) : malloc(n);
+}
+
 int aer_grid_alloc(aer_grid *g, uint16_t cols, uint16_t rows)
 {
     size_t n;
@@ -30,8 +40,8 @@ int aer_grid_alloc(aer_grid *g, uint16_t cols, uint16_t rows)
     g->rows = NULL;
     if (cols == 0 || rows == 0 || cols > AER_TERM_MAX_DIM || rows > AER_TERM_MAX_DIM) return -1;
     if (__builtin_mul_overflow((size_t)cols, (size_t)rows, &n)) return -1;
-    g->cells = calloc(n, sizeof(aer_cell));
-    g->rows = malloc((size_t)rows * sizeof(aer_cell *));
+    g->cells = rf_alloc(n * sizeof(aer_cell), true); /* n <= 4096^2: cannot overflow size_t */
+    g->rows = rf_alloc((size_t)rows * sizeof(aer_cell *), false);
     if (!g->cells || !g->rows) {
         aer_grid_free(g);
         return -1;
@@ -81,19 +91,21 @@ size_t aer_row_trim(const aer_cell *row, size_t n)
 
 /* Index share: one entry per 256 budget bytes (the arena then fills before the index when lines
  * average >= 15 cells). At least one entry. */
-static bool sb_setup(aer_scrollback *sb)
+enum { SB_OK, SB_NONE, SB_OOM }; /* SB_NONE: budget cannot hold any storage */
+static int sb_setup(aer_scrollback *sb)
 {
-    if (sb->lines) return true;
+    if (sb->lines) return SB_OK;
+    if (sb->budget == 0) return SB_NONE;
     size_t nmax = sb->budget / 256u;
     if (nmax == 0) nmax = 1;
-    if (sb->budget < nmax * sizeof(aer_sbline)) return false; /* budget < 16 bytes */
+    if (sb->budget < nmax * sizeof(aer_sbline)) return SB_NONE; /* budget < 16 bytes */
     size_t ccap = (sb->budget - nmax * sizeof(aer_sbline)) / sizeof(aer_cell);
-    aer_sbline *lines = malloc(nmax * sizeof *lines);
-    aer_cell *cells = ccap ? malloc(ccap * sizeof *cells) : NULL;
+    aer_sbline *lines = rf_alloc(nmax * sizeof *lines, false);
+    aer_cell *cells = ccap ? rf_alloc(ccap * sizeof *cells, false) : NULL;
     if (!lines || (ccap && !cells)) {
         free(lines);
         free(cells);
-        return false;
+        return SB_OOM;
     }
     sb->lines = lines;
     sb->cells = cells;
@@ -102,7 +114,7 @@ static bool sb_setup(aer_scrollback *sb)
     sb->head = sb->count = 0;
     sb->tail = 0;
     sb->used = ccap * sizeof(aer_cell) + nmax * sizeof(aer_sbline);
-    return true;
+    return SB_OK;
 }
 
 static void sb_evict_oldest(aer_scrollback *sb)
@@ -136,13 +148,10 @@ const aer_cell *aer_sb_line(const aer_scrollback *sb, size_t idx, uint16_t *len)
     return l->len ? sb->cells + l->start % sb->ccap : NULL;
 }
 
-/* O(len) copy + amortised O(1) eviction; no allocation after the first call. */
-void aer_sb_push(aer_term *t, const aer_cell *row)
+/* Append row[0..len) (already trimmed; arena must exist). O(len) copy + amortised O(1) eviction. */
+static void sb_push_cells(aer_scrollback *sb, const aer_cell *row, size_t len)
 {
-    aer_scrollback *sb = &t->sb;
-    if (sb->budget == 0 || !sb_setup(sb)) return;
-    size_t len = aer_row_trim(row, t->cols);
-    if (len > sb->ccap) return; /* longer than the whole arena (tiny budgets only): not kept */
+    if (!sb->lines || len > sb->ccap) return; /* no storage, or longer than the whole arena (tiny budgets only) */
     if (sb->count == sb->nmax) sb_evict_oldest(sb);
     uint64_t start = sb->tail;
     if (len) {
@@ -157,6 +166,14 @@ void aer_sb_push(aer_term *t, const aer_cell *row)
     sb->lines[slot] = (aer_sbline){ start, (uint16_t)len };
     sb->count++;
     sb->tail = end;
+}
+
+/* No allocation after the first call. */
+void aer_sb_push(aer_term *t, const aer_cell *row)
+{
+    aer_scrollback *sb = &t->sb;
+    if (sb_setup(sb) != SB_OK) return;
+    sb_push_cells(sb, row, aer_row_trim(row, t->cols));
 }
 
 /* ---- erase / blank helpers ---- */
@@ -469,41 +486,396 @@ void aer_grid_print_ascii(aer_term *t, const uint8_t *s, size_t n)
     }
 }
 
-/* ---- resize (no reflow in M1) ---- */
+/* ---- resize with reflow ----
+ *
+ * Primary screen. The old history (scrollback lines, then the screen rows) is one sequence of
+ * "old rows" numbered 0..hist+orows-1. Consecutive rows where all but the last end in a cell with
+ * AER_CELL_WRAPPED form a logical line. Each logical line is re-laid-out at the new width and
+ * the resulting "new rows" are numbered globally. Window anchoring (rule F):
+ *   ci   = new row holding the cursor (the cursor tracks the same logical character),
+ *   want = screen row the cursor should occupy: growing in rows: cy_old + (rows - orows)
+ *          (history is pulled back as far as it exists); shrinking: min(cy_old, rows - 1);
+ *          when reflow makes the cursor's own logical line taller, also at least the row that keeps
+ *          that line's first row where it was (so a long prompt does not push its start away);
+ *   s    = max(0, ci - want): new rows [0,s) go to scrollback, [s, s+rows) are the screen,
+ *          rows after the window are dropped (content below the cursor can be truncated).
+ * So content stays bottom-anchored when the cursor is at the bottom (shell), keeps its screen row
+ * otherwise, and sits at the top when there is no history to pull.
+ * Pass A counts rows up to the cursor's line (finds ci); pass B emits. Neither materialises a
+ * logical line: cells stream from the old rows into a one-row scratch buffer, so memory is
+ * O(cols) beyond the new structures, and work is O(old cells + new rows). New rows are at most
+ * cols (<= 4096) cells, so the uint16 scrollback length is never exceeded.
+ * Padding: a wide character that does not fit in the last column leaves that cell as
+ * {cp 0, flags == WRAPPED} (bg of the character) and wraps; such a cell is not content on the
+ * next reflow. Wide characters on a 1-column screen degrade to one narrow cell (never dropped).
+ * Atomic: every allocation happens before the commit point; nothing at or after it can fail.
+ * The new scrollback is a second arena of the same geometry (transient 2x virtual size; only
+ * written pages become resident). */
+
+typedef struct rf_track {
+    bool enabled, extend; /* extend: pad the line with blank cells so the position exists */
+    bool after;           /* insertion point after cell off-1 (pending wrap) instead of at cell off */
+    uint64_t g;           /* old row */
+    uint16_t x;
+    uint64_t off;         /* offset inside the logical line (set per line) */
+    bool active, fired, pend;
+    uint64_t gr;          /* destination new row */
+    uint16_t col;
+} rf_track;
+
+typedef struct rf {
+    const aer_term *t;
+    uint64_t hist, total;
+    uint16_t ocols, ncols, nrows;
+    bool emit, done;
+    uint64_t s;           /* first screen row */
+    aer_cell *buf;        /* scratch for the row being built */
+    uint16_t col;
+    uint64_t gr;
+    uint64_t idx;         /* source cells consumed in this logical line */
+    uint64_t cl_g, cl_gr; /* first old row / first new row of the cursor's logical line */
+    aer_grid *ng;         /* new primary grid (emit pass) */
+    aer_scrollback *ns;   /* new scrollback, may have no storage */
+    rf_track tr[2];
+} rf;
+
+static const aer_cell *rf_row(const rf *c, uint64_t g, size_t *len)
+{
+    if (g < c->hist) {
+        uint16_t l;
+        const aer_cell *p = aer_sb_line(&c->t->sb, (size_t)g, &l);
+        *len = l;
+        return p;
+    }
+    *len = c->ocols;
+    return c->t->grid[0].rows[g - c->hist];
+}
+
+static bool rf_padding(const aer_cell *x) { return x->cp == 0 && x->flags == AER_CELL_WRAPPED; }
+
+static bool rf_wrapped(const rf *c, uint64_t g)
+{
+    size_t n;
+    const aer_cell *p = rf_row(c, g, &n);
+    return n > 0 && (p[n - 1].flags & AER_CELL_WRAPPED);
+}
+
+/* Cells of row g that are content: without the wide-padding cell of a wrapped row. */
+static const aer_cell *rf_eff(const rf *c, uint64_t g, size_t *n)
+{
+    const aer_cell *p = rf_row(c, g, n);
+    if (*n > 0 && rf_padding(&p[*n - 1])) (*n)--;
+    return p;
+}
+
+/* Trailing blanks of the last row of a logical line (a WRAPPED flag does not make a cell content).
+ * A wide lead keeps its spacer when the row has one. */
+static size_t rf_trim(const aer_cell *p, size_t n)
+{
+    size_t full = n;
+    for (;;) {
+        n = aer_row_trim(p, n);
+        if (n == 0 || !(p[n - 1].flags & AER_CELL_WRAPPED)) break;
+        aer_cell x = p[n - 1];
+        x.flags &= (uint16_t)~AER_CELL_WRAPPED;
+        if (!cell_blank(&x)) break;
+        n--;
+    }
+    if (n > 0 && n < full && (p[n - 1].flags & AER_CELL_WIDE)) n++;
+    return n;
+}
+
+static void rf_finish_row(rf *c, bool wrapped, bool pad)
+{
+    if (c->emit) {
+        if (wrapped) {
+            aer_cell *last = &c->buf[c->ncols - 1];
+            /* {cp 0, flags == WRAPPED} means "padding"; real empty content there becomes a space */
+            if (!pad && last->cp == 0 && last->flags == 0) last->cp = ' ';
+            last->flags |= AER_CELL_WRAPPED;
+        }
+        if (c->gr < c->s) {
+            size_t len = wrapped ? c->ncols : aer_row_trim(c->buf, c->ncols);
+            sb_push_cells(c->ns, c->buf, len);
+        } else if (c->gr - c->s < c->nrows) {
+            aer_cell *dst = c->ng->rows[c->gr - c->s];
+            memcpy(dst, c->buf, (size_t)c->ncols * sizeof *dst);
+            if (c->gr - c->s + 1 == c->nrows) { /* last screen row: nothing follows it */
+                dst[c->ncols - 1].flags &= (uint16_t)~AER_CELL_WRAPPED;
+                c->done = true;
+            }
+        }
+        memset(c->buf, 0, (size_t)c->ncols * sizeof *c->buf);
+    }
+    c->gr++;
+    c->col = 0;
+}
+
+/* Place one character (lead + optional spacer) consuming sc source cells. */
+static void rf_place(rf *c, aer_cell lead, const aer_cell *sp, unsigned sc)
+{
+    unsigned w = sp ? 2u : 1u;
+    if (w == 2 && c->ncols < 2) {
+        lead.flags &= (uint16_t)~AER_CELL_WIDE;
+        sp = NULL;
+        w = 1;
+    }
+    if (c->col == c->ncols) rf_finish_row(c, true, false);
+    else if (c->col + w > c->ncols) { /* wide character, one column left: pad and wrap */
+        if (c->emit) c->buf[c->col] = (aer_cell){0, 0, lead.bg, 0, 0};
+        c->col = c->ncols;
+        rf_finish_row(c, true, true);
+    }
+    if (c->done) return;
+    for (int k = 0; k < 2; k++) {
+        rf_track *r = &c->tr[k];
+        if (!r->active || r->fired) continue;
+        if (!r->after) {
+            if (r->off >= c->idx && r->off < c->idx + sc) {
+                r->fired = true;
+                r->gr = c->gr;
+                r->col = (uint16_t)(c->col + (r->off - c->idx < w ? r->off - c->idx : w - 1));
+            }
+        } else if (c->idx + sc >= r->off) {
+            r->fired = true;
+            r->gr = c->gr;
+            if (c->col + w >= c->ncols) {
+                r->col = (uint16_t)(c->ncols - 1);
+                r->pend = true;
+            } else {
+                r->col = (uint16_t)(c->col + w);
+            }
+        }
+    }
+    if (c->emit) {
+        c->buf[c->col] = lead;
+        if (sp) c->buf[c->col + 1] = *sp;
+    }
+    c->col = (uint16_t)(c->col + w);
+    c->idx += sc;
+}
+
+/* Lay out the logical line starting at old row g; returns its last old row. */
+static uint64_t rf_line(rf *c, uint64_t g)
+{
+    uint64_t g1 = g;
+    while (g1 + 1 < c->total && rf_wrapped(c, g1)) g1++;
+    if (c->tr[0].enabled && c->tr[0].g >= g && c->tr[0].g <= g1) {
+        c->cl_g = g;
+        c->cl_gr = c->gr;
+    }
+    uint64_t lr = g1;
+    size_t nl;
+    for (;;) {
+        size_t n;
+        const aer_cell *p = rf_eff(c, lr, &n);
+        nl = rf_trim(p, n);
+        if (nl > 0 || lr == g) break;
+        lr--;
+    }
+    uint64_t len = nl; /* content cells of the trimmed line */
+    for (uint64_t r = g; r < lr; r++) {
+        size_t n;
+        (void)rf_eff(c, r, &n);
+        len += n;
+    }
+    uint64_t ext = 0;
+    for (int k = 0; k < 2; k++) {
+        rf_track *r = &c->tr[k];
+        r->active = r->enabled && r->g >= g && r->g <= g1;
+        if (!r->active) continue;
+        uint64_t off = 0;
+        for (uint64_t q = g; q < r->g; q++) {
+            size_t n;
+            (void)rf_eff(c, q, &n);
+            off += n;
+        }
+        if (r->after) {
+            size_t n;
+            (void)rf_eff(c, r->g, &n);
+            off += (size_t)r->x + 1 < n ? (size_t)r->x + 1 : n;
+            if (off == 0) r->after = false; /* nothing before the cursor: plain position 0 */
+        } else {
+            off += r->x;
+        }
+        r->off = off;
+        uint64_t need = r->after ? off : off + 1;
+        if (r->extend && need > len && need - len > ext) ext = need - len;
+    }
+    c->idx = 0;
+    for (uint64_t r = g; r <= lr && !c->done; r++) {
+        size_t n;
+        const aer_cell *p = rf_eff(c, r, &n);
+        if (r == lr) n = nl;
+        for (size_t i = 0; i < n && !c->done; i++) {
+            aer_cell a = p[i];
+            a.flags &= (uint16_t)~AER_CELL_WRAPPED;
+            if (a.flags & AER_CELL_WIDE) {
+                if (i + 1 < n && (p[i + 1].flags & AER_CELL_WIDE_SPACER)) {
+                    aer_cell sp = p[i + 1];
+                    sp.flags &= (uint16_t)~AER_CELL_WRAPPED;
+                    rf_place(c, a, &sp, 2);
+                    i++;
+                } else if (i + 1 == n) { /* spacer was trimmed from stored history: restore it */
+                    aer_cell sp = {0, a.fg, a.bg, a.attrs, AER_CELL_WIDE_SPACER};
+                    rf_place(c, a, &sp, 1);
+                } else {
+                    a.flags &= (uint16_t)~AER_CELL_WIDE;
+                    rf_place(c, a, NULL, 1);
+                }
+            } else {
+                if (a.flags & AER_CELL_WIDE_SPACER) { /* orphan half: keep colours, drop the flag */
+                    a.cp = 0;
+                    a.flags = 0;
+                }
+                rf_place(c, a, NULL, 1);
+            }
+        }
+    }
+    for (uint64_t k = 0; k < ext && !c->done; k++) rf_place(c, (aer_cell){0, 0, 0, 0, 0}, NULL, 1);
+    if (c->done) return g1;
+    for (int k = 0; k < 2; k++) { /* positions beyond the content of a non-extending tracker */
+        rf_track *r = &c->tr[k];
+        if (!r->active || r->fired) continue;
+        uint64_t rest = r->off > len ? r->off - len : 0;
+        r->fired = true;
+        r->gr = c->gr;
+        r->pend = false;
+        r->col = (uint16_t)(c->col + rest < c->ncols ? c->col + rest : (uint64_t)c->ncols - 1);
+    }
+    rf_finish_row(c, false, false);
+    return g1;
+}
+
+static void rf_run(rf *c)
+{
+    for (uint64_t g = 0; g < c->total && !c->done;) {
+        g = rf_line(c, g) + 1;
+        if (!c->emit && c->tr[0].fired) break; /* pass A: the cursor row is known */
+    }
+}
+
+/* Alt screen: no reflow, top-left aligned truncate/pad. */
+static void copy_alt(aer_grid *dst, const aer_grid *src, uint16_t ocols, uint16_t orows, uint16_t cols, uint16_t rows)
+{
+    uint16_t mc = ocols < cols ? ocols : cols;
+    for (uint16_t y = 0; y < orows && y < rows; y++) {
+        aer_cell *d = dst->rows[y];
+        memcpy(d, src->rows[y], (size_t)mc * sizeof *d);
+        if (cols != ocols) {
+            for (uint16_t x = 0; x < mc; x++) d[x].flags &= (uint16_t)~AER_CELL_WRAPPED;
+            if (cols < ocols && (d[mc - 1].flags & AER_CELL_WIDE)) d[mc - 1] = (aer_cell){0, 0, 0, 0, 0};
+        }
+    }
+}
 
 int aer_grid_resize(aer_term *t, uint16_t cols, uint16_t rows)
 {
     if (cols == 0 || rows == 0 || cols > AER_TERM_MAX_DIM || rows > AER_TERM_MAX_DIM) return -1;
+    const uint16_t ocols = t->cols, orows = t->rows;
+    const uint64_t hist = t->sb.count;
+    const bool alt = t->cur == 1;
+    /* Primary cursor: the live one, or the DECSC slot 0 saved by 1049 while the alternate screen shows. */
+    uint16_t mx = alt ? t->saved[0].x : t->cx, my = alt ? t->saved[0].y : t->cy;
+    const bool mpend = alt ? t->saved[0].wrap : t->pending_wrap;
+    if (mx >= ocols) mx = (uint16_t)(ocols - 1);
+    if (my >= orows) my = (uint16_t)(orows - 1);
+
     aer_grid ng[2] = {{NULL, NULL}, {NULL, NULL}};
-    uint8_t *dirty = malloc(rows);
-    uint8_t *tabs = malloc(cols);
-    if (!dirty || !tabs || aer_grid_alloc(&ng[0], cols, rows) || aer_grid_alloc(&ng[1], cols, rows)) {
-        free(dirty);
-        free(tabs);
-        aer_grid_free(&ng[0]);
-        aer_grid_free(&ng[1]);
-        return -1;
-    }
-    /* Commit point: nothing below can fail. */
-    uint16_t ocols = t->cols, orows = t->rows;
-    uint16_t refy = t->cur == 0 ? t->cy : t->saved[0].y;
-    uint16_t shift = refy >= rows ? (uint16_t)(refy - rows + 1) : 0;
-    if (shift > orows) shift = orows;
-    for (uint16_t y = 0; y < shift; y++) aer_sb_push(t, t->grid[0].rows[y]);
-    uint16_t mc = ocols < cols ? ocols : cols;
-    for (int s = 0; s < 2; s++) {
-        uint16_t sh = s == 0 ? shift : 0;
-        for (uint16_t y = 0; y + sh < orows && y < rows; y++) {
-            aer_cell *dst = ng[s].rows[y];
-            memcpy(dst, t->grid[s].rows[y + sh], (size_t)mc * sizeof *dst);
-            if (cols != ocols) {
-                for (uint16_t x = 0; x < mc; x++) dst[x].flags &= (uint16_t)~AER_CELL_WRAPPED;
-                if (cols < ocols && (dst[mc - 1].flags & AER_CELL_WIDE)) dst[mc - 1] = (aer_cell){0, 0, 0, 0, 0};
+    aer_scrollback ns = { .budget = t->sb.budget };
+    aer_cell *buf = NULL;
+    uint8_t *dirty = rf_alloc(rows, false);
+    uint8_t *tabs = rf_alloc(cols, false);
+    uint64_t s = 0;
+    uint16_t ncx = 0, ncy = 0;
+    bool npend = false;
+    rf_track sv0 = {0};
+    const uint64_t want_up = rows >= orows ? (uint64_t)my + (rows - orows) : (rows - 1u < my ? rows - 1u : my);
+    const uint64_t want = want_up < (uint64_t)rows - 1 ? want_up : (uint64_t)rows - 1;
+    const bool reflow = cols != ocols;
+    if (!dirty || !tabs || aer_grid_alloc(&ng[0], cols, rows) || aer_grid_alloc(&ng[1], cols, rows)) goto fail;
+
+    if (reflow) {
+        rf c = { .t = t, .hist = hist, .total = hist + orows, .ocols = ocols, .ncols = cols, .nrows = rows,
+                 .ng = &ng[0], .ns = &ns };
+        buf = rf_alloc((size_t)cols * sizeof *buf, true);
+        if (!buf) goto fail;
+        c.buf = buf;
+        c.tr[0] = (rf_track){ .enabled = true, .extend = true, .after = mpend, .g = hist + my, .x = mx };
+        rf_run(&c); /* pass A: where does the cursor land? */
+        const uint64_t ci = c.tr[0].gr;
+        /* Also keep the cursor line's first row where it was (a long line growing taller must not
+         * push its own beginning into history while the screen has room below). */
+        int64_t keep = (int64_t)c.cl_g - (int64_t)hist + (int64_t)ci - (int64_t)c.cl_gr;
+        uint64_t want2 = keep > (int64_t)want ? (uint64_t)keep : want;
+        if (want2 > (uint64_t)rows - 1) want2 = (uint64_t)rows - 1;
+        s = ci > want2 ? ci - want2 : 0;
+        if (s > 0 && sb_setup(&ns) == SB_OOM) goto fail;
+        if (!alt) {
+            uint16_t sx = t->saved[0].x < ocols ? t->saved[0].x : (uint16_t)(ocols - 1);
+            uint16_t sy = t->saved[0].y < orows ? t->saved[0].y : (uint16_t)(orows - 1);
+            c.tr[1] = (rf_track){ .enabled = true, .after = t->saved[0].wrap, .g = hist + sy, .x = sx };
+        }
+        c.tr[0].fired = c.tr[0].pend = false;
+        c.emit = true; /* pass B */
+        c.done = false;
+        c.s = s;
+        c.gr = 0;
+        c.col = 0;
+        rf_run(&c);
+        ncx = c.tr[0].col;
+        ncy = (uint16_t)(c.tr[0].gr - s);
+        npend = c.tr[0].pend;
+        sv0 = c.tr[1];
+    } else {
+        s = hist + my > want ? hist + my - want : 0;
+        if (s > hist && sb_setup(&t->sb) == SB_OOM) goto fail;
+        for (uint64_t i = 0; i < rows; i++) { /* new screen row i is old row s+i */
+            uint64_t q = s + i;
+            aer_cell *d = ng[0].rows[i];
+            if (q < hist) {
+                uint16_t l;
+                const aer_cell *p = aer_sb_line(&t->sb, (size_t)q, &l);
+                if (l) memcpy(d, p, (size_t)l * sizeof *d);
+                if (l && l < cols && (d[l - 1].flags & AER_CELL_WIDE)) /* trimmed spacer */
+                    d[l] = (aer_cell){0, d[l - 1].fg, d[l - 1].bg, d[l - 1].attrs, AER_CELL_WIDE_SPACER};
+            } else if (q - hist < orows) {
+                memcpy(d, t->grid[0].rows[q - hist], (size_t)cols * sizeof *d);
             }
         }
-        aer_grid_free(&t->grid[s]);
-        t->grid[s] = ng[s];
+        ng[0].rows[rows - 1][cols - 1].flags &= (uint16_t)~AER_CELL_WRAPPED; /* nothing follows the last row */
+        ncx = mx;
+        ncy = (uint16_t)(hist + my - s);
+        npend = mpend;
     }
+    copy_alt(&ng[1], &t->grid[1], ocols, orows, cols, rows);
+
+    /* ---- commit point: nothing below can fail ---- */
+    if (reflow) {
+        if (ns.lines) {
+            aer_sb_clear(&t->sb);
+            t->sb = ns;
+        } else {
+            aer_sb_reset(&t->sb);
+        }
+    } else if (s > hist) {
+        for (uint64_t y = 0; y < s - hist; y++) aer_sb_push(t, t->grid[0].rows[y]);
+    } else if (s < hist) { /* pulled back into the screen: drop them from the end of history */
+        aer_scrollback *sb = &t->sb;
+        sb->count = (size_t)s;
+        if (sb->count) {
+            const aer_sbline *l = &sb->lines[(sb->head + sb->count - 1) % sb->nmax];
+            sb->tail = l->start + l->len;
+        } else {
+            sb->head = 0;
+            sb->tail = 0;
+        }
+    }
+    for (int k = 0; k < 2; k++) {
+        aer_grid_free(&t->grid[k]);
+        t->grid[k] = ng[k];
+    }
+    free(buf);
     for (size_t i = 0; i < cols; i++) tabs[i] = i < ocols ? t->tabs[i] : (i % 8 == 0);
     free(t->tabs);
     t->tabs = tabs;
@@ -513,15 +885,47 @@ int aer_grid_resize(aer_term *t, uint16_t cols, uint16_t rows)
     t->rows = rows;
     t->top = 0;
     t->bot = (uint16_t)(rows - 1);
-    if (t->cur == 0) t->cy = t->cy >= shift ? (uint16_t)(t->cy - shift) : 0;
-    else t->saved[0].y = t->saved[0].y >= shift ? (uint16_t)(t->saved[0].y - shift) : 0;
-    if (t->cx >= cols) t->cx = (uint16_t)(cols - 1);
-    if (t->cy >= rows) t->cy = (uint16_t)(rows - 1);
-    for (int s = 0; s < 2; s++) {
-        if (t->saved[s].x >= cols) t->saved[s].x = (uint16_t)(cols - 1);
-        if (t->saved[s].y >= rows) t->saved[s].y = (uint16_t)(rows - 1);
+
+    /* saved[0] belongs to the primary screen (and doubles as its cursor while 1049 is active) */
+    if (alt) {
+        t->saved[0].x = ncx;
+        t->saved[0].y = ncy;
+        t->saved[0].wrap = npend;
+        if (t->cx >= cols) t->cx = (uint16_t)(cols - 1);
+        if (t->cy >= rows) t->cy = (uint16_t)(rows - 1);
+        t->pending_wrap = t->pending_wrap && !reflow;
+    } else {
+        t->cx = ncx;
+        t->cy = ncy;
+        t->pending_wrap = npend;
+        if (reflow) {
+            if (sv0.fired && sv0.gr >= s && sv0.gr - s < rows) {
+                t->saved[0].x = sv0.col;
+                t->saved[0].y = (uint16_t)(sv0.gr - s);
+                t->saved[0].wrap = sv0.pend;
+            } else {
+                t->saved[0].x = sv0.fired ? sv0.col : (uint16_t)(t->saved[0].x < cols ? t->saved[0].x : cols - 1);
+                t->saved[0].y = sv0.fired && sv0.gr < s ? 0 : (uint16_t)(rows - 1);
+                t->saved[0].wrap = false;
+            }
+        } else {
+            uint64_t sy = hist + t->saved[0].y;
+            t->saved[0].y = (uint16_t)(sy >= s ? (sy - s < rows ? sy - s : rows - 1u) : 0);
+        }
     }
-    t->pending_wrap = false;
+    for (int k = 0; k < 2; k++) {
+        if (t->saved[k].x >= cols) t->saved[k].x = (uint16_t)(cols - 1);
+        if (t->saved[k].y >= rows) t->saved[k].y = (uint16_t)(rows - 1);
+    }
     aer_grid_mark_all_dirty(t);
     return 0;
+
+fail:
+    free(dirty);
+    free(tabs);
+    free(buf);
+    aer_grid_free(&ng[0]);
+    aer_grid_free(&ng[1]);
+    aer_sb_clear(&ns);
+    return -1;
 }
