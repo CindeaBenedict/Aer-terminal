@@ -1,5 +1,5 @@
 # Engineering status
-- Current goal: owner goal 2026-12-06 "aer" (ROADMAP: phases A1–A7, V). Active phase: A3 terminal protocols (A1, A2 done). The M1.4 owner interactive check is still open. M3 optimisation continues alongside, with baselines idle PSS 4.7 MiB, stripped binary 183 KB, command start 11.6 ms, first frame 23.1 ms.
+- Current goal: owner goal 2026-12-06 #2 "fastest and lightest fully capable native Linux terminal" (performance/verification loop; stretch targets are not stopping conditions). Previous goal "aer" phases A1–A4 landed; A5+ UI work continues later. Measurement rules changed 2026-12-06: see docs/performance/EXPERIMENTS.md (pin core benchmarks to cpu 2; startup on P-cores 0-5; launch_ns/stamp_ns harness).
 - Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
@@ -50,6 +50,49 @@
   - **Not verified:** reflow while dragging the window interactively (owner check).
 - **Remaining for A3:** OSC 8 hyperlinks and OSC 133 prompt marks (both need per-row or per-cell metadata in the grid). OSC 7 is done (A4 follow-up).
 - **A4 panes/splits/tabs:** landed (see Phase A4 below).
+
+## Performance goal #2 — IN PROGRESS 2026-12-06 (log: docs/performance/EXPERIMENTS.md, raw: docs/benchmarks/v2/)
+- **Measurement corrections (affect all earlier numbers):**
+  - Core throughput is bimodal on this hybrid CPU: P-core ~350–430 MiB/s ascii, E-core ~120, LP-E ~64. Use `tools/bench/ab.py --cpu 2` (added); never compare absolute numbers across sessions, because the platform power state drifts (the same binary measured 430 and then 195 MiB/s).
+  - The first-frame timestamp included Compose loading (2.5–6 ms); it is fixed and now excluded.
+  - "Command startup 11.6 ms" was mostly harness overhead (`date`). New harness `tools/bench/src/{launch_ns,stamp_ns}.c`.
+  - Pinning a startup benchmark to one CPU makes aer and its shell share that core; use P-cores 0-5.
+- **Accepted:**
+
+  | Exp | Change | Result |
+  |---|---|---|
+  | E10 | UTF-8 text run | unicode +14.5 % [1.141, 1.152], mixed +9.7 %, no regressions |
+  | E12 | MAP_POPULATE shm | configure→frame-sent 5.00→4.23 ms [0.829, 0.885] |
+  | E13 | lazy bold/italic faces | idle PSS −667 kB |
+  | E14 | malloc_trim after startup | −68 kB |
+
+- **Rejected and reverted:**
+  - E11: text-run locals, −1 %.
+  - E15: zero-extent row clear, −2 to −8.5 %; refutes the architect's row-clear bandwidth estimate.
+- **Current figures, with the honest harness:**
+  - Command start median **2.97 ms**; kitty 0.45.0: 738 ms.
+  - First frame sent: 8.8–10.6 ms best, 20–24 ms median; it depends on when the compositor sends configure (4.7–17 ms after main).
+  - Idle PSS **4.49 MiB**: shm window buffer 1.9 MiB (inherent to CPU rendering at 1265×764, shared with the compositor), heap ~1 MiB, libraries ~0.6 MiB.
+  - Pinned throughput, today's power state:
+
+    | Workload | MiB/s | Target |
+    |---|---|---|
+    | ascii | ~195 (≤430 boosted) | 500 |
+    | unicode | ~103 | 250 |
+    | sgr | ~189 | 350 |
+
+  - Stripped binary (gcc): 236 KB.
+- **Architecture review** (nt-architect, read-only): 12-byte cell plus row metadata (`aer_row`, sbline flags, OSC 133 prompt state) plus accessors. It **needs owner approval** (ADR-0003 amendment; `aer_cell` layout becomes private). After E15 the case for the cell change rests on history retention (1.33× per MiB) and render/reflow bandwidth more than on parse throughput. Decide with a cycle profiler first.
+- **Blocked by owner actions:**
+  - perf (`sudo sysctl kernel.perf_event_paranoid=1`) for cycle-level profiling.
+  - Competitors: only kitty is installed. Need foot, alacritty, stterm, wezterm, ghostty; zt, cotty and TildaZ need sources.
+  - Formal tools: frama-c (opam), cbmc, z3, cvc5, why3 are absent.
+  - The CPU platform profile is "balanced"; benchmarks on "performance" would be less noisy (root needed).
+- **Next unblocked work:**
+  1. Reserve the window buffer's pages during the compositor wait from a cached last device size (~2.5 ms of first frame).
+  2. Lazy fontconfig teardown, measured against first-fallback-glyph latency.
+  3. Exhaustive/model tests for `aer_grid_print_text` UTF-8 validity, as a proof stand-in until CBMC is available.
+  4. Input-latency instrumentation review.
 
 ## Phase A4 (panes, splits, tabs) — IN PROGRESS 2026-12-06
 - **Done (gui.c refactor, lead, serial):**
