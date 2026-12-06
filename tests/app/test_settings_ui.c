@@ -212,6 +212,15 @@ int main(void)
     for (size_t i = 0; i < aer_settings_count; i++) CHECK(!cfg.set[i]);
     CHECK(strstr(slurp(), "# my comment") != NULL);
 
+    /* Narrow window (400 px): nav shrinks to 11 cells + 34, page actions get their own line and
+     * wrap (Open config file, Reload; then Reset all below), so none is cut off or under the nav. */
+    aer_rect narrow = { 0, 0, 400, 600 };
+    run(sui_pointer(s, &env, narrow, 1, 300, 28 + 5, 1));
+    CHECK(run(sui_pointer(s, &env, narrow, 2, 300, 28 + 5, 1)) == SUI_RELOAD);
+    run(sui_pointer(s, &env, narrow, 1, 150, 28 + 28 + 8 + 5, 1));
+    CHECK(run(sui_pointer(s, &env, narrow, 2, 150, 28 + 28 + 8 + 5, 1)) == SUI_REDRAW); /* Reset all armed */
+    key(s, XKB_KEY_Escape, "");
+
     /* A symlinked config is written through to its target; the link and the mode are kept. */
     char target[300];
     snprintf(target, sizeof target, "%s/real.conf", dir);

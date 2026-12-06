@@ -109,23 +109,51 @@ typedef struct geo {
     int cw, ch;
     int nav_x, nav_w, page_x, page_w, top;
     int row_h, head_h;
+    bool stack;        /* narrow page: each row's control sits under its label */
+    aer_rect act[3];   /* header actions in page coordinates (y before scrolling) */
 } geo;
 
+static const char *const act_label[3] = { "Open config file", "Reload", "Reset all" };
+
+/* Responsive: wide windows put the nav at 216, page actions beside the first heading and controls
+ * right of their labels. Narrow ones shrink the nav to its longest page name, put the actions on
+ * their own (wrapping) line and stack controls under labels. Drawing and hit-testing both use this. */
 static geo geom(const sui_env *e, aer_rect a)
 {
     geo g = { 0 };
     const aer_metrics *m = e->font ? aer_font_metrics(e->font) : NULL;
     g.cw = m ? m->cw : 8;
     g.ch = m ? m->ch : 16;
+    bool narrow = a.w < sc(e, 760);
+    int margin = narrow ? sc(e, 20) : sc(e, 40);
     g.nav_x = a.x;
-    g.nav_w = sc(e, 216);
+    g.nav_w = narrow ? 11 * g.cw + sc(e, 34) : sc(e, 216);
     if (g.nav_w > a.w / 3) g.nav_w = a.w / 3;
-    g.page_x = a.x + g.nav_w + sc(e, 40);
-    g.page_w = a.x + a.w - g.page_x - sc(e, 40);
+    g.page_x = a.x + g.nav_w + margin;
+    g.page_w = a.x + a.w - g.page_x - margin;
     if (g.page_w > sc(e, 820)) g.page_w = sc(e, 820);
     if (g.page_w < 10 * g.cw) g.page_w = 10 * g.cw;
     g.top = a.y + sc(e, 28);
-    g.row_h = 2 * g.ch + sc(e, 22);
+    int chh = g.ch + sc(e, 12), gap = sc(e, 8), aw[3], all = 2 * gap;
+    for (int k = 0; k < 3; k++) all += aw[k] = ((int)strlen(act_label[k]) + 2) * g.cw;
+    if (g.page_w >= 12 * g.cw + sc(e, 24) + all) { /* beside the heading, right-aligned */
+        int x = g.page_x + g.page_w;
+        for (int k = 2; k >= 0; k--) {
+            x -= aw[k];
+            g.act[k] = (aer_rect){ x, g.top, aw[k], chh };
+            x -= gap;
+        }
+    } else { /* own line above the heading, wrapping */
+        int x = g.page_x, y = g.top;
+        for (int k = 0; k < 3; k++) {
+            if (x > g.page_x && x + aw[k] > g.page_x + g.page_w) { x = g.page_x; y += chh + gap; }
+            g.act[k] = (aer_rect){ x, y, aw[k], chh };
+            x += aw[k] + gap;
+        }
+        g.top = y + chh + sc(e, 24);
+    }
+    g.stack = g.page_w < 52 * g.cw;
+    g.row_h = 2 * g.ch + sc(e, 22) + (g.stack ? chh + sc(e, 10) : 0);
     g.head_h = 2 * g.ch + sc(e, 36);
     return g;
 }
@@ -183,6 +211,32 @@ static int ctrl_w(const sui_env *e, const geo *g, size_t idx)
         return w < 16 * g->cw ? 16 * g->cw : w;
     }
     }
+}
+
+/* Where a row's control and its "Reset" link go. Stacked: control under the label at the left,
+ * Reset right of it; otherwise control at the right edge, Reset left of it. */
+typedef struct cgeo { int cx, cy, cw, chh, rx, lw; } cgeo;
+
+static cgeo ctrl_geo(const sui_env *e, const geo *g, size_t idx, int ry, int rh, bool def)
+{
+    cgeo c;
+    int reset_w = 7 * g->cw + sc(e, 12);
+    c.chh = g->ch + sc(e, 12);
+    c.cw = ctrl_w(e, g, idx);
+    if (g->stack) {
+        int maxw = g->page_w - reset_w;
+        if (aer_settings[idx].type == AER_CFG_STR || aer_settings[idx].type == AER_CFG_KEYS || c.cw > maxw) c.cw = maxw;
+        c.cx = g->page_x;
+        c.cy = ry + sc(e, 9) + 2 * g->ch + sc(e, 10);
+        c.rx = c.cx + c.cw + sc(e, 6);
+        c.lw = g->page_w;
+    } else {
+        c.cx = g->page_x + g->page_w - c.cw;
+        c.cy = ry + (rh - c.chh) / 2;
+        c.rx = c.cx - reset_w;
+        c.lw = c.cx - g->page_x - sc(e, 16) - (def ? 0 : reset_w);
+    }
+    return c;
 }
 
 /* ---- config writes ---- */
@@ -331,14 +385,6 @@ static aer_rect search_rect(const sui_env *e, const geo *g, aer_rect a)
     return (aer_rect){ a.x + sc(e, 12), a.y + sc(e, 20), g->nav_w - sc(e, 24), g->ch + sc(e, 16) };
 }
 
-static aer_rect action_rect(const sui_env *e, const geo *g, int k)
-{
-    /* Header actions, right-aligned on the first heading row: Open config file, Reload, Reset all. */
-    static const int len[3] = { 16, 6, 9 };
-    int x = g->page_x + g->page_w;
-    for (int i = 2; i >= k; i--) x -= (len[i] + 2) * g->cw + (i < 2 ? sc(e, 8) : 0);
-    return (aer_rect){ x, g->top, (len[k] + 2) * g->cw, g->ch + sc(e, 12) };
-}
 
 static bool in(aer_rect r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
 
@@ -355,7 +401,7 @@ static target hit(sui *s, const sui_env *e, aer_rect a, int x, int y)
         return (target){ T_NONE, 0, 0 };
     }
     for (int k = 0; k < 3; k++) {
-        aer_rect r = action_rect(e, &g, k);
+        aer_rect r = g.act[k];
         r.y -= s->scroll;
         if (in(r, x, y)) return (target){ T_OPEN + k, 0, 0 };
     }
@@ -364,13 +410,11 @@ static target hit(sui *s, const sui_env *e, aer_rect a, int x, int y)
         int ry = g.top + r->y - s->scroll;
         if (r->kind != R_SET || y < ry || y >= ry + r->h || x < g.page_x || x >= g.page_x + g.page_w) continue;
         size_t idx = (size_t)r->idx;
-        int cw = ctrl_w(e, &g, idx), cx = g.page_x + g.page_w - cw;
-        int cy = ry + (r->h - (g.ch + sc(e, 12))) / 2, chh = g.ch + sc(e, 12);
-        if (!is_default(e, idx)) { /* "Reset" link left of the control */
-            int rx = cx - 7 * g.cw - sc(e, 12);
-            if (x >= rx && x < rx + 7 * g.cw && y >= cy && y < cy + chh) return (target){ T_RESET_ROW, i, 0 };
-        }
-        if (x >= cx && y >= cy && y < cy + chh) {
+        cgeo cg = ctrl_geo(e, &g, idx, ry, r->h, is_default(e, idx));
+        int cw = cg.cw, cx = cg.cx, cy = cg.cy, chh = cg.chh;
+        if (!is_default(e, idx) && x >= cg.rx && x < cg.rx + 7 * g.cw && y >= cy && y < cy + chh)
+            return (target){ T_RESET_ROW, i, 0 };
+        if (x >= cx && x < cx + cw && y >= cy && y < cy + chh) {
             const aer_setting_def *d = &aer_settings[idx];
             if (d->type == AER_CFG_ENUM) {
                 int sx = cx, k = 0;
@@ -671,7 +715,8 @@ static void draw_nav(sui *s, const sui_env *e, aer_canvas *cv, aer_rect a, const
         int w = text(e, cv, tx, base, s->q, P->text, sr.w - sc(e, 20) - m->cw, 0);
         if (sf) aer_fill(cv, tx + w + 1, sr.y + sc(e, 6), sc(e, 1) > 1 ? sc(e, 1) : 2, sr.h - sc(e, 12), P->text, 255);
     } else {
-        text(e, cv, tx, base, "Search settings", P->text_muted, sr.w - sc(e, 20), 0);
+        const char *ph = 15 * m->cw <= sr.w - sc(e, 20) ? "Search settings" : "Search";
+        text(e, cv, tx, base, ph, P->text_muted, sr.w - sc(e, 20), 0);
         if (sf) aer_fill(cv, tx, sr.y + sc(e, 6), sc(e, 1) > 1 ? sc(e, 1) : 2, sr.h - sc(e, 12), P->text, 255);
     }
     int ih = g->ch + sc(e, 14), inset = sc(e, 6);
@@ -709,22 +754,21 @@ static void draw_row(sui *s, const sui_env *e, aer_canvas *cv, const geo *g, int
     size_t idx = (size_t)r->idx;
     const aer_setting_def *d = &aer_settings[idx];
     bool focus = s->focus == i, hov_row = (s->hover.kind != T_NONE && s->hover.kind != T_NAV && s->hover.a == i);
-    int cw = ctrl_w(e, g, idx), cx = g->page_x + g->page_w - cw;
-    int chh = g->ch + sc(e, 12), cy = ry + (r->h - chh) / 2;
+    bool def = is_default(e, idx);
+    cgeo cg = ctrl_geo(e, g, idx, ry, r->h, def);
+    int cw = cg.cw, cx = cg.cx, chh = cg.chh, cy = cg.cy;
     if (focus) { /* keyboard focus: the design system's current-item treatment (raised fill, accent bar) */
         aer_fill_rounded(cv, g->page_x - sc(e, 14), ry + sc(e, 2), g->page_w + sc(e, 24), r->h - sc(e, 4), sc(e, 8),
                          P->surface_raised, 255);
         aer_fill_rounded(cv, g->page_x - sc(e, 14), ry + sc(e, 12), sc(e, 3), r->h - sc(e, 24), sc(e, 1), P->accent, 255);
     }
     aer_fill(cv, g->page_x, ry + r->h - sc(e, 1), g->page_w, sc(e, 1), P->border, 255); /* hairline below */
-    int lx = g->page_x, lw = cx - lx - sc(e, 16);
-    bool def = is_default(e, idx);
-    if (!def) lw -= 7 * g->cw + sc(e, 12);
+    int lx = g->page_x, lw = cg.lw;
     int b1 = ry + sc(e, 9) + m->ascent;
     text_fit(e, cv, lx, b1, d->label, P->text, lw, 0);
     text_fit(e, cv, lx, b1 + g->ch + sc(e, 2), d->help, P->text_muted, lw, 0);
     if (!def) {
-        int rx = cx - 7 * g->cw - sc(e, 12);
+        int rx = cg.rx;
         bool h = s->hover.kind == T_RESET_ROW && s->hover.a == i;
         text(e, cv, rx + g->cw / 2, cy + (chh - m->ch) / 2 + m->ascent, "Reset", h ? P->text : P->text_muted, 6 * g->cw, 0);
         if (h) aer_fill(cv, rx + g->cw / 2, cy + (chh - m->ch) / 2 + m->underline_y, 5 * g->cw, sc(e, 1), P->text, 255);
@@ -839,9 +883,9 @@ static void draw_page(sui *s, const sui_env *e, aer_canvas *cv, aer_rect a)
     }
     /* Header actions on the first heading. */
     {
-        static const char *const lab[3] = { "Open config file", "Reload", "Reset all" };
+        const char *const *lab = act_label;
         for (int k = 0; k < 3; k++) {
-            aer_rect r = action_rect(e, &g, k);
+            aer_rect r = g.act[k];
             r.y -= s->scroll;
             if (r.y + r.h <= a.y) continue;
             bool h = s->hover.kind == T_OPEN + k, danger = k == 2 && s->confirm_reset;
