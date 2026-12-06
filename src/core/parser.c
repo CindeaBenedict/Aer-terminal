@@ -8,6 +8,7 @@
  *  - Bounds: 32 params (overflow => sequence ignored), 2 intermediates, OSC 4 KiB (overflow =>
  *    ignored), DCS/SOS/PM/APC consumed and discarded.
  *  - Parser only decides *what* arrived; semantics live in dispatch.c. No allocation, no I/O. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "internal.h"
@@ -79,6 +80,37 @@ static bool c0(aer_term *t, uint8_t c)
     }
     aer_do_execute(t, c);
     return true;
+}
+
+/* OSC 52 (clipboard) payloads are the one OSC allowed to exceed AER_OSC_MAX: they move to a heap
+ * buffer that grows geometrically up to AER_OSC52_MAX and is freed when the sequence ends. */
+static void osc_ext_put(aer_parser *p, uint8_t c)
+{
+    if (!p->osc_ext) {
+        if (memcmp(p->osc, "52;", 3) != 0) { p->osc_overflow = true; return; }
+        size_t cap = (size_t)AER_OSC_MAX * 4;
+        p->osc_ext = malloc(cap);
+        if (!p->osc_ext) { p->osc_overflow = true; return; }
+        memcpy(p->osc_ext, p->osc, AER_OSC_MAX);
+        p->osc_ext_len = AER_OSC_MAX;
+        p->osc_ext_cap = cap;
+    }
+    if (p->osc_ext_len == p->osc_ext_cap) {
+        if (p->osc_ext_cap >= AER_OSC52_MAX) { p->osc_overflow = true; return; }
+        size_t cap = p->osc_ext_cap * 2 > AER_OSC52_MAX ? AER_OSC52_MAX : p->osc_ext_cap * 2;
+        uint8_t *nb = realloc(p->osc_ext, cap);
+        if (!nb) { p->osc_overflow = true; return; }
+        p->osc_ext = nb;
+        p->osc_ext_cap = cap;
+    }
+    p->osc_ext[p->osc_ext_len++] = c;
+}
+
+void aer_osc_end(aer_parser *p)
+{
+    free(p->osc_ext);
+    p->osc_ext = NULL;
+    p->osc_ext_len = p->osc_ext_cap = 0;
 }
 
 void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
@@ -238,16 +270,18 @@ void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
             if (c == 0x07 || c == 0x1b) {
                 if (!p->osc_overflow) aer_do_osc(t);
                 else aer_note_unsupported(t, 'O', 0, 0, 0, 0);
+                aer_osc_end(p);
                 if (c == 0x1b) esc_enter(p); /* following '\' is a no-op ESC dispatch */
                 else p->state = PS_GROUND;
                 i++;
             } else if (c == 0x18 || c == 0x1a) {
+                aer_osc_end(p);
                 p->state = PS_GROUND;
                 i++;
             } else {
                 if (c >= 0x20 && c != 0x7f) {
                     if (p->osc_len < AER_OSC_MAX) p->osc[p->osc_len++] = c;
-                    else p->osc_overflow = true;
+                    else if (!p->osc_overflow) osc_ext_put(p, c);
                 }
                 i++;
             }

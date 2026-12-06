@@ -13,6 +13,7 @@
 #define AER_CONFIG_MAX_FILE (1u << 20)
 
 const char *const aer_choice_cursor[] = { "block", "underline", "bar", NULL };
+const char *const aer_choice_allow[] = { "allow", "deny", NULL };
 const char *const aer_choice_theme[] = { "dark", "light", NULL }; /* "system" returns with portal support */
 
 const aer_setting_def aer_settings[] = {

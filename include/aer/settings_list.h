@@ -9,6 +9,8 @@
       "TERM value", "Terminal type advertised to programs.") \
     X(SCROLLBACK_MIB, "terminal", "scrollback-mib", AER_CFG_INT, 0, 1024, NULL, "8", AER_APPLY_NEW_SESSION, \
       "Scrollback budget (MiB)", "Memory budget for history per session; 0 disables scrollback.") \
+    X(CLIPBOARD_WRITE, "terminal", "clipboard-write", AER_CFG_ENUM, 0, 0, aer_choice_allow, "allow", AER_APPLY_LIVE, \
+      "Programs may set the clipboard", "OSC 52 copy requests (e.g. from tmux or vim over SSH). Reading the clipboard is never allowed.") \
     X(CURSOR_STYLE, "terminal", "cursor-style", AER_CFG_ENUM, 0, 0, aer_choice_cursor, "block", AER_APPLY_RENDER, \
       "Cursor style", "Default cursor shape; programs may change it.") \
     X(CURSOR_BLINK, "terminal", "cursor-blink", AER_CFG_BOOL, 0, 0, NULL, "false", AER_APPLY_RENDER, \

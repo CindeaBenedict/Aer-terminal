@@ -9,6 +9,7 @@
  * special graphics, DECALN, DECSTR, mouse modes, 2026, OSC other than 0/1/2, DCS,
  * SGR 53/58 etc., ANSI modes other than 4/20, DECSLRM/left-right margins, DECXCPR. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "internal.h"
@@ -625,18 +626,64 @@ static size_t utf8_put(char *o, uint32_t cp)
     return 4;
 }
 
+static int b64_val(uint8_t c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+/* OSC 52 ; Pc ; Pd. Pd "?" (read) is refused without a reply; malformed base64 is ignored, as is
+ * an empty payload (it would clear the user's clipboard). Pc naming only the primary selection
+ * is ignored: aer offers no primary-selection source. */
+static void osc52(aer_term *t, const uint8_t *d, size_t n)
+{
+    size_t i = 0;
+    bool clip = n == 0 || d[0] == ';';
+    while (i < n && d[i] != ';') {
+        if (d[i] == 'c' || d[i] == 's' || (d[i] >= '0' && d[i] <= '7')) clip = true;
+        i++;
+    }
+    if (i >= n || !clip) { aer_note_unsupported(t, 'O', 0, 0, 0, 52); return; }
+    d += i + 1;
+    n -= i + 1;
+    if (n == 0 || (n == 1 && d[0] == '?')) { aer_note_unsupported(t, 'O', 0, 0, 0, 52); return; }
+    uint8_t *out = malloc(n / 4 * 3 + 3);
+    if (!out) return;
+    size_t o = 0;
+    uint32_t acc = 0;
+    unsigned bits = 0, pad = 0;
+    for (size_t k = 0; k < n; k++) {
+        if (d[k] == '=') { pad++; continue; }
+        int v = b64_val(d[k]);
+        if (v < 0 || pad) { free(out); aer_note_unsupported(t, 'O', 0, 0, 0, 52); return; }
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) { bits -= 8; out[o++] = (uint8_t)(acc >> bits); }
+    }
+    if (o == 0 || pad > 2) { free(out); return; }
+    free(t->clip);
+    t->clip = out;
+    t->clip_len = o;
+}
+
 void aer_do_osc(aer_term *t)
 {
     aer_parser *p = &t->p;
-    size_t i = 0, n = p->osc_len;
+    const uint8_t *osc = p->osc_ext ? p->osc_ext : p->osc;
+    size_t i = 0, n = p->osc_ext ? p->osc_ext_len : p->osc_len;
     unsigned ps = 0;
-    while (i < n && p->osc[i] >= '0' && p->osc[i] <= '9' && ps < 100000) ps = ps * 10 + (unsigned)(p->osc[i++] - '0');
-    if (i >= n || p->osc[i] != ';' || i == 0) {
+    while (i < n && osc[i] >= '0' && osc[i] <= '9' && ps < 100000) ps = ps * 10 + (unsigned)(osc[i++] - '0');
+    if (i >= n || osc[i] != ';' || i == 0) {
         aer_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
         return;
     }
     i++;
     if (ps == 1) return; /* icon name: ignored by design */
+    if (ps == 52) { osc52(t, osc + i, n - i); return; }
     if (ps != 0 && ps != 2) {
         aer_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
         return;
@@ -644,7 +691,7 @@ void aer_do_osc(aer_term *t)
     char clean[AER_TITLE_MAX + 1];
     size_t len = 0;
     while (i < n) {
-        uint32_t cp = utf8_next(p->osc, n, &i);
+        uint32_t cp = utf8_next(osc, n, &i);
         if (title_forbidden(cp)) continue;
         char enc[4];
         size_t el = utf8_put(enc, cp);

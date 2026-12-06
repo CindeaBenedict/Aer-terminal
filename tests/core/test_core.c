@@ -1048,6 +1048,75 @@ static void test_mouse_modes(void)
     aer_term_free(t);
 }
 
+/* A3: OSC 52 clipboard write: decode, refusals, heap growth beyond AER_OSC_MAX, cap, splits. */
+static void test_osc52(void)
+{
+    aer_term *t = mk(20, 5);
+    size_t n;
+    uint8_t *c;
+    feed(t, "\x1b]52;c;aGVsbG8=\x07");
+    c = aer_term_take_clipboard(t, &n);
+    CHECK(c && n == 5 && memcmp(c, "hello", 5) == 0);
+    free(c);
+    CHECK(aer_term_take_clipboard(t, &n) == NULL && n == 0); /* taken once */
+    feed(t, "\x1b]52;;aGk\x1b\\"); /* empty Pc = default selection; unpadded */
+    c = aer_term_take_clipboard(t, &n);
+    CHECK(c && n == 2 && memcmp(c, "hi", 2) == 0);
+    free(c);
+    char b[64];
+    feed(t, "\x1b]52;c;?\x07\x1b]52;p;aGk=\x07\x1b]52;c;a$b=\x07\x1b]52;c;\x07\x1b]52;c;aG=k\x07");
+    CHECK(aer_term_take_clipboard(t, &n) == NULL); /* read, primary-only, bad, empty, data after pad */
+    CHECK(resp(t, b, sizeof b) == 0);                /* a read request is never answered */
+    /* 600 KiB payload: beyond the inline buffer, fed in odd-sized pieces. */
+    size_t raw = 600u << 10, enc = (raw + 2) / 3 * 4;
+    uint8_t *src = malloc(raw);
+    char *seq = malloc(enc + 16);
+    for (size_t i = 0; i < raw; i++) src[i] = (uint8_t)(i * 7 + 3);
+    static const char al[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t k = (size_t)sprintf(seq, "\x1b]52;c;");
+    for (size_t i = 0; i < raw; i += 3) {
+        uint32_t v = (uint32_t)src[i] << 16 | (i + 1 < raw ? (uint32_t)src[i + 1] << 8 : 0) | (i + 2 < raw ? src[i + 2] : 0);
+        seq[k++] = al[v >> 18 & 63]; seq[k++] = al[v >> 12 & 63];
+        seq[k++] = i + 1 < raw ? al[v >> 6 & 63] : '=';
+        seq[k++] = i + 2 < raw ? al[v & 63] : '=';
+    }
+    seq[k++] = '\x07';
+    for (size_t off = 0; off < k;) {
+        size_t step = 1 + (off * 31) % 9001;
+        if (step > k - off) step = k - off;
+        aer_term_feed(t, (const uint8_t *)seq + off, step);
+        off += step;
+    }
+    c = aer_term_take_clipboard(t, &n);
+    CHECK(c && n == raw && memcmp(c, src, raw) == 0);
+    free(c);
+    CHECK(t->p.osc_ext == NULL); /* heap buffer released at the terminator */
+    /* Over the cap: dropped, parser recovers. Other long OSCs never use the heap. */
+    feed(t, "\x1b]52;c;");
+    char *junk = malloc(1u << 20);
+    memset(junk, 'A', 1u << 20);
+    for (int i = 0; i < 5; i++) aer_term_feed(t, (const uint8_t *)junk, 1u << 20);
+    feed(t, "\x07");
+    CHECK(aer_term_take_clipboard(t, &n) == NULL && t->p.osc_ext == NULL);
+    feed(t, "\x1b]2;");
+    aer_term_feed(t, (const uint8_t *)junk, 8192);
+    CHECK(t->p.osc_ext == NULL);
+    feed(t, "\x18" "\x1b[2J\x1b[Hok");
+    CHECK(cp(t, 0, 0) == 'o');
+    /* Cancelled mid-payload (CAN) frees the heap buffer too; a pending clip is freed by term_free. */
+    feed(t, "\x1b]52;c;");
+    aer_term_feed(t, (const uint8_t *)junk, 8192);
+    CHECK(t->p.osc_ext != NULL);
+    feed(t, "\x18");
+    CHECK(t->p.osc_ext == NULL);
+    feed(t, "\x1b]52;c;aGk=\x07\x1b]52;c;");
+    aer_term_feed(t, (const uint8_t *)junk, 8192); /* freed by aer_term_free mid-sequence */
+    free(junk);
+    free(seq);
+    free(src);
+    aer_term_free(t);
+}
+
 int main(void)
 {
     test_dec_graphics();
@@ -1077,6 +1146,7 @@ int main(void)
     test_split_exact_utf8_and_osc();
     test_hostile();
     test_mouse_modes();
+    test_osc52();
     printf("%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

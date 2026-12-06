@@ -6,6 +6,7 @@
 
 #define AER_MAX_PARAMS 32u
 #define AER_OSC_MAX 4096u
+#define AER_OSC52_MAX (4u << 20) /* OSC 52 only: base64 bytes kept on the heap (3 MiB decoded) */
 #define AER_RESP_MAX 256u
 #define AER_TITLE_MAX 256u /* bytes, excluding NUL */
 
@@ -71,6 +72,8 @@ typedef struct aer_parser {
     uint16_t osc_len;
     bool osc_overflow;
     uint8_t osc[AER_OSC_MAX];
+    uint8_t *osc_ext;          /* OSC 52 beyond AER_OSC_MAX; freed when the sequence ends */
+    size_t osc_ext_len, osc_ext_cap;
 } aer_parser;
 
 /* Record of the most recent sequence we recognised syntactically but do not implement. */
@@ -104,6 +107,8 @@ struct aer_term {
     size_t resp_head, resp_len;
     char title[AER_TITLE_MAX + 1];
     bool title_changed;
+    uint8_t *clip;   /* decoded OSC 52 payload waiting for aer_term_take_clipboard */
+    size_t clip_len;
     unsigned bell;
     aer_unsupported unsup;
     aer_marks marks;
@@ -117,6 +122,7 @@ void aer_do_execute(aer_term *t, uint8_t c);
 void aer_do_esc(aer_term *t, uint8_t inter0, uint8_t ninter, uint8_t final);
 void aer_do_csi(aer_term *t, uint8_t final);
 void aer_do_osc(aer_term *t);
+void aer_osc_end(aer_parser *p);
 void aer_reset_state(aer_term *t); /* RIS */
 void aer_note_unsupported(aer_term *t, char kind, uint8_t priv, uint8_t inter, uint8_t final, uint16_t p0);
 

@@ -29,6 +29,8 @@ void aer_term_free(aer_term *t)
     aer_grid_free(&t->grid[1]);
     aer_sb_clear(&t->sb);
     aer_marks_free(&t->marks);
+    aer_osc_end(&t->p);
+    free(t->clip);
     free(t->dirty);
     free(t->tabs);
     free(t);
@@ -75,6 +77,15 @@ const char *aer_term_title(aer_term *t, bool *changed)
     if (changed) *changed = t->title_changed;
     t->title_changed = false;
     return t->title;
+}
+
+uint8_t *aer_term_take_clipboard(aer_term *t, size_t *len)
+{
+    uint8_t *c = t->clip;
+    *len = c ? t->clip_len : 0;
+    t->clip = NULL;
+    t->clip_len = 0;
+    return c;
 }
 
 unsigned aer_term_take_bell(aer_term *t)

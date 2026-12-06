@@ -35,6 +35,7 @@ typedef union aer_cfg_value {
 
 extern const char *const aer_choice_cursor[];
 extern const char *const aer_choice_theme[];
+extern const char *const aer_choice_allow[];
 
 #include "aer/settings_list.h"
 enum aer_setting_id {

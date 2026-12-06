@@ -567,6 +567,10 @@ static void after_output(gui *g)
         g->want_draw = true;
     }
     aer_term_take_bell(t); /* visual bell: M2 */
+    size_t clen;
+    uint8_t *clip = aer_term_take_clipboard(t, &clen);
+    if (clip && aer_cfg_e(&g->cfg, AER_SET_CLIPBOARD_WRITE) == 0) aer_win_set_clipboard(g->win, (const char *)clip, clen);
+    free(clip);
 }
 
 static void arm_blink(gui *g)

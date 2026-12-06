@@ -103,6 +103,11 @@ size_t aer_term_take_response(aer_term *t, uint8_t *out, size_t cap);
  * true once after each change and then cleared. Never NULL. */
 const char *aer_term_title(aer_term *t, bool *changed);
 
+/* Clipboard write requested by OSC 52 (the newest one; earlier unclaimed requests are dropped).
+ * Returns a malloc'd buffer the caller frees and owns, or NULL if none is pending. Requests to
+ * READ the clipboard (OSC 52 "?") are never answered. The caller applies its own policy. */
+uint8_t *aer_term_take_clipboard(aer_term *t, size_t *len);
+
 /* Bell count since last call (BEL in ground state). */
 unsigned aer_term_take_bell(aer_term *t);
 
