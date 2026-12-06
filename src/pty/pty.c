@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -20,14 +21,121 @@ static const char *user_shell(void)
     return "/bin/sh";
 }
 
+/* Everything the child needs, built before fork so the child makes only async-signal-safe calls
+ * (fork may happen while other threads hold locks, e.g. the allocator's). */
+typedef struct spawn_plan {
+    char *path;        /* resolved executable for execve */
+    char **argv;       /* argv for execve (points into caller strings or arg0) */
+    char **envp;       /* environment for execve */
+    char arg0[256];    /* login-style "-shell" */
+    int max_fd;        /* close_range fallback bound */
+} spawn_plan;
+
+extern char **environ;
+
+static void plan_free(spawn_plan *sp)
+{
+    if (sp->envp) {
+        for (char **e = sp->envp; *e; e++)
+            if (strncmp(*e, "TERM=", 5) == 0 || strncmp(*e, "COLORTERM=", 10) == 0) free(*e);
+    }
+    free(sp->envp);
+    free(sp->argv);
+    free(sp->path);
+}
+
+/* Parent's environment minus TERM/COLORTERM/COLUMNS/LINES, plus TERM=term, COLORTERM=truecolor. */
+static char **build_env(const char *term)
+{
+    size_t n = 0;
+    for (char **e = environ; e && *e; e++) n++;
+    char **env = calloc(n + 3, sizeof *env);
+    if (!env) return NULL;
+    size_t k = 0;
+    for (char **e = environ; e && *e; e++) {
+        if (!strncmp(*e, "TERM=", 5) || !strncmp(*e, "COLORTERM=", 10) || !strncmp(*e, "COLUMNS=", 8) ||
+            !strncmp(*e, "LINES=", 6)) continue;
+        env[k++] = *e; /* borrowed: stays valid until exec (single-threaded use of environ) */
+    }
+    size_t tl = strlen(term);
+    char *t = malloc(5 + tl + 1);
+    char *c = strdup("COLORTERM=truecolor");
+    if (!t || !c) { free(t); free(c); free(env); return NULL; }
+    memcpy(t, "TERM=", 5);
+    memcpy(t + 5, term, tl + 1);
+    env[k++] = t;
+    env[k++] = c;
+    env[k] = NULL;
+    return env;
+}
+
+/* execvp's PATH search, done in the parent. Returns a malloc'd path (argv0 itself if it contains a
+ * slash or nothing executable was found, so exec fails in the child with status 127). */
+static char *resolve_path(const char *argv0)
+{
+    if (strchr(argv0, '/')) return strdup(argv0);
+    const char *path = getenv("PATH");
+    if (!path || !*path) path = "/usr/local/bin:/usr/bin:/bin";
+    size_t al = strlen(argv0);
+    for (const char *p = path;;) {
+        const char *q = strchr(p, ':');
+        size_t dl = q ? (size_t)(q - p) : strlen(p);
+        if (dl == 0) { p = q ? q + 1 : p + dl; if (!q) break; continue; } /* empty entry: skip (not cwd) */
+        char *cand = malloc(dl + 1 + al + 1);
+        if (!cand) return NULL;
+        memcpy(cand, p, dl);
+        cand[dl] = '/';
+        memcpy(cand + dl + 1, argv0, al + 1);
+        if (access(cand, X_OK) == 0) return cand;
+        free(cand);
+        if (!q) break;
+        p = q + 1;
+    }
+    return strdup(argv0);
+}
+
+static int plan_build(spawn_plan *sp, const char *const *argv, const char *term, const char *shell)
+{
+    memset(sp, 0, sizeof *sp);
+    sp->envp = build_env(term);
+    if (!sp->envp) return -ENOMEM;
+    if (argv && argv[0]) {
+        size_t n = 0;
+        while (argv[n]) n++;
+        sp->argv = calloc(n + 1, sizeof *sp->argv);
+        sp->path = resolve_path(argv[0]);
+        if (!sp->argv || !sp->path) { plan_free(sp); return -ENOMEM; }
+        for (size_t i = 0; i < n; i++) sp->argv[i] = (char *)argv[i];
+    } else {
+        /* Login-style argv[0] ("-zsh") so the shell reads its profile, as other terminals do. */
+        const char *base = strrchr(shell, '/');
+        base = base ? base + 1 : shell;
+        size_t n = strlen(base);
+        if (n > sizeof sp->arg0 - 2) n = sizeof sp->arg0 - 2;
+        sp->arg0[0] = '-';
+        memcpy(sp->arg0 + 1, base, n);
+        sp->arg0[n + 1] = '\0';
+        sp->argv = calloc(2, sizeof *sp->argv);
+        sp->path = strdup(shell);
+        if (!sp->argv || !sp->path) { plan_free(sp); return -ENOMEM; }
+        sp->argv[0] = sp->arg0;
+    }
+    struct rlimit rl;
+    rlim_t lim = getrlimit(RLIMIT_NOFILE, &rl) == 0 ? rl.rlim_cur : 1024;
+    sp->max_fd = lim == RLIM_INFINITY || lim > (1u << 20) ? (1 << 20) : (int)lim;
+    return 0;
+}
+
 /* Child side after fork: only async-signal-safe calls until exec. Never returns. */
-static void child_exec(const char *slave_name, const char *const *argv, const char *cwd,
-                       const char *term, const char *shell)
+static void child_exec(const char *slave_name, const spawn_plan *sp, const char *cwd)
 {
     sigset_t all;
     sigemptyset(&all);
     sigprocmask(SIG_SETMASK, &all, NULL);
-    for (int sig = 1; sig < NSIG; sig++) signal(sig, SIG_DFL); /* invalid sigs fail harmlessly */
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof dfl);
+    dfl.sa_handler = SIG_DFL;
+    for (int sig = 1; sig < NSIG; sig++) sigaction(sig, &dfl, NULL); /* invalid sigs fail harmlessly */
 
     if (setsid() < 0) _exit(127);
     int s = open(slave_name, O_RDWR | O_NOCTTY);
@@ -35,31 +143,12 @@ static void child_exec(const char *slave_name, const char *const *argv, const ch
     if (ioctl(s, TIOCSCTTY, 0) < 0) _exit(127);
     if (dup2(s, 0) < 0 || dup2(s, 1) < 0 || dup2(s, 2) < 0) _exit(127);
     if (s > 2) close(s);
-    /* Do not leak descriptors we inherited (from a launcher, IDE or test runner) to the shell. */
+    /* Do not leak descriptors we inherited (from a launcher, IDE or test runner) to the shell.
+     * Fallback for kernels without close_range: every fd up to RLIMIT_NOFILE (capped at 2^20). */
     if (close_range(3, ~0u, 0) < 0)
-        for (int fd = 3; fd < 1024; fd++) close(fd);
+        for (int fd = 3; fd < sp->max_fd; fd++) close(fd);
     if (cwd && chdir(cwd) < 0) { /* keep inherited cwd */ }
-
-    setenv("TERM", term, 1);
-    setenv("COLORTERM", "truecolor", 1);
-    unsetenv("COLUMNS");
-    unsetenv("LINES");
-
-    if (argv && argv[0]) {
-        execvp(argv[0], (char *const *)argv);
-    } else {
-        /* Login-style argv[0] ("-zsh") so the shell reads its profile, as other terminals do. */
-        const char *base = strrchr(shell, '/');
-        base = base ? base + 1 : shell;
-        char arg0[256];
-        arg0[0] = '-';
-        size_t n = strlen(base);
-        if (n > sizeof arg0 - 2) n = sizeof arg0 - 2;
-        memcpy(arg0 + 1, base, n);
-        arg0[n + 1] = '\0';
-        char *const sargv[] = { arg0, NULL };
-        execv(shell, sargv);
-    }
+    execve(sp->path, sp->argv, sp->envp);
     _exit(127);
 }
 
@@ -84,11 +173,13 @@ int aer_pty_spawn(aer_pty *p, const char *const *argv, const char *cwd, const ch
     struct winsize ws = { .ws_row = rows, .ws_col = cols };
     if (ioctl(m, TIOCSWINSZ, &ws) < 0) { err = -errno; close(m); goto fail; }
 
-    /* Resolve the shell before fork: getpwuid is not async-signal-safe. */
-    const char *shell = user_shell();
+    /* Resolve the shell, PATH and environment before fork (see spawn_plan). */
+    spawn_plan sp;
+    if ((err = plan_build(&sp, argv, term, user_shell())) < 0) { close(m); goto fail; }
     pid_t pid = fork();
-    if (pid < 0) { err = -errno; close(m); goto fail; }
-    if (pid == 0) child_exec(name, argv, cwd, term, shell);
+    if (pid < 0) { err = -errno; plan_free(&sp); close(m); goto fail; }
+    if (pid == 0) child_exec(name, &sp, cwd);
+    plan_free(&sp);
 
     int fl = fcntl(m, F_GETFL);
     if (fl < 0 || fcntl(m, F_SETFL, fl | O_NONBLOCK) < 0) {

@@ -127,6 +127,65 @@ static void test_bad_exec(void)
 
 #include "pty_hostile.inc"
 
+/* A2/F9: the child makes no allocator calls after fork, so spawning while another thread
+ * constantly holds malloc's locks must never deadlock. Each spawn must finish within 2 s. */
+static volatile int churn_stop;
+static void *churn(void *arg)
+{
+    (void)arg;
+    while (!churn_stop) {
+        void *v[64];
+        for (int i = 0; i < 64; i++) v[i] = malloc((size_t)(16 + i * 97));
+        for (int i = 0; i < 64; i++) free(v[i]);
+    }
+    return NULL;
+}
+
+static void test_spawn_with_threads(void)
+{
+    pthread_t th[2];
+    churn_stop = 0;
+    for (int i = 0; i < 2; i++) CHECK(pthread_create(&th[i], NULL, churn, NULL) == 0);
+    int ok = 0;
+    for (int i = 0; i < 150; i++) {
+        aer_pty p;
+        const char *argv[] = { "true", NULL }; /* PATH lookup, done in the parent */
+        if (aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) != 0) { CHECK(0); break; }
+        char out[64];
+        run(&p, out, sizeof out, 2000);
+        if (p.pid == -1 && WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 0) ok++;
+        aer_pty_close(&p);
+    }
+    churn_stop = 1;
+    for (int i = 0; i < 2; i++) pthread_join(th[i], NULL);
+    CHECK(ok == 150);
+}
+
+/* PATH resolution in the parent: found, not found (127), and slash paths used as given. */
+static void test_path_resolution(void)
+{
+    aer_pty p;
+    char out[128];
+    const char *a1[] = { "sh", "-c", "exit 5", NULL };
+    CHECK(aer_pty_spawn(&p, a1, NULL, NULL, 80, 24) == 0);
+    run(&p, out, sizeof out, 2000);
+    CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 5);
+    aer_pty_close(&p);
+    const char *a2[] = { "aer-no-such-command-xyz", NULL };
+    CHECK(aer_pty_spawn(&p, a2, NULL, NULL, 80, 24) == 0);
+    run(&p, out, sizeof out, 2000);
+    CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 127);
+    aer_pty_close(&p);
+    char *old = getenv("PATH") ? strdup(getenv("PATH")) : NULL;
+    setenv("PATH", "::/nonexistent::/bin:/usr/bin", 1); /* empty entries are not cwd */
+    const char *a3[] = { "sh", "-c", "exit 6", NULL };
+    CHECK(aer_pty_spawn(&p, a3, NULL, NULL, 80, 24) == 0);
+    run(&p, out, sizeof out, 2000);
+    CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 6);
+    aer_pty_close(&p);
+    if (old) { setenv("PATH", old, 1); free(old); }
+}
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -138,6 +197,8 @@ int main(void)
     test_hangup_on_close();
     test_bad_exec();
     test_pty_hostile();
+    test_spawn_with_threads();
+    test_path_resolution();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("pty: all tests passed");
     return 0;
