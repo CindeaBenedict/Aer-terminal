@@ -236,3 +236,25 @@ compositor answers: configure arrives 4.7–17 ms after main). Wall-clock launch
 Next startup candidates: (a) reserve the buffer's pages during the compositor wait from a
 cached last device size (saves the remaining ~2.5 ms populate); (b) launch → main (dynamic
 loading) not yet measured separately.
+
+## Measurement fix (2026-12-06) — command startup harness overhead
+`tools/bench/startup.sh` timestamps with `date +%s%N` before launch and runs `date` inside the
+terminal; spawning `/bin/true` between two zsh `date` calls alone measures 5.9 ms. New tools:
+`tools/bench/src/launch_ns.c` (CLOCK_REALTIME immediately before execve) and `stamp_ns.c`
+(static; the command run inside the terminal). Floor without a terminal: 0.36–0.50 ms.
+aer (e9fd553, clang Release, P-cores): launch → command start **median 2.97 ms (2.82–3.25,
+n = 15)**; launch → first frame sent median 19.8 ms, best 10.6 ms (compositor-bound).
+kitty 0.45.0, same harness: **median 738 ms** (688–975, n = 10). Raw:
+`docs/benchmarks/v2/command-startup-{aer,kitty}.txt`. The 11.6 ms "command startup" baseline
+was mostly harness overhead.
+
+## E13 — open bold/italic faces lazily — ACCEPTED
+Per-mapping idle PSS audit (`docs/benchmarks/v2/pss-audit-e9fd553.txt`, total 5.2 MiB): shm
+window buffer 1.9 MiB (shared with the compositor), heap + anon 1.6 MiB, font files 0.76 MiB of
+which bold/bold-italic/italic 0.65 MiB although only regular text was shown. Change: regular
+face opens at startup; the resolved bold/italic/bold-italic descriptors open on the first glyph
+miss in that style (`open_style`), falling back to synthesis from regular as before; no
+fontconfig work moves to first use. Verified: bold, italic, bold-italic render (ASan run,
+screenshot), 12/12 suites. Idle PSS, 6 interleaved rounds
+(`docs/benchmarks/v2/pss-e13-lazy-styles.txt`): **5 212 → 4 545 kB median (−667 kB, −12.8 %)**.
+Cost: the first bold glyph pays one FT_New_Face (sub-millisecond, once).

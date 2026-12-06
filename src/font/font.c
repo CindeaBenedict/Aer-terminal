@@ -49,6 +49,7 @@ struct aer_font {
     FT_Library lib;
     double px;
     face styles[4];          /* regular, bold, italic, bold-italic */
+    bool style_open[4];      /* styles 1-3 open lazily on first use (idle PSS: E13) */
     FcPattern *pattern;      /* for fallback search */
     FcFontSet *fallback_set; /* lazily sorted */
     int fallback_next;       /* next index in fallback_set to try opening */
@@ -152,21 +153,29 @@ static bool fmatch_eq(const fmatch *a, const fmatch *b)
     return true;
 }
 
-/* Open the resolved faces. Missing bold/italic faces are synthesized from regular. */
+/* Open a resolved bold/italic face on first use. Missing faces are synthesized from regular.
+ * Text that never uses a style never maps its font file. */
+static void open_style(aer_font *f, int i)
+{
+    if (f->style_open[i]) return;
+    f->style_open[i] = true;
+    const fdesc *d = &f->used.st[i];
+    face fc = { 0 };
+    if (d->ok && open_face(f, d->path, d->index, &fc)) {
+        fc.synth_bold = d->synth_bold;
+        fc.synth_italic = d->synth_italic;
+        f->styles[i] = fc;
+    } else {
+        f->styles[i] = (face){ NULL, i & 1, i >= 2 };
+    }
+}
+
+/* Open the regular face now; the other styles are recorded for open_style. */
 static bool load_all(aer_font *f, const fmatch *m)
 {
     if (!m->st[0].ok || !open_face(f, m->st[0].path, m->st[0].index, &f->styles[0])) return false;
-    for (int i = 1; i < 4; i++) {
-        const fdesc *d = &m->st[i];
-        face fc = { 0 };
-        if (d->ok && open_face(f, d->path, d->index, &fc)) {
-            fc.synth_bold = d->synth_bold;
-            fc.synth_italic = d->synth_italic;
-            f->styles[i] = fc;
-        } else {
-            f->styles[i] = (face){ NULL, i & 1, i >= 2 };
-        }
-    }
+    f->style_open[0] = true;
+    for (int i = 1; i < 4; i++) { f->styles[i] = (face){ NULL, i & 1, i >= 2 }; f->style_open[i] = false; }
     f->used = *m;
     return true;
 }
@@ -528,6 +537,7 @@ static face *face_for(aer_font *f, uint32_t cp, unsigned style, face *tmp)
         FT_Face e = emoji_face(f);
         if (e && FT_Get_Char_Index(e, cp)) { *tmp = (face){ e, false, false }; return tmp; }
     }
+    open_style(f, (int)(style & 3));
     face *st = &f->styles[style & 3];
     if (st->ft && FT_Get_Char_Index(st->ft, cp)) return st;
     FT_Face ft = FT_Get_Char_Index(f->styles[0].ft, cp) ? f->styles[0].ft : NULL;

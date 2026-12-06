@@ -1,0 +1,16 @@
+# launch (before execve) -> command start inside aer (stamp_ns), us; and -> first frame sent; taskset -c 0-5; aer e9fd553 clang Release
+cmd_us 2818 ff_us 23817
+cmd_us 3006 ff_us 24386
+cmd_us 2976 ff_us 19814
+cmd_us 2824 ff_us 11619
+cmd_us 2907 ff_us 11857
+cmd_us 2980 ff_us 13753
+cmd_us 2939 ff_us 27455
+cmd_us 3001 ff_us 27517
+cmd_us 2963 ff_us 20094
+cmd_us 2861 ff_us 16219
+cmd_us 2970 ff_us 20315
+cmd_us 3254 ff_us 15762
+cmd_us 2856 ff_us 10555
+cmd_us 3062 ff_us 19847
+cmd_us 3051 ff_us 16145

@@ -1,0 +1,11 @@
+# launch (before execve) -> command start inside kitty (stamp_ns), us; taskset -c 0-5; kitty 0.45.0 created by Kovid Goyal
+cmd_us 975425
+cmd_us 688280
+cmd_us 716691
+cmd_us 849253
+cmd_us 749922
+cmd_us 781665
+cmd_us 725655
+cmd_us 737639
+cmd_us 757756
+cmd_us 719171
