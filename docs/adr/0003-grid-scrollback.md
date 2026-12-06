@@ -54,3 +54,29 @@ and OSC 8 hyperlinks will live in per-row ranges; OSC 133 prompt state in row fl
 metadata to be added with OSC 133). Verification: accessor-only step first (byte-identical
 behaviour), then the layout change with colour/mark bit-bleed tests, existing differential tests,
 fuzzing and pixel-identical render checksums.
+
+## Amendment (owner-approved 2026-12-06): compact plain-text history lines
+**Decision.** History lines get two storage kinds in the same byte-budgeted arena (the arena becomes a
+byte arena):
+- **Compact:** the trimmed row has one style (identical fg, bg and attrs in every cell), no mark
+  ids, no WIDE or WIDE_SPACER flags, and only code points 0x20–0x7e (or 0 in the blank interior). It
+  is stored as 1 byte per cell plus the style once (in the index entry or a 12-byte header).
+- **Full:** anything else, stored as 12-byte cells as before.
+The WRAPPED flag on the last cell is a per-line bit, so it never forces the full kind. Readers
+never get a pointer into the arena: `aer_term_history_row` (public) and `aer_sb_line` (internal)
+become copy-out decoders into a caller buffer. Reflow, search, selection and the scrollback view
+decode each line they read. Decoding must reproduce byte-identical cells to what a full-cell push
+would have stored.
+
+**Rationale (measured, EXPERIMENTS probes P1–P6).** About 45 % of ascii processing time is the
+history push. Throughput is bound by history write traffic: a 1 MiB budget gives +9 %, a 64 MiB
+budget −40 %. A 44-character plain line writes ~44 B instead of 528 B. Retention per MiB for plain
+text rises up to ~12×. The amendment of 2026-12-06 above set this re-open criterion ("profiles stay
+dominated by cell bytes"); it is met. This is not run-length encoding: decoding is linear and
+branch-light, so repeated reads by reflow and search stay cheap.
+
+**Acceptance.**
+- A differential test: the same input pushed through the compact path and through a forced
+  full-cell path decodes to identical cells, cursor, wrap state and history line count.
+- Fuzzing; reflow, search and model tests unchanged in intent.
+- A pinned A/B: ≥ 5 % on the target workload and no regression elsewhere; a retention test.
