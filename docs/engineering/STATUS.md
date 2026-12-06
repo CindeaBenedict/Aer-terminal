@@ -110,7 +110,7 @@
   - Tests: test_osc7 (positive, 8 negatives, overlong). fuzz_term 60 s, 469k runs, clean. Live check: a new tab opened in `/usr/share` reported by OSC 7.
 - **OSC 133 deferred:** prompt marks need row-level metadata in the grid (a column-0 cell flag is overwritten by the prompt text). This is scoped as a core task for nt-terminal.
 - **Next:**
-  1. Pane resize keys and divider drag, plus balance.
+  1. Divider drag with the mouse. Keyboard resize (alt+shift+arrows, 5% steps, clamped 5–95%) and balance (ctrl+shift+b) are done, with screenshot `shots/resize-balance.png`.
   3. A5 frame: profile dropdown, menu, settings button, tab rename/reorder, context menus.
 
 ## Phase A2 (stability fixes) — DONE 2026-12-06

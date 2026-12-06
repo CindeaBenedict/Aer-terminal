@@ -1259,6 +1259,16 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
         return;
     }
     case AER_SET_KEY_ZOOM: aer_layout_toggle_zoom(&t->lay); place_tab(g); return;
+    case AER_SET_KEY_RESIZE_LEFT:
+    case AER_SET_KEY_RESIZE_RIGHT:
+    case AER_SET_KEY_RESIZE_UP:
+    case AER_SET_KEY_RESIZE_DOWN: {
+        static const enum aer_dir dirs[] = { AER_DIR_LEFT, AER_DIR_RIGHT, AER_DIR_UP, AER_DIR_DOWN };
+        int a = aer_keymap_lookup(&g->keymap, ks, mods) - AER_SET_KEY_RESIZE_LEFT;
+        if (t->lay.zoomed < 0 && aer_layout_resize(&t->lay, dirs[a], 0.05f)) place_tab(g);
+        return;
+    }
+    case AER_SET_KEY_BALANCE: aer_layout_balance(&t->lay); place_tab(g); return;
     default: break;
     }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }

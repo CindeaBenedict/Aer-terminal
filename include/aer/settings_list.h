@@ -66,5 +66,15 @@
     X(KEY_FOCUS_DOWN, "keybindings", "focus-down", AER_CFG_KEYS, 0, 256, NULL, "alt+Down", AER_APPLY_LIVE, \
       "Focus down", "Move focus to the pane below.") \
     X(KEY_ZOOM, "keybindings", "zoom-pane", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+z", AER_APPLY_LIVE, \
-      "Zoom pane", "Show the focused pane alone, or restore the split.")
+      "Zoom pane", "Show the focused pane alone, or restore the split.") \
+    X(KEY_RESIZE_LEFT, "keybindings", "resize-left", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+Left", AER_APPLY_LIVE, \
+      "Move divider left", "Move the nearest vertical divider of the focused pane to the left.") \
+    X(KEY_RESIZE_RIGHT, "keybindings", "resize-right", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+Right", AER_APPLY_LIVE, \
+      "Move divider right", "Move the nearest vertical divider of the focused pane to the right.") \
+    X(KEY_RESIZE_UP, "keybindings", "resize-up", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+Up", AER_APPLY_LIVE, \
+      "Move divider up", "Move the nearest horizontal divider of the focused pane up.") \
+    X(KEY_RESIZE_DOWN, "keybindings", "resize-down", AER_CFG_KEYS, 0, 256, NULL, "alt+shift+Down", AER_APPLY_LIVE, \
+      "Move divider down", "Move the nearest horizontal divider of the focused pane down.") \
+    X(KEY_BALANCE, "keybindings", "balance-panes", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+b", AER_APPLY_LIVE, \
+      "Balance panes", "Give every pane of the tab an equal share.")
 #endif
