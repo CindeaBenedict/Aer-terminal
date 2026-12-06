@@ -21,3 +21,36 @@ Per-line heap allocations were replaced by one circular cell arena plus one inde
 sized from the byte budget at the first push (E6 in docs/performance/EXPERIMENTS.md). Same
 byte-budget semantics, now exact including allocator overhead; retention is capped at B/256
 lines. Invariants: docs/verification/RESOURCE_MODEL.md.
+
+## Amendment (owner-approved 2026-12-06): 12-byte cell, private layout
+**Decision.** `aer_cell` becomes three `uint32_t` words (`_Static_assert(sizeof(aer_cell) == 12)`),
+built and read only through static inline accessors (`aer_cell_cp/flags/attrs/fg/bg/mark_id`
+in `include/aer/term.h`; constructors in `src/core/internal.h`). The field layout is private:
+plugins, the session daemon and remote clients must use the accessors, and any serialisation
+defines its own wire format (cells are never dumped raw). Layout, shifts and masks only (no C
+bitfields: implementation-defined layout):
+- w0: bits 0–20 code point (0 = empty) · 21 WIDE · 22 WIDE_SPACER · 23 WRAPPED · 24–31 attrs.
+- w1: bits 0–25 fg colour (unchanged `AER_COLOR_*` encoding, kind ≤ 2) · 26–31 mark id bits 0–5.
+- w2: bits 0–25 bg colour · 26–31 mark id bits 6–11.
+An all-default blank cell stays all-zero bytes (memset fast paths and word-OR trim stay valid).
+
+**Rationale.** 25 % fewer bytes per cell for grid writes, row clears, scrollback copies, reflow
+and render reads; 1.33× history lines per MiB of scrollback budget. Precedent for this shape:
+foot's 12-byte cell with 24-bit inline colours and per-row side data (design studied only, no
+code used). Expected throughput gain is uncertain: E15 showed L1/L2-resident row clears are not
+bandwidth-bound; acceptance per change is the ≥ 5 % paired-CI rule or "no regression" plus the
+retention gain.
+
+**Rejected for now** (re-open if profiles stay dominated by cell bytes after this change, or if
+history retention per MiB becomes a user problem):
+- 8-byte cell with an interned style id. Ids stored in byte-budgeted history must stay valid until
+  eviction; truecolor half-block output exhausts a 16-bit table within hundreds of lines; per-page
+  refcounted tables (Ghostty's approach) need id remapping on every scrollback push.
+- Run-length-encoded scrollback: reflow and search read history rows repeatedly.
+
+**Consequences.** Only bit 23 of w0 may be freed later (when WRAPPED moves to row metadata); new
+per-cell features need row side data or a format change. Underline styles/colours (SGR 4:x, 58)
+and OSC 8 hyperlinks will live in per-row ranges; OSC 133 prompt state in row flags (row
+metadata to be added with OSC 133). Verification: accessor-only step first (byte-identical
+behaviour), then the layout change with colour/mark bit-bleed tests, existing differential tests,
+fuzzing and pixel-identical render checksums.
