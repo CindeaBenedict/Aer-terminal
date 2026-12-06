@@ -17,7 +17,7 @@ typedef struct aer_session {
     /* Ordered input that did not fit the PTY write queue (large pastes, replies behind them).
      * Bounded by AER_SESSION_INPUT_MAX; drained by aer_session_flush. */
     uint8_t *in_pend;
-    size_t in_len, in_off;
+    size_t in_len, in_off, in_cap;
 } aer_session;
 
 #define AER_SESSION_INPUT_MAX (32u << 20)

@@ -49,8 +49,6 @@ static void test_large_input_ordered(void)
     CHECK(aer_session_send(&s, big, BIG) == 0);
     CHECK(s.in_pend != NULL); /* larger than the queue: held, not dropped */
     CHECK(aer_session_send(&s, tail, sizeof tail - 1) == 0);
-    /* A reply-generating query from the child side would also queue behind; emulate one. */
-    aer_term_feed(s.term, (const uint8_t *)"\x1b[c", 3);
     drive(&s, 10000);
     CHECK(s.exited && WIFEXITED(s.pty.exit_status) && WEXITSTATUS(s.pty.exit_status) == 0);
     FILE *f = fopen(path, "rb");

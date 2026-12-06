@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -183,6 +184,38 @@ static void test_path_resolution(void)
     run(&p, out, sizeof out, 2000);
     CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 6);
     aer_pty_close(&p);
+    /* A bare name not on PATH must not run ./name from the cwd (review M1); a directory on
+     * PATH with the command's name is skipped (L1). */
+    char dir[] = "/tmp/aer-pathtest-XXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    char exe[256], sub[256];
+    snprintf(exe, sizeof exe, "%s/aer-cwd-probe", dir);
+    FILE *f = fopen(exe, "w");
+    CHECK(f != NULL);
+    if (f) { fputs("#!/bin/sh\nexit 42\n", f); fclose(f); }
+    chmod(exe, 0700);
+    snprintf(sub, sizeof sub, "%s/bin", dir);
+    mkdir(sub, 0700);
+    char subdir_cmd[300];
+    snprintf(subdir_cmd, sizeof subdir_cmd, "%s/sh", sub);
+    mkdir(subdir_cmd, 0700); /* a directory named "sh" earlier on PATH */
+    char path[512];
+    snprintf(path, sizeof path, "%s:/bin:/usr/bin", sub);
+    setenv("PATH", path, 1);
+    const char *a4[] = { "aer-cwd-probe", NULL };
+    CHECK(aer_pty_spawn(&p, a4, dir, NULL, 80, 24) == 0);
+    run(&p, out, sizeof out, 2000);
+    CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 127);
+    aer_pty_close(&p);
+    const char *a5[] = { "sh", "-c", "exit 7", NULL };
+    CHECK(aer_pty_spawn(&p, a5, NULL, NULL, 80, 24) == 0);
+    run(&p, out, sizeof out, 2000);
+    CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 7);
+    aer_pty_close(&p);
+    rmdir(subdir_cmd);
+    rmdir(sub);
+    unlink(exe);
+    rmdir(dir);
     if (old) { setenv("PATH", old, 1); free(old); }
 }
 

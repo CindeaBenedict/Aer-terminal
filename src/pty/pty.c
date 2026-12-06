@@ -1,6 +1,7 @@
 #include "aer/pty.h"
 
 #include <errno.h>
+#include <stdbool.h>
 #include <fcntl.h>
 #include <pwd.h>
 #include <signal.h>
@@ -8,6 +9,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -69,8 +71,15 @@ static char **build_env(const char *term)
     return env;
 }
 
-/* execvp's PATH search, done in the parent. Returns a malloc'd path (argv0 itself if it contains a
- * slash or nothing executable was found, so exec fails in the child with status 127). */
+static bool is_exec_file(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISREG(st.st_mode) && access(p, X_OK) == 0;
+}
+
+/* execvp's PATH search, done in the parent. Returns a malloc'd path: argv0 itself if it contains
+ * a slash; else the first regular executable file on PATH; else "" (the child then exits 127
+ * without exec: a bare name must never resolve against the working directory). */
 static char *resolve_path(const char *argv0)
 {
     if (strchr(argv0, '/')) return strdup(argv0);
@@ -86,12 +95,12 @@ static char *resolve_path(const char *argv0)
         memcpy(cand, p, dl);
         cand[dl] = '/';
         memcpy(cand + dl + 1, argv0, al + 1);
-        if (access(cand, X_OK) == 0) return cand;
+        if (is_exec_file(cand)) return cand;
         free(cand);
         if (!q) break;
         p = q + 1;
     }
-    return strdup(argv0);
+    return strdup("");
 }
 
 static int plan_build(spawn_plan *sp, const char *const *argv, const char *term, const char *shell)
@@ -129,13 +138,14 @@ static int plan_build(spawn_plan *sp, const char *const *argv, const char *term,
 /* Child side after fork: only async-signal-safe calls until exec. Never returns. */
 static void child_exec(const char *slave_name, const spawn_plan *sp, const char *cwd)
 {
-    sigset_t all;
-    sigemptyset(&all);
-    sigprocmask(SIG_SETMASK, &all, NULL);
+    /* Default dispositions first, then unblock: no parent handler can run in the child. */
     struct sigaction dfl;
     memset(&dfl, 0, sizeof dfl);
     dfl.sa_handler = SIG_DFL;
     for (int sig = 1; sig < NSIG; sig++) sigaction(sig, &dfl, NULL); /* invalid sigs fail harmlessly */
+    sigset_t all;
+    sigemptyset(&all);
+    sigprocmask(SIG_SETMASK, &all, NULL);
 
     if (setsid() < 0) _exit(127);
     int s = open(slave_name, O_RDWR | O_NOCTTY);
@@ -148,7 +158,9 @@ static void child_exec(const char *slave_name, const spawn_plan *sp, const char 
     if (close_range(3, ~0u, 0) < 0)
         for (int fd = 3; fd < sp->max_fd; fd++) close(fd);
     if (cwd && chdir(cwd) < 0) { /* keep inherited cwd */ }
-    execve(sp->path, sp->argv, sp->envp);
+    /* Not found on PATH: exit 127 like a shell. No /bin/sh retry for shebang-less scripts
+     * (execvp's ENOEXEC fallback); such scripts need an interpreter or a #! line. */
+    if (sp->path[0]) execve(sp->path, sp->argv, sp->envp);
     _exit(127);
 }
 

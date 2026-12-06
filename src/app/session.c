@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 
 int aer_session_start(aer_session *s, const char *const *argv, const char *cwd, uint16_t cols,
@@ -58,7 +59,7 @@ static void feed_input(aer_session *s)
         if (aer_pty_write(&s->pty, s->in_pend + s->in_off, n) < 0) break;
         s->in_off += n;
     }
-    if (s->in_off == s->in_len) { free(s->in_pend); s->in_pend = NULL; s->in_len = s->in_off = 0; }
+    if (s->in_off == s->in_len) { free(s->in_pend); s->in_pend = NULL; s->in_len = s->in_off = s->in_cap = 0; }
 }
 
 int aer_session_send(aer_session *s, const void *b, size_t n)
@@ -66,16 +67,25 @@ int aer_session_send(aer_session *s, const void *b, size_t n)
     if (!n) return 0;
     if (s->eof || s->pty.master < 0) return -1;
     if (!s->in_pend && aer_pty_write(&s->pty, b, n) == 0) return 0;
-    if (s->in_off) { /* compact */
-        memmove(s->in_pend, s->in_pend + s->in_off, s->in_len - s->in_off);
-        s->in_len -= s->in_off;
-        s->in_off = 0;
+    if (n > AER_SESSION_INPUT_MAX - (s->in_len - s->in_off)) return -1;
+    if (n > s->in_cap - s->in_len) {
+        /* Compact only when it frees enough room or half the buffer is consumed, then grow
+         * geometrically: amortised O(1) per byte even for keys typed behind a large paste. */
+        if (s->in_off && (s->in_off >= s->in_cap / 2 || n <= s->in_cap - (s->in_len - s->in_off))) {
+            memmove(s->in_pend, s->in_pend + s->in_off, s->in_len - s->in_off);
+            s->in_len -= s->in_off;
+            s->in_off = 0;
+        }
+        if (n > s->in_cap - s->in_len) {
+            size_t need = s->in_len + n, cap = s->in_cap ? s->in_cap : 4096;
+            while (cap < need) cap = cap > SIZE_MAX / 2 ? need : cap * 2;
+            uint8_t *nb = realloc(s->in_pend, cap);
+            if (!nb) return -1;
+            s->in_pend = nb;
+            s->in_cap = cap;
+        }
     }
-    if (n > AER_SESSION_INPUT_MAX - s->in_len) return -1;
-    uint8_t *nb = realloc(s->in_pend, s->in_len + n);
-    if (!nb) return -1;
-    memcpy(nb + s->in_len, b, n);
-    s->in_pend = nb;
+    memcpy(s->in_pend + s->in_len, b, n);
     s->in_len += n;
     feed_input(s);
     return 0;
@@ -91,7 +101,7 @@ void aer_session_stop(aer_session *s)
 {
     free(s->in_pend);
     s->in_pend = NULL;
-    s->in_len = s->in_off = 0;
+    s->in_len = s->in_off = s->in_cap = 0;
     aer_pty_close(&s->pty);
     aer_term_free(s->term);
     s->term = NULL;
