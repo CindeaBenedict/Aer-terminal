@@ -1,9 +1,9 @@
-#include "aer/theme.h"
+#include "air/theme.h"
 
 #include <math.h>
 #include <string.h>
 
-/* aer palettes, derived from the brand assets (logos/): graphite (icon body #383943), silver
+/* air palettes, derived from the brand assets (logos/): graphite (icon body #383943), silver
  * (glyph #a5a9b3..#c7cad2), frosted white, and Swiss red (wordmark dot #da0f13/#e1161a), which
  * is used sparingly as the accent. Original (not copied from any published theme). Tuned so every
  * ANSI foreground except black/bright-black meets WCAG AA (4.5:1) against the background;
@@ -17,7 +17,7 @@ static const uint32_t light16[16] = {
     0x6f727b, 0xa8121a, 0x276b1d, 0x6e4d00, 0x1d4ba3, 0x6d2b98, 0x0a5f67, 0x3f424a,
 };
 
-static void fill_cube(aer_palette *p)
+static void fill_cube(air_palette *p)
 {
     static const uint8_t lv[6] = { 0, 95, 135, 175, 215, 255 };
     for (int i = 0; i < 216; i++)
@@ -28,11 +28,11 @@ static void fill_cube(aer_palette *p)
     }
 }
 
-void aer_palette_init(aer_palette *p, enum aer_theme_id id)
+void air_palette_init(air_palette *p, enum air_theme_id id)
 {
     memset(p, 0, sizeof *p);
     fill_cube(p);
-    if (id == AER_THEME_LIGHT) {
+    if (id == AIR_THEME_LIGHT) {
         memcpy(p->ansi, light16, sizeof light16);
         /* frosted white surfaces, graphite ink, Swiss red accent */
         p->bg = 0xf7f8fa; p->fg = 0x1b1c21; p->cursor = 0x1b1c21; p->cursor_text = 0xf7f8fa;
@@ -62,7 +62,7 @@ static double luminance(uint32_t rgb)
     return 0.2126 * lin(rgb >> 16 & 0xff) + 0.7152 * lin(rgb >> 8 & 0xff) + 0.0722 * lin(rgb & 0xff);
 }
 
-double aer_contrast(uint32_t a, uint32_t b)
+double air_contrast(uint32_t a, uint32_t b)
 {
     double la = luminance(a), lb = luminance(b);
     return la > lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """In-window output throughput: time for `cat W` to drain inside each terminal, measured by the
 child shell (wall clock around cat; the terminal must consume the PTY for cat to finish).
-Usage: python3 -I tools/bench/drain.py OUT.json AER_BIN WORKLOAD... [--runs N] [--terms aer,kitty]
+Usage: python3 -I tools/bench/drain.py OUT.json AIR_BIN WORKLOAD... [--runs N] [--terms air,kitty]
 
 Matched settings: 100x30 cells, font family "monospace" at 11 pt, scrollback ~ 8 MiB
-(kitty: scrollback_lines 10000; aer: 8 MiB byte budget), no user config for kitty (--config NONE).
+(kitty: scrollback_lines 10000; air: 8 MiB byte budget), no user config for kitty (--config NONE).
 Rounds interleave terminals in random order. A cat drain time is a lower bound on processing;
 terminals that coalesce rendering (all tested ones do) may render fewer intermediate frames."""
 import json
@@ -17,19 +17,19 @@ import tempfile
 import time
 
 args = sys.argv[1:]
-runs, terms = 10, ["aer", "kitty"]
+runs, terms = 10, ["air", "kitty"]
 if "--runs" in args:
     i = args.index("--runs"); runs = int(args[i + 1]); del args[i:i + 2]
 if "--terms" in args:
     i = args.index("--terms"); terms = args[i + 1].split(","); del args[i:i + 2]
-out, aer, workloads = args[0], args[1], args[2:]
+out, air, workloads = args[0], args[1], args[2:]
 rng = random.Random(11)
 
 
 def argv(term, script):
     cmd = ["sh", "-c", script]
-    if term == "aer":
-        return [aer, "-e", *cmd]
+    if term == "air":
+        return [air, "-e", *cmd]
     if term == "kitty":
         return ["kitty", "--config", "NONE", "-o", "font_family=monospace", "-o", "font_size=11",
                 "-o", "initial_window_width=100c", "-o", "initial_window_height=30c",

@@ -1,5 +1,5 @@
 /* PTY lifecycle tests: output, exit status, resize, write path, fd hygiene, hangup. */
-#include "aer/pty.h"
+#include "air/pty.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -17,99 +17,99 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 /* Collect output until EOF or timeout; then reap (blocking, bounded). */
-static size_t run(aer_pty *p, char *out, size_t cap, int timeout_ms)
+static size_t run(air_pty *p, char *out, size_t cap, int timeout_ms)
 {
     size_t len = 0;
     struct pollfd pfd = { .fd = p->master, .events = POLLIN };
     for (;;) {
-        if (aer_pty_pending(p)) aer_pty_flush(p);
-        pfd.events = (short)(POLLIN | (aer_pty_pending(p) ? POLLOUT : 0));
+        if (air_pty_pending(p)) air_pty_flush(p);
+        pfd.events = (short)(POLLIN | (air_pty_pending(p) ? POLLOUT : 0));
         int r = poll(&pfd, 1, timeout_ms);
         if (r <= 0) break;
         if (!(pfd.revents & (POLLIN | POLLHUP | POLLERR))) continue;
-        ssize_t n = aer_pty_read(p, (uint8_t *)out + len, cap - 1 - len);
+        ssize_t n = air_pty_read(p, (uint8_t *)out + len, cap - 1 - len);
         if (n < 0) break;
         len += (size_t)n;
         if (len >= cap - 1) break;
     }
     out[len] = '\0';
-    for (int i = 0; i < 200 && aer_pty_reap(p) == 0; i++) usleep(10000);
+    for (int i = 0; i < 200 && air_pty_reap(p) == 0; i++) usleep(10000);
     return len;
 }
 
 static void test_output_and_status(void)
 {
-    aer_pty p;
+    air_pty p;
     const char *argv[] = { "/bin/sh", "-c", "printf 'hello'; exit 7", NULL };
-    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
     char out[256];
     run(&p, out, sizeof out, 2000);
     CHECK(strstr(out, "hello") != NULL);
     CHECK(p.pid == -1 && WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 7);
-    aer_pty_close(&p);
+    air_pty_close(&p);
 }
 
 static void test_env_and_size(void)
 {
-    aer_pty p;
+    air_pty p;
     const char *argv[] = { "/bin/sh", "-c", "echo \"$TERM $COLORTERM\"; stty size", NULL };
-    CHECK(aer_pty_spawn(&p, argv, NULL, "xterm-256color", 132, 43) == 0);
+    CHECK(air_pty_spawn(&p, argv, NULL, "xterm-256color", 132, 43) == 0);
     char out[512];
     run(&p, out, sizeof out, 2000);
     CHECK(strstr(out, "xterm-256color truecolor") != NULL);
     CHECK(strstr(out, "43 132") != NULL);
-    aer_pty_close(&p);
+    air_pty_close(&p);
 }
 
 static void test_resize(void)
 {
-    aer_pty p;
+    air_pty p;
     const char *argv[] = { "/bin/sh", "-c", "read x; stty size", NULL };
-    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
-    CHECK(aer_pty_resize(&p, 100, 30, 0, 0) == 0);
-    CHECK(aer_pty_write(&p, (const uint8_t *)"go\n", 3) == 0);
+    CHECK(air_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_resize(&p, 100, 30, 0, 0) == 0);
+    CHECK(air_pty_write(&p, (const uint8_t *)"go\n", 3) == 0);
     char out[512];
     run(&p, out, sizeof out, 2000);
     CHECK(strstr(out, "30 100") != NULL);
-    aer_pty_close(&p);
+    air_pty_close(&p);
 }
 
 static void test_write_roundtrip_large(void)
 {
     /* 200 KiB through cat in raw mode: exercises EAGAIN and the queue wrap. */
-    aer_pty p;
+    air_pty p;
     const char *argv[] = { "/bin/sh", "-c", "stty raw -echo; head -c 204800 | wc -c", NULL };
-    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
     usleep(100000); /* let stty apply before data arrives */
     static uint8_t data[204800];
     memset(data, 'a', sizeof data);
-    CHECK(aer_pty_write(&p, data, sizeof data) == 0);
-    CHECK(aer_pty_write(&p, data, sizeof data) == -1 || aer_pty_pending(&p) <= AER_PTY_WQ_CAP);
+    CHECK(air_pty_write(&p, data, sizeof data) == 0);
+    CHECK(air_pty_write(&p, data, sizeof data) == -1 || air_pty_pending(&p) <= AIR_PTY_WQ_CAP);
     char out[512];
     run(&p, out, sizeof out, 3000);
     CHECK(strstr(out, "204800") != NULL);
-    aer_pty_close(&p);
+    air_pty_close(&p);
 }
 
 static void test_no_fd_leak(void)
 {
-    aer_pty p;
+    air_pty p;
     /* Child's open fds: 0,1,2 plus the one ls uses to read the directory. */
     const char *argv[] = { "/bin/sh", "-c", "ls /proc/self/fd | wc -l", NULL };
-    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
     char out[256];
     run(&p, out, sizeof out, 2000);
     CHECK(strstr(out, "4") != NULL);
-    aer_pty_close(&p);
+    air_pty_close(&p);
 }
 
 static void test_hangup_on_close(void)
 {
-    aer_pty p;
+    air_pty p;
     const char *argv[] = { "/bin/sleep", "100", NULL };
-    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
     pid_t pid = p.pid;
-    aer_pty_close(&p);
+    air_pty_close(&p);
     int st = 0;
     CHECK(waitpid(pid, &st, 0) == pid);
     CHECK(WIFSIGNALED(st) && WTERMSIG(st) == SIGHUP);
@@ -117,13 +117,13 @@ static void test_hangup_on_close(void)
 
 static void test_bad_exec(void)
 {
-    aer_pty p;
-    const char *argv[] = { "/nonexistent/aer-test-binary", NULL };
-    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    air_pty p;
+    const char *argv[] = { "/nonexistent/air-test-binary", NULL };
+    CHECK(air_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
     char out[64];
     run(&p, out, sizeof out, 2000);
     CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 127);
-    aer_pty_close(&p);
+    air_pty_close(&p);
 }
 
 #include "pty_hostile.inc"
@@ -149,13 +149,13 @@ static void test_spawn_with_threads(void)
     for (int i = 0; i < 2; i++) CHECK(pthread_create(&th[i], NULL, churn, NULL) == 0);
     int ok = 0;
     for (int i = 0; i < 150; i++) {
-        aer_pty p;
+        air_pty p;
         const char *argv[] = { "true", NULL }; /* PATH lookup, done in the parent */
-        if (aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) != 0) { CHECK(0); break; }
+        if (air_pty_spawn(&p, argv, NULL, NULL, 80, 24) != 0) { CHECK(0); break; }
         char out[64];
         run(&p, out, sizeof out, 2000);
         if (p.pid == -1 && WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 0) ok++;
-        aer_pty_close(&p);
+        air_pty_close(&p);
     }
     churn_stop = 1;
     for (int i = 0; i < 2; i++) pthread_join(th[i], NULL);
@@ -165,31 +165,31 @@ static void test_spawn_with_threads(void)
 /* PATH resolution in the parent: found, not found (127), and slash paths used as given. */
 static void test_path_resolution(void)
 {
-    aer_pty p;
+    air_pty p;
     char out[128];
     const char *a1[] = { "sh", "-c", "exit 5", NULL };
-    CHECK(aer_pty_spawn(&p, a1, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_spawn(&p, a1, NULL, NULL, 80, 24) == 0);
     run(&p, out, sizeof out, 2000);
     CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 5);
-    aer_pty_close(&p);
-    const char *a2[] = { "aer-no-such-command-xyz", NULL };
-    CHECK(aer_pty_spawn(&p, a2, NULL, NULL, 80, 24) == 0);
+    air_pty_close(&p);
+    const char *a2[] = { "air-no-such-command-xyz", NULL };
+    CHECK(air_pty_spawn(&p, a2, NULL, NULL, 80, 24) == 0);
     run(&p, out, sizeof out, 2000);
     CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 127);
-    aer_pty_close(&p);
+    air_pty_close(&p);
     char *old = getenv("PATH") ? strdup(getenv("PATH")) : NULL;
     setenv("PATH", "::/nonexistent::/bin:/usr/bin", 1); /* empty entries are not cwd */
     const char *a3[] = { "sh", "-c", "exit 6", NULL };
-    CHECK(aer_pty_spawn(&p, a3, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_spawn(&p, a3, NULL, NULL, 80, 24) == 0);
     run(&p, out, sizeof out, 2000);
     CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 6);
-    aer_pty_close(&p);
+    air_pty_close(&p);
     /* A bare name not on PATH must not run ./name from the cwd (review M1); a directory on
      * PATH with the command's name is skipped (L1). */
-    char dir[] = "/tmp/aer-pathtest-XXXXXX";
+    char dir[] = "/tmp/air-pathtest-XXXXXX";
     CHECK(mkdtemp(dir) != NULL);
     char exe[256], sub[256];
-    snprintf(exe, sizeof exe, "%s/aer-cwd-probe", dir);
+    snprintf(exe, sizeof exe, "%s/air-cwd-probe", dir);
     FILE *f = fopen(exe, "w");
     CHECK(f != NULL);
     if (f) { fputs("#!/bin/sh\nexit 42\n", f); fclose(f); }
@@ -202,16 +202,16 @@ static void test_path_resolution(void)
     char path[512];
     snprintf(path, sizeof path, "%s:/bin:/usr/bin", sub);
     setenv("PATH", path, 1);
-    const char *a4[] = { "aer-cwd-probe", NULL };
-    CHECK(aer_pty_spawn(&p, a4, dir, NULL, 80, 24) == 0);
+    const char *a4[] = { "air-cwd-probe", NULL };
+    CHECK(air_pty_spawn(&p, a4, dir, NULL, 80, 24) == 0);
     run(&p, out, sizeof out, 2000);
     CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 127);
-    aer_pty_close(&p);
+    air_pty_close(&p);
     const char *a5[] = { "sh", "-c", "exit 7", NULL };
-    CHECK(aer_pty_spawn(&p, a5, NULL, NULL, 80, 24) == 0);
+    CHECK(air_pty_spawn(&p, a5, NULL, NULL, 80, 24) == 0);
     run(&p, out, sizeof out, 2000);
     CHECK(WIFEXITED(p.exit_status) && WEXITSTATUS(p.exit_status) == 7);
-    aer_pty_close(&p);
+    air_pty_close(&p);
     rmdir(subdir_cmd);
     rmdir(sub);
     unlink(exe);

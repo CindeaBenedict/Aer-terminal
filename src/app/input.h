@@ -1,16 +1,16 @@
 /* Key -> bytes for the PTY (xterm-compatible encoding). Pure; no platform state. */
-#ifndef AER_INPUT_H
-#define AER_INPUT_H
+#ifndef AIR_INPUT_H
+#define AIR_INPUT_H
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { AER_MOD_SHIFT = 1, AER_MOD_ALT = 2, AER_MOD_CTRL = 4, AER_MOD_SUPER = 8 };
+enum { AIR_MOD_SHIFT = 1, AIR_MOD_ALT = 2, AIR_MOD_CTRL = 4, AIR_MOD_SUPER = 8 };
 
 /* keysym: XKB keysym. text: UTF-8 produced by the keymap (may be empty); it already includes
- * the Control transformation. term_modes: aer_term_modes(). Returns bytes written (0 = nothing
+ * the Control transformation. term_modes: air_term_modes(). Returns bytes written (0 = nothing
  * to send). out must hold at least 32 bytes. */
-size_t aer_key_encode(uint32_t keysym, const char *text, size_t text_len, unsigned mods,
+size_t air_key_encode(uint32_t keysym, const char *text, size_t text_len, unsigned mods,
                      uint32_t term_modes, char *out, size_t cap);
 
 /* Wrap pasted text for bracketed paste if enabled, removing ESC, C0 (except TAB/LF/CR), DEL, C1
@@ -21,10 +21,10 @@ size_t aer_key_encode(uint32_t keysym, const char *text, size_t text_len, unsign
  * (motion without a button). col/row are 0-based cells; px/py 0-based pixels (mode 1016).
  * held: a button is down (motion reporting in 1002). Returns bytes written, 0 if the event is
  * not reported in this mode or does not fit the encoding (legacy coordinates > 222). */
-enum aer_mouse_kind { AER_MOUSE_PRESS, AER_MOUSE_RELEASE, AER_MOUSE_MOTION };
-size_t aer_mouse_encode(enum aer_mouse_kind kind, int button, bool held, unsigned mods, uint32_t col,
+enum air_mouse_kind { AIR_MOUSE_PRESS, AIR_MOUSE_RELEASE, AIR_MOUSE_MOTION };
+size_t air_mouse_encode(enum air_mouse_kind kind, int button, bool held, unsigned mods, uint32_t col,
                         uint32_t row, uint32_t px, uint32_t py, uint32_t term_modes, char *out, size_t cap);
 
-size_t aer_paste_encode(const char *text, size_t len, uint32_t term_modes, char *out, size_t cap);
+size_t air_paste_encode(const char *text, size_t len, uint32_t term_modes, char *out, size_t cap);
 
 #endif

@@ -1,4 +1,4 @@
-/* GUI front-end: one window with tabs; each tab is a pane tree (aer_layout) of terminal sessions.
+/* GUI front-end: one window with tabs; each tab is a pane tree (air_layout) of terminal sessions.
  * Event loop: Wayland fd, PTYs, signalfd, key-repeat timer, cursor-blink timer, config inotify.
  * Rendering is damage-driven at three levels: the title bar (title_mod), the whole content area
  * (bg_mod: gaps, padding, every pane) and per pane rows (row_mod); a level is redrawn when it
@@ -29,10 +29,10 @@
 #include "input.h"
 #include "keymap.h"
 #include "loop.h"
-#include "aer/config.h"
-#include "aer/layout.h"
-#include "aer/render.h"
-#include "aer/theme.h"
+#include "air/config.h"
+#include "air/layout.h"
+#include "air/render.h"
+#include "air/theme.h"
 #include "search.h"
 #include "session.h"
 #include "win.h"
@@ -55,12 +55,12 @@ typedef struct gui gui;
 typedef struct pane {
     gui *g;
     uint32_t id;           /* index in gui.panes, also the layout payload */
-    aer_session s;
-    aer_rect box;          /* pane area in device px (inside it: padding, then the grid) */
+    air_session s;
+    air_rect box;          /* pane area in device px (inside it: padding, then the grid) */
     uint16_t cols, rows;
     uint64_t *row_mod;     /* per visible row: frame id at which it last changed */
-    aer_cell *tmp_row;     /* history row expansion */
-    aer_cursor last_cur;
+    air_cell *tmp_row;     /* history row expansion */
+    air_cursor last_cur;
     long view_off;         /* lines scrolled back from the live view */
     double scroll_acc;
     bool selecting, has_sel;
@@ -71,18 +71,18 @@ typedef struct pane {
 } pane;
 
 typedef struct tab {
-    aer_layout lay;
+    air_layout lay;
 } tab;
 
 struct gui {
-    aer_loop loop;
-    aer_win *win;
-    aer_win_state wst;      /* last configured window state (valid before win is set) */
-    aer_config cfg;
+    air_loop loop;
+    air_win *win;
+    air_win_state wst;      /* last configured window state (valid before win is set) */
+    air_config cfg;
     char cfg_path[PATH_MAX];
     int ino, sfd, blink_fd;
-    aer_palette pal;
-    aer_font *font;
+    air_palette pal;
+    air_font *font;
     double font_scale, font_size;
     bool quit;
     int exit_status;        /* wait status of the last pane to exit */
@@ -115,7 +115,7 @@ struct gui {
     char title[256];        /* window title: the focused pane's */
     const char *const *cmd; /* -e command for the first pane, or NULL for the configured shell */
     bool font_reopen;       /* next open_font must re-match the family */
-    aer_keymap keymap;
+    air_keymap keymap;
 
     /* scrollback search (bound to one pane) */
     pane *search_p;
@@ -123,9 +123,9 @@ struct gui {
     char search_q[1024];
     size_t search_len, search_n, search_i;
     sel_pt search_anchor;
-    aer_match search_m;
+    air_match search_m;
 
-    int keys_fd;            /* AER_DEBUG_KEYS replay */
+    int keys_fd;            /* AIR_DEBUG_KEYS replay */
     const char *keys_next;
     int sync_fd;            /* mode 2026 cap timer, created on first use */
     bool sync_armed, sync_expired;
@@ -138,7 +138,7 @@ static double now_ms(void)
     return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
 }
 
-/* AER_TRACE_STARTUP: phase timestamps (ms since aer_gui_main entry) on stderr. */
+/* AIR_TRACE_STARTUP: phase timestamps (ms since air_gui_main entry) on stderr. */
 static int trace_on = -1;
 static double trace_t0;
 static struct {
@@ -163,38 +163,38 @@ static void print_pct(const char *what, double *v, unsigned n)
 {
     if (!n) return;
     qsort(v, n, sizeof *v, cmp_d);
-    fprintf(stderr, "aer: %s n=%u p50=%.3f p95=%.3f p99=%.3f max=%.3f ms\n", what, n, v[n / 2],
+    fprintf(stderr, "air: %s n=%u p50=%.3f p95=%.3f p99=%.3f max=%.3f ms\n", what, n, v[n / 2],
             v[n * 95 / 100], v[n * 99 / 100], v[n - 1]);
 }
 
 static void print_stats(void)
 {
-    fprintf(stderr, "aer: stats frames=%u render_ms=%.2f pump_ms=%.2f bytes=%zu\n", stats.frames,
+    fprintf(stderr, "air: stats frames=%u render_ms=%.2f pump_ms=%.2f bytes=%zu\n", stats.frames,
             stats.render_ms, stats.pump_ms, stats.bytes);
     print_pct("output->commit", stats.lat, stats.nlat);
-    /* Includes the shell's echo round trip through the PTY, which aer does not control. */
+    /* Includes the shell's echo round trip through the PTY, which air does not control. */
     print_pct("key->commit", stats.klat, stats.nklat);
 }
 static void trace(const char *what)
 {
     if (trace_on < 0) {
-        trace_on = getenv("AER_TRACE_STARTUP") != NULL;
+        trace_on = getenv("AIR_TRACE_STARTUP") != NULL;
         trace_t0 = now_ms();
     }
-    if (trace_on) fprintf(stderr, "aer: %-22s %7.2f ms\n", what, now_ms() - trace_t0);
+    if (trace_on) fprintf(stderr, "air: %-22s %7.2f ms\n", what, now_ms() - trace_t0);
 }
 
 /* ---- panes and tabs ---- */
 
 static tab *cur_tab(gui *g) { return &g->tabs[g->cur]; }
-static pane *focused(gui *g) { return g->ntabs ? g->panes[aer_layout_focused(&cur_tab(g)->lay)] : NULL; }
+static pane *focused(gui *g) { return g->ntabs ? g->panes[air_layout_focused(&cur_tab(g)->lay)] : NULL; }
 
 /* Is p shown (in the active tab, and not hidden by a zoomed sibling)? */
 static bool pane_visible(gui *g, const pane *p)
 {
-    const aer_layout *l = &cur_tab(g)->lay;
+    const air_layout *l = &cur_tab(g)->lay;
     if (l->zoomed >= 0) return l->n[l->zoomed].pane == p->id;
-    for (int i = 0; i < AER_LAYOUT_MAX_NODES; i++)
+    for (int i = 0; i < AIR_LAYOUT_MAX_NODES; i++)
         if (l->n[i].used && l->n[i].a < 0 && l->n[i].pane == p->id) return true;
     return false;
 }
@@ -219,8 +219,8 @@ static void mark_bg(gui *g) { g->bg_mod = g->frame + 1; g->want_draw = true; }
 static void cfg_report(void *ctx, unsigned line, const char *msg)
 {
     gui *g = ctx;
-    if (line) fprintf(stderr, "aer: %s:%u: %s\n", g->cfg_path, line, msg);
-    else fprintf(stderr, "aer: %s: %s\n", g->cfg_path, msg);
+    if (line) fprintf(stderr, "air: %s:%u: %s\n", g->cfg_path, line, msg);
+    else fprintf(stderr, "air: %s: %s\n", g->cfg_path, msg);
 }
 
 static int scaled(gui *g, int logical) { return (int)lround(logical * (g->font_scale > 0 ? g->font_scale : 1.0)); }
@@ -231,18 +231,18 @@ static void layout(gui *g);
  * needed (first open, family change). */
 static bool open_font(gui *g, double scale)
 {
-    double size = aer_cfg_n(&g->cfg, AER_SET_FONT_SIZE) + g->font_size;
+    double size = air_cfg_n(&g->cfg, AIR_SET_FONT_SIZE) + g->font_size;
     if (size < 4) size = 4;
     if (g->font && !g->font_reopen) {
-        if (!aer_font_set_size(g->font, size, scale)) return false;
+        if (!air_font_set_size(g->font, size, scale)) return false;
         g->font_scale = scale;
         return true;
     }
     g->font_reopen = false;
-    aer_font_quiesce(g->font); /* one fontconfig thread at a time */
-    aer_font *f = aer_font_open(aer_cfg_s(&g->cfg, AER_SET_FONT_FAMILY), size, scale);
-    if (!f) { fprintf(stderr, "aer: cannot open font '%s'\n", aer_cfg_s(&g->cfg, AER_SET_FONT_FAMILY)); return false; }
-    aer_font_close(g->font);
+    air_font_quiesce(g->font); /* one fontconfig thread at a time */
+    air_font *f = air_font_open(air_cfg_s(&g->cfg, AIR_SET_FONT_FAMILY), size, scale);
+    if (!f) { fprintf(stderr, "air: cannot open font '%s'\n", air_cfg_s(&g->cfg, AIR_SET_FONT_FAMILY)); return false; }
+    air_font_close(g->font);
     g->font = f;
     g->font_scale = scale;
     return true;
@@ -250,10 +250,10 @@ static bool open_font(gui *g, double scale)
 
 static void apply_config(gui *g, bool initial)
 {
-    aer_palette_init(&g->pal, aer_cfg_e(&g->cfg, AER_SET_THEME) == 1 ? AER_THEME_LIGHT : AER_THEME_DARK);
-    double opacity = aer_cfg_n(&g->cfg, AER_SET_OPACITY);
-    if (g->win) aer_win_set_translucent(g->win, opacity < 1.0);
-    aer_keymap_build(&g->keymap, &g->cfg, cfg_report, g);
+    air_palette_init(&g->pal, air_cfg_e(&g->cfg, AIR_SET_THEME) == 1 ? AIR_THEME_LIGHT : AIR_THEME_DARK);
+    double opacity = air_cfg_n(&g->cfg, AIR_SET_OPACITY);
+    if (g->win) air_win_set_translucent(g->win, opacity < 1.0);
+    air_keymap_build(&g->keymap, &g->cfg, cfg_report, g);
     if (!initial) {
         g->font_reopen = true; /* family may have changed */
         open_font(g, g->font_scale);
@@ -263,10 +263,10 @@ static void apply_config(gui *g, bool initial)
 
 static void reload_config(gui *g)
 {
-    aer_config c;
-    if (aer_config_init(&c) < 0) return;
-    if (aer_config_load(&c, g->cfg_path, cfg_report, g) < 0) { aer_config_free(&c); return; }
-    aer_config_free(&g->cfg);
+    air_config c;
+    if (air_config_init(&c) < 0) return;
+    if (air_config_load(&c, g->cfg_path, cfg_report, g) < 0) { air_config_free(&c); return; }
+    air_config_free(&g->cfg);
     g->cfg = c;
     apply_config(g, false);
 }
@@ -274,9 +274,9 @@ static void reload_config(gui *g)
 /* ---- layout ---- */
 
 /* Grid size for a pane box. */
-static void grid_size(gui *g, aer_rect box, int *cols, int *rows)
+static void grid_size(gui *g, air_rect box, int *cols, int *rows)
 {
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     *cols = (box.w - 2 * g->pad) / m->cw;
     *rows = (box.h - 2 * g->pad) / m->ch;
     if (*cols < 2) *cols = 2;
@@ -286,18 +286,18 @@ static void grid_size(gui *g, aer_rect box, int *cols, int *rows)
 }
 
 /* Give a pane a new box; resizes its grid and PTY when the cell count changes. 0 or -1. */
-static int pane_place(pane *p, aer_rect box)
+static int pane_place(pane *p, air_rect box)
 {
     gui *g = p->g;
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     int cols, rows;
     grid_size(g, box, &cols, &rows);
     p->box = box;
     if (cols != p->cols || rows != p->rows) {
         uint64_t *rm = calloc((size_t)rows, sizeof *rm);
-        aer_cell *tr = calloc((size_t)cols, sizeof *tr);
+        air_cell *tr = calloc((size_t)cols, sizeof *tr);
         if (!rm || !tr) { free(rm); free(tr); return -1; }
-        if (p->s.term && aer_session_resize(&p->s, (uint16_t)cols, (uint16_t)rows, (uint16_t)(cols * m->cw),
+        if (p->s.term && air_session_resize(&p->s, (uint16_t)cols, (uint16_t)rows, (uint16_t)(cols * m->cw),
                                             (uint16_t)(rows * m->ch)) < 0) { free(rm); free(tr); return -1; }
         free(p->row_mod);
         free(p->tmp_row);
@@ -307,7 +307,7 @@ static int pane_place(pane *p, aer_rect box)
         p->rows = (uint16_t)rows;
         p->has_sel = false;
         if (p->s.term) { /* reflow changes the history length: keep the view in range */
-            long max = (long)aer_term_history_lines(p->s.term);
+            long max = (long)air_term_history_lines(p->s.term);
             if (p->view_off > max) p->view_off = max;
         }
     }
@@ -315,29 +315,29 @@ static int pane_place(pane *p, aer_rect box)
     return 0;
 }
 
-static aer_rect content_area(gui *g) { return (aer_rect){ 0, g->bar_h, g->dev_w, g->dev_h - g->bar_h }; }
+static air_rect content_area(gui *g) { return (air_rect){ 0, g->bar_h, g->dev_w, g->dev_h - g->bar_h }; }
 
 /* Place the panes of the active tab. Hidden tabs keep their sizes until shown. */
 static void place_tab(gui *g)
 {
     if (!g->ntabs) return;
-    aer_pane_rect rs[AER_LAYOUT_MAX_PANES];
-    size_t n = aer_layout_rects(&cur_tab(g)->lay, content_area(g), g->gap, rs, AER_LAYOUT_MAX_PANES);
-    for (size_t i = 0; i < n && i < AER_LAYOUT_MAX_PANES; i++) pane_place(g->panes[rs[i].pane], rs[i].r);
+    air_pane_rect rs[AIR_LAYOUT_MAX_PANES];
+    size_t n = air_layout_rects(&cur_tab(g)->lay, content_area(g), g->gap, rs, AIR_LAYOUT_MAX_PANES);
+    for (size_t i = 0; i < n && i < AIR_LAYOUT_MAX_PANES; i++) pane_place(g->panes[rs[i].pane], rs[i].r);
     mark_bg(g);
 }
 
 static void layout(gui *g)
 {
     if (!g->font) return;
-    const aer_win_state *st = &g->wst;
+    const air_win_state *st = &g->wst;
     g->dev_w = (int)lround(st->w * st->scale);
     g->dev_h = (int)lround(st->h * st->scale);
     g->ssd = g->wst.ssd;
     g->csd = !g->ssd && !st->fullscreen;
     /* With server decorations the tab strip appears only when there is more than one tab. */
     g->bar_h = g->csd || g->ntabs > 1 ? scaled(g, TITLEBAR_LOGICAL) : 0;
-    g->pad = scaled(g, (int)aer_cfg_i(&g->cfg, AER_SET_PADDING));
+    g->pad = scaled(g, (int)air_cfg_i(&g->cfg, AIR_SET_PADDING));
     g->gap = scaled(g, 1) > 0 ? scaled(g, 1) : 1;
     g->edge = (g->csd && !st->maximized && !st->tiled) ? EDGE_LOGICAL : 0;
     place_tab(g);
@@ -346,15 +346,15 @@ static void layout(gui *g)
 
 /* ---- visible rows, history view ---- */
 
-static long history_lines(pane *p) { return (long)aer_term_history_lines(p->s.term); }
+static long history_lines(pane *p) { return (long)air_term_history_lines(p->s.term); }
 
-static const aer_cell *view_row(pane *p, int y)
+static const air_cell *view_row(pane *p, int y)
 {
     long hist = history_lines(p);
     long line = hist + y - p->view_off;
-    if (line >= hist) return aer_term_row(p->s.term, (uint16_t)(line - hist));
+    if (line >= hist) return air_term_row(p->s.term, (uint16_t)(line - hist));
     uint16_t len = 0;
-    const aer_cell *h = line >= 0 ? aer_term_history_row(p->s.term, (size_t)line, &len) : NULL;
+    const air_cell *h = line >= 0 ? air_term_history_row(p->s.term, (size_t)line, &len) : NULL;
     memset(p->tmp_row, 0, (size_t)p->cols * sizeof *p->tmp_row);
     if (h) memcpy(p->tmp_row, h, (size_t)(len < p->cols ? len : p->cols) * sizeof *h);
     return p->tmp_row;
@@ -363,7 +363,7 @@ static const aer_cell *view_row(pane *p, int y)
 static void set_view(pane *p, long off)
 {
     long max = history_lines(p);
-    if (aer_term_modes(p->s.term) & AER_MODE_ALT_SCREEN) max = 0;
+    if (air_term_modes(p->s.term) & AIR_MODE_ALT_SCREEN) max = 0;
     if (off < 0) off = 0;
     if (off > max) off = max;
     if (off != p->view_off) { p->view_off = off; mark_pane(p); }
@@ -389,7 +389,7 @@ static bool match_shown(const pane *p)
            p->sel_a.x == g->search_m.x0 && p->sel_b.line == g->search_m.line1 && p->sel_b.x == g->search_m.x1;
 }
 
-static int row_spans(pane *p, int y, aer_span *sp)
+static int row_spans(pane *p, int y, air_span *sp)
 {
     sel_pt a, b;
     if (!sel_norm(p, &a, &b)) return 0;
@@ -397,48 +397,48 @@ static int row_spans(pane *p, int y, aer_span *sp)
     if (line < a.line || line > b.line) return 0;
     int x0 = line == a.line ? a.x : 0, x1 = line == b.line ? b.x : p->cols;
     if (x1 <= x0) return 0;
-    *sp = (aer_span){ x0, x1, match_shown(p) ? p->g->pal.match : p->g->pal.selection };
+    *sp = (air_span){ x0, x1, match_shown(p) ? p->g->pal.match : p->g->pal.selection };
     return 1;
 }
 
-static const aer_cell *abs_row(pane *p, long line, uint16_t *len)
+static const air_cell *abs_row(pane *p, long line, uint16_t *len)
 {
     long hist = history_lines(p);
-    if (line >= hist) { *len = p->cols; return aer_term_row(p->s.term, (uint16_t)(line - hist)); }
-    return line >= 0 ? aer_term_history_row(p->s.term, (size_t)line, len) : NULL;
+    if (line >= hist) { *len = p->cols; return air_term_row(p->s.term, (uint16_t)(line - hist)); }
+    return line >= 0 ? air_term_history_row(p->s.term, (size_t)line, len) : NULL;
 }
 
 static void copy_selection(pane *p)
 {
     sel_pt a, b;
     if (!sel_norm(p, &a, &b)) return;
-    /* Per cell: base + AER_MAX_MARKS marks, 4 UTF-8 bytes each. */
-    size_t cap = (size_t)(b.line - a.line + 1) * ((size_t)p->cols * 4 * (1 + AER_MAX_MARKS) + 1) + 1, n = 0;
+    /* Per cell: base + AIR_MAX_MARKS marks, 4 UTF-8 bytes each. */
+    size_t cap = (size_t)(b.line - a.line + 1) * ((size_t)p->cols * 4 * (1 + AIR_MAX_MARKS) + 1) + 1, n = 0;
     if (cap > (64u << 20)) return;
     char *out = malloc(cap);
     if (!out) return;
     for (long line = a.line; line <= b.line; line++) {
         uint16_t len = 0;
-        const aer_cell *r = abs_row(p, line, &len);
+        const air_cell *r = abs_row(p, line, &len);
         int x0 = line == a.line ? a.x : 0, x1 = line == b.line ? b.x : p->cols;
         if (x1 > len) x1 = len;
         if (x1 > p->cols) x1 = p->cols; /* cap is sized for p->cols */
         if (x0 < 0) x0 = 0;
         size_t start = n, keep = n;
         for (int x = x0; r && x < x1; x++) {
-            if (aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) continue;
-            uint32_t cp = aer_cell_cp(&r[x]) ? aer_cell_cp(&r[x]) : ' ';
-            n += aer_utf8_encode(cp, out + n);
-            uint32_t mk[AER_MAX_MARKS];
-            size_t nm = aer_term_marks(p->s.term, &r[x], mk, AER_MAX_MARKS);
-            for (size_t i = 0; i < nm && i < AER_MAX_MARKS; i++) n += aer_utf8_encode(mk[i], out + n);
+            if (air_cell_flags(&r[x]) & AIR_CELL_WIDE_SPACER) continue;
+            uint32_t cp = air_cell_cp(&r[x]) ? air_cell_cp(&r[x]) : ' ';
+            n += air_utf8_encode(cp, out + n);
+            uint32_t mk[AIR_MAX_MARKS];
+            size_t nm = air_term_marks(p->s.term, &r[x], mk, AIR_MAX_MARKS);
+            for (size_t i = 0; i < nm && i < AIR_MAX_MARKS; i++) n += air_utf8_encode(mk[i], out + n);
             if (cp != ' ' || nm) keep = n;
         }
-        bool wrapped = r && len > 0 && len == p->cols && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
+        bool wrapped = r && len > 0 && len == p->cols && (air_cell_flags(&r[len - 1]) & AIR_CELL_WRAPPED);
         if (line != b.line && !wrapped) { n = keep; out[n++] = '\n'; }
         else if (line == b.line) n = keep > start || n == start ? keep : n;
     }
-    aer_win_set_clipboard(p->g->win, out, n);
+    air_win_set_clipboard(p->g->win, out, n);
     free(out);
 }
 
@@ -447,12 +447,12 @@ static bool is_word(uint32_t cp) { return cp > ' ' && !strchr("\"'`()[]{}<>|;,",
 static void select_word(pane *p, int x, long line)
 {
     uint16_t len = 0;
-    const aer_cell *r = abs_row(p, line, &len);
+    const air_cell *r = abs_row(p, line, &len);
     if (len > p->cols) len = (uint16_t)p->cols;
-    if (!r || x >= len || !is_word(aer_cell_cp(&r[x]))) return;
+    if (!r || x >= len || !is_word(air_cell_cp(&r[x]))) return;
     int a = x, b = x;
-    while (a > 0 && is_word(aer_cell_cp(&r[a - 1]))) a--;
-    while (b + 1 < len && is_word(aer_cell_cp(&r[b + 1]))) b++;
+    while (a > 0 && is_word(air_cell_cp(&r[a - 1]))) a--;
+    while (b + 1 < len && is_word(air_cell_cp(&r[b + 1]))) b++;
     p->sel_a = (sel_pt){ a, line };
     p->sel_b = (sel_pt){ b + 1, line };
     p->has_sel = true;
@@ -483,10 +483,10 @@ static bar_geo bar_layout(gui *g)
 }
 
 /* Close-glyph square of tab i, in device px. */
-static aer_rect tab_close_rect(gui *g, const bar_geo *b, int i)
+static air_rect tab_close_rect(gui *g, const bar_geo *b, int i)
 {
     int s = scaled(g, 20);
-    return (aer_rect){ b->tab_x + (i + 1) * b->tab_w - s - scaled(g, 8), (g->bar_h - s) / 2, s, s };
+    return (air_rect){ b->tab_x + (i + 1) * b->tab_w - s - scaled(g, 8), (g->bar_h - s) / 2, s, s };
 }
 
 static int bar_hit(gui *g, double lx, double ly)
@@ -498,7 +498,7 @@ static int bar_hit(gui *g, double lx, double ly)
     if (b.nbtn && x >= g->dev_w - 3 * b.btn_w) return 3 - (g->dev_w - 1 - x) / b.btn_w; /* MIN, MAX, CLOSE */
     if (x >= b.tab_x && x < b.tab_x + g->ntabs * b.tab_w) {
         int i = (x - b.tab_x) / b.tab_w;
-        aer_rect c = tab_close_rect(g, &b, i);
+        air_rect c = tab_close_rect(g, &b, i);
         if (x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h) return HIT_TAB_CLOSE + i;
         return HIT_TAB + i;
     }
@@ -509,9 +509,9 @@ static int bar_hit(gui *g, double lx, double ly)
 /* ---- drawing ---- */
 
 /* Draw UTF-8 text; stops before max_w. Returns the pen advance. */
-static int draw_text(gui *g, aer_canvas *cv, int x, int baseline, const char *s, uint32_t rgb, int max_w)
+static int draw_text(gui *g, air_canvas *cv, int x, int baseline, const char *s, uint32_t rgb, int max_w)
 {
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     const unsigned char *p = (const unsigned char *)s;
     int pen = x;
     while (*p) {
@@ -521,19 +521,19 @@ static int draw_text(gui *g, aer_canvas *cv, int x, int baseline, const char *s,
             cp &= 0x3fu >> n;
             while (n-- && (*p & 0xc0) == 0x80) cp = cp << 6 | (*p++ & 0x3fu);
         }
-        int adv = (aer_wcwidth(cp) == 2 ? 2 : 1) * m->cw;
+        int adv = (air_wcwidth(cp) == 2 ? 2 : 1) * m->cw;
         if (pen + adv > x + max_w) break;
-        const aer_glyph *gl = aer_font_glyph(g->font, cp, 0);
-        if (gl) aer_blend_mask(cv, pen + gl->left, baseline - gl->top, gl, rgb);
+        const air_glyph *gl = air_font_glyph(g->font, cp, 0);
+        if (gl) air_blend_mask(cv, pen + gl->left, baseline - gl->top, gl, rgb);
         pen += adv;
     }
     return pen - x;
 }
 
 /* Text that does not fit ends with an ellipsis. */
-static void draw_text_fit(gui *g, aer_canvas *cv, int x, int baseline, const char *s, uint32_t rgb, int max_w)
+static void draw_text_fit(gui *g, air_canvas *cv, int x, int baseline, const char *s, uint32_t rgb, int max_w)
 {
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     size_t cells = 0;
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) cells += (*p & 0xc0) != 0x80;
     if ((int)cells * m->cw <= max_w) { draw_text(g, cv, x, baseline, s, rgb, max_w); return; }
@@ -541,18 +541,18 @@ static void draw_text_fit(gui *g, aer_canvas *cv, int x, int baseline, const cha
     draw_text(g, cv, x + w, baseline, "\xe2\x80\xa6", rgb, m->cw);
 }
 
-static void draw_x(aer_canvas *cv, int cx, int cy, double hi, double lw, uint32_t c)
+static void draw_x(air_canvas *cv, int cx, int cy, double hi, double lw, uint32_t c)
 {
-    aer_stroke_line(cv, cx - hi, cy - hi, cx + hi, cy + hi, lw, c);
-    aer_stroke_line(cv, cx + hi, cy - hi, cx - hi, cy + hi, lw, c);
+    air_stroke_line(cv, cx - hi, cy - hi, cx + hi, cy + hi, lw, c);
+    air_stroke_line(cv, cx + hi, cy - hi, cx - hi, cy + hi, lw, c);
 }
 
-static void draw_titlebar(gui *g, aer_canvas *cv)
+static void draw_titlebar(gui *g, air_canvas *cv)
 {
     int h = g->bar_h, w = g->dev_w;
-    const aer_metrics *m = aer_font_metrics(g->font);
-    aer_fill(cv, 0, 0, w, h, g->pal.surface, 255);
-    aer_fill(cv, 0, h - g->gap, w, g->gap, g->pal.border, 255);
+    const air_metrics *m = air_font_metrics(g->font);
+    air_fill(cv, 0, 0, w, h, g->pal.surface, 255);
+    air_fill(cv, 0, h - g->gap, w, g->gap, g->pal.border, 255);
     double lw = g->font_scale > 1.4 ? g->font_scale : 1.2;
     uint32_t fg = g->focused ? g->pal.text : g->pal.text_muted;
     bar_geo b = bar_layout(g);
@@ -565,39 +565,39 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
         bool active = i == g->cur, hov = g->hover == HIT_TAB + i || g->hover == HIT_TAB_CLOSE + i;
         int top = scaled(g, 4);
         if (active) {
-            aer_fill_rounded(cv, x, top, b.tab_w, h - top + scaled(g, 8), scaled(g, 8), g->pal.bg, 255);
-            aer_fill(cv, x, h - g->gap, b.tab_w, g->gap, g->pal.bg, 255);
-            aer_fill_rounded(cv, x + scaled(g, 10), top, b.tab_w - scaled(g, 20), scaled(g, 2), scaled(g, 1), g->pal.accent, 255);
+            air_fill_rounded(cv, x, top, b.tab_w, h - top + scaled(g, 8), scaled(g, 8), g->pal.bg, 255);
+            air_fill(cv, x, h - g->gap, b.tab_w, g->gap, g->pal.bg, 255);
+            air_fill_rounded(cv, x + scaled(g, 10), top, b.tab_w - scaled(g, 20), scaled(g, 2), scaled(g, 1), g->pal.accent, 255);
         } else if (hov) {
-            aer_fill_rounded(cv, x + scaled(g, 2), top + scaled(g, 2), b.tab_w - scaled(g, 4), h - top - scaled(g, 6),
+            air_fill_rounded(cv, x + scaled(g, 2), top + scaled(g, 2), b.tab_w - scaled(g, 4), h - top - scaled(g, 6),
                              scaled(g, 6), g->pal.surface_raised, 255);
         } else if (i + 1 != g->cur && i + 1 < g->ntabs) {
-            aer_fill(cv, x + b.tab_w - g->gap, h / 2 - scaled(g, 8), g->gap, scaled(g, 16), g->pal.border, 255);
+            air_fill(cv, x + b.tab_w - g->gap, h / 2 - scaled(g, 8), g->gap, scaled(g, 16), g->pal.border, 255);
         }
         tab *t = &g->tabs[i];
-        pane *p = g->panes[aer_layout_focused(&t->lay)];
-        const char *title = p->title[0] ? p->title : "aer";
-        aer_rect c = tab_close_rect(g, &b, i);
+        pane *p = g->panes[air_layout_focused(&t->lay)];
+        const char *title = p->title[0] ? p->title : "air";
+        air_rect c = tab_close_rect(g, &b, i);
         int tx = x + scaled(g, 12), tw = c.x - tx - scaled(g, 4);
-        if (aer_layout_count(&t->lay) > 1) { /* pane count badge */
+        if (air_layout_count(&t->lay) > 1) { /* pane count badge */
             char nb[8];
-            snprintf(nb, sizeof nb, "%zu", aer_layout_count(&t->lay));
+            snprintf(nb, sizeof nb, "%zu", air_layout_count(&t->lay));
             tx += draw_text(g, cv, tx, base, nb, g->pal.text_muted, tw) + m->cw;
             tw = c.x - tx - scaled(g, 4);
         }
         draw_text_fit(g, cv, tx, base, title, active ? fg : g->pal.text_muted, tw);
         if (active || hov) {
             if (g->hover == HIT_TAB_CLOSE + i)
-                aer_fill_rounded(cv, c.x, c.y, c.w, c.h, scaled(g, 4), g->pal.border, 255);
+                air_fill_rounded(cv, c.x, c.y, c.w, c.h, scaled(g, 4), g->pal.border, 255);
             draw_x(cv, c.x + c.w / 2, c.y + c.h / 2, scaled(g, 4), lw, active ? fg : g->pal.text_muted);
         }
     }
     /* New-tab button. */
     {
         int cx = b.new_x + b.new_w / 2, cy = h / 2, r = scaled(g, 13), hi = scaled(g, 5);
-        if (g->hover == HIT_NEW) aer_fill_rounded(cv, cx - r, cy - r, 2 * r, 2 * r, scaled(g, 6), g->pal.surface_raised, 255);
-        aer_stroke_line(cv, cx - hi, cy + 0.5, cx + hi, cy + 0.5, lw, fg);
-        aer_stroke_line(cv, cx + 0.5, cy - hi, cx + 0.5, cy + hi, lw, fg);
+        if (g->hover == HIT_NEW) air_fill_rounded(cv, cx - r, cy - r, 2 * r, 2 * r, scaled(g, 6), g->pal.surface_raised, 255);
+        air_stroke_line(cv, cx - hi, cy + 0.5, cx + hi, cy + 0.5, lw, fg);
+        air_stroke_line(cv, cx + 0.5, cy - hi, cx + 0.5, cy + hi, lw, fg);
     }
     /* Window controls. */
     int icon = scaled(g, 10);
@@ -605,28 +605,28 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
         int bx = w - b.btn_w * (4 - i), cx = bx + b.btn_w / 2, cy = h / 2;
         if (g->hover == i) {
             int r = scaled(g, 14);
-            aer_fill_rounded(cv, cx - r, cy - r, 2 * r, 2 * r, r, i == HIT_CLOSE ? g->pal.danger : g->pal.border, 255);
+            air_fill_rounded(cv, cx - r, cy - r, 2 * r, 2 * r, r, i == HIT_CLOSE ? g->pal.danger : g->pal.border, 255);
         }
         uint32_t ic = (g->hover == HIT_CLOSE && i == HIT_CLOSE) ? g->pal.accent_text : fg;
         double hi = icon / 2.0;
-        if (i == HIT_MIN) aer_stroke_line(cv, cx - hi, cy + 0.5, cx + hi, cy + 0.5, lw, ic);
+        if (i == HIT_MIN) air_stroke_line(cv, cx - hi, cy + 0.5, cx + hi, cy + 0.5, lw, ic);
         else if (i == HIT_MAX) {
-            aer_stroke_line(cv, cx - hi, cy - hi, cx + hi, cy - hi, lw, ic);
-            aer_stroke_line(cv, cx + hi, cy - hi, cx + hi, cy + hi, lw, ic);
-            aer_stroke_line(cv, cx + hi, cy + hi, cx - hi, cy + hi, lw, ic);
-            aer_stroke_line(cv, cx - hi, cy + hi, cx - hi, cy - hi, lw, ic);
+            air_stroke_line(cv, cx - hi, cy - hi, cx + hi, cy - hi, lw, ic);
+            air_stroke_line(cv, cx + hi, cy - hi, cx + hi, cy + hi, lw, ic);
+            air_stroke_line(cv, cx + hi, cy + hi, cx - hi, cy + hi, lw, ic);
+            air_stroke_line(cv, cx - hi, cy + hi, cx - hi, cy - hi, lw, ic);
         } else {
             draw_x(cv, cx, cy, hi, lw, ic);
         }
     }
-    aer_win_damage(g->win, 0, 0, w, h);
+    air_win_damage(g->win, 0, 0, w, h);
 }
 
 /* Search bar: a raised panel over the top-right of the searched pane's grid. */
 static void search_bar_rect(pane *p, int *x, int *y, int *w, int *h)
 {
     gui *g = p->g;
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     int grid_w = p->cols * m->cw, inset = scaled(g, 8);
     *w = 36 * m->cw;
     if (*w > grid_w - 2 * inset) *w = grid_w - 2 * inset;
@@ -637,15 +637,15 @@ static void search_bar_rect(pane *p, int *x, int *y, int *w, int *h)
     *y = p->box.y + g->pad + inset / 2;
 }
 
-static void draw_search_bar(pane *p, aer_canvas *cv)
+static void draw_search_bar(pane *p, air_canvas *cv)
 {
     gui *g = p->g;
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     int x, y, w, h;
     search_bar_rect(p, &x, &y, &w, &h);
     int r = scaled(g, 6), b = scaled(g, 1);
-    aer_fill_rounded(cv, x, y, w, h, r, g->pal.focus_ring, 255);
-    aer_fill_rounded(cv, x + b, y + b, w - 2 * b, h - 2 * b, r - b > 0 ? r - b : 0, g->pal.surface_raised, 255);
+    air_fill_rounded(cv, x, y, w, h, r, g->pal.focus_ring, 255);
+    air_fill_rounded(cv, x + b, y + b, w - 2 * b, h - 2 * b, r - b > 0 ? r - b : 0, g->pal.surface_raised, 255);
     char status[32];
     if (!g->search_len) snprintf(status, sizeof status, "Find");
     else if (!g->search_has) snprintf(status, sizeof status, "No matches");
@@ -665,13 +665,13 @@ static void draw_search_bar(pane *p, aer_canvas *cv)
     shown[qlen] = 0;
     draw_text(g, cv, qx, base, shown, g->pal.text, qmax);
     int cx = qx + (int)cells * m->cw; /* caret */
-    if (g->focused) aer_fill(cv, cx, y + (h - m->ch) / 2, scaled(g, 2) > 1 ? scaled(g, 2) : 1, m->ch, g->pal.accent, 255);
-    aer_win_damage(g->win, x, y, w, h);
+    if (g->focused) air_fill(cv, cx, y + (h - m->ch) / 2, scaled(g, 2) > 1 ? scaled(g, 2) : 1, m->ch, g->pal.accent, 255);
+    air_win_damage(g->win, x, y, w, h);
 }
 
-static size_t term_marks(void *ctx, const aer_cell *c, uint32_t *out, size_t cap)
+static size_t term_marks(void *ctx, const air_cell *c, uint32_t *out, size_t cap)
 {
-    return aer_term_marks(ctx, c, out, cap);
+    return air_term_marks(ctx, c, out, cap);
 }
 
 static void render_frame(gui *g);
@@ -686,7 +686,7 @@ static bool sync_hold(gui *g)
 {
     bool on = false;
     for (int i = 0; i < MAX_PANES && !on; i++)
-        if (g->panes[i] && pane_visible(g, g->panes[i]) && (aer_term_modes(g->panes[i]->s.term) & AER_MODE_SYNC_OUTPUT)) on = true;
+        if (g->panes[i] && pane_visible(g, g->panes[i]) && (air_term_modes(g->panes[i]->s.term) & AIR_MODE_SYNC_OUTPUT)) on = true;
     if (!on) {
         if (g->sync_armed) {
             struct itimerspec off = { 0 };
@@ -699,7 +699,7 @@ static bool sync_hold(gui *g)
     if (!g->sync_armed) {
         if (g->sync_fd < 0) {
             g->sync_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-            if (g->sync_fd < 0 || aer_loop_add(&g->loop, g->sync_fd, EPOLLIN, on_sync_timer, g) < 0) return false;
+            if (g->sync_fd < 0 || air_loop_add(&g->loop, g->sync_fd, EPOLLIN, on_sync_timer, g) < 0) return false;
         }
         struct itimerspec its = { .it_value = { 0, SYNC_MAX_MS * 1000000L } };
         timerfd_settime(g->sync_fd, 0, &its, NULL);
@@ -710,7 +710,7 @@ static bool sync_hold(gui *g)
 
 static void render(gui *g)
 {
-    if (!g->configured || !g->font || !g->ntabs || aer_win_frame_pending(g->win)) return;
+    if (!g->configured || !g->font || !g->ntabs || air_win_frame_pending(g->win)) return;
     if (sync_hold(g)) return; /* want_draw stays set */
     if (trace_on <= 0) { render_frame(g); return; }
     double t = now_ms();
@@ -718,7 +718,7 @@ static void render(gui *g)
     double t1 = now_ms();
     stats.render_ms += t1 - t;
     stats.frames++;
-    if (stats.lat_t0 > 0 && aer_win_frame_pending(g->win)) { /* a frame was committed */
+    if (stats.lat_t0 > 0 && air_win_frame_pending(g->win)) { /* a frame was committed */
         if (stats.nlat < sizeof stats.lat / sizeof stats.lat[0]) stats.lat[stats.nlat++] = t1 - stats.lat_t0;
         if (stats.key_t0 > 0 && stats.lat_t0 >= stats.key_t0) {
             if (stats.nklat < sizeof stats.klat / sizeof stats.klat[0]) stats.klat[stats.nklat++] = t1 - stats.key_t0;
@@ -728,34 +728,34 @@ static void render(gui *g)
     }
 }
 
-static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t alpha, bool multi)
+static void render_pane(gui *g, pane *p, air_canvas *cv, uint64_t last, uint8_t alpha, bool multi)
 {
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     int ox = p->box.x + g->pad, oy = p->box.y + g->pad;
     int grid_w = p->cols * m->cw, grid_h = p->rows * m->ch;
     bool is_focus = p == focused(g);
     if (last == 0 || g->bg_mod > last) {
-        aer_rect b = p->box; /* padding and remainder around the grid */
-        aer_fill(cv, b.x, b.y, b.w, oy - b.y, g->pal.bg, alpha);
-        aer_fill(cv, b.x, oy + grid_h, b.w, b.y + b.h - oy - grid_h, g->pal.bg, alpha);
-        aer_fill(cv, b.x, oy, ox - b.x, grid_h, g->pal.bg, alpha);
-        aer_fill(cv, ox + grid_w, oy, b.x + b.w - ox - grid_w, grid_h, g->pal.bg, alpha);
+        air_rect b = p->box; /* padding and remainder around the grid */
+        air_fill(cv, b.x, b.y, b.w, oy - b.y, g->pal.bg, alpha);
+        air_fill(cv, b.x, oy + grid_h, b.w, b.y + b.h - oy - grid_h, g->pal.bg, alpha);
+        air_fill(cv, b.x, oy, ox - b.x, grid_h, g->pal.bg, alpha);
+        air_fill(cv, ox + grid_w, oy, b.x + b.w - ox - grid_w, grid_h, g->pal.bg, alpha);
         if (multi && is_focus) /* focused pane of a split: Swiss-red rule on its top edge */
-            aer_fill(cv, b.x, b.y, b.w, scaled(g, 2), g->pal.accent, 255);
-        aer_win_damage(g->win, b.x, b.y, b.w, b.h);
+            air_fill(cv, b.x, b.y, b.w, scaled(g, 2), g->pal.accent, 255);
+        air_win_damage(g->win, b.x, b.y, b.w, b.h);
         last = 0; /* the grid area is redrawn with it */
     }
 
-    aer_cursor cur = aer_term_get_cursor(p->s.term);
-    bool blink = cur.blink || aer_cfg_b(&g->cfg, AER_SET_CURSOR_BLINK);
+    air_cursor cur = air_term_get_cursor(p->s.term);
+    bool blink = cur.blink || air_cfg_b(&g->cfg, AIR_SET_CURSOR_BLINK);
     bool focus = g->focused && is_focus;
-    if (!(aer_term_modes(p->s.term) & AER_MODE_CURSOR_VISIBLE)) cur.visible = false;
+    if (!(air_term_modes(p->s.term) & AIR_MODE_CURSOR_VISIBLE)) cur.visible = false;
     if (blink && focus && !g->blink_on) cur.visible = false;
     if (p->view_off > 0) cur.visible = false;
-    int cfg_style = aer_cfg_e(&g->cfg, AER_SET_CURSOR_STYLE);
-    if (cur.style == AER_CURSOR_BLOCK && !cur.blink && cfg_style != AER_CURSOR_BLOCK) cur.style = (uint8_t)cfg_style;
+    int cfg_style = air_cfg_e(&g->cfg, AIR_SET_CURSOR_STYLE);
+    if (cur.style == AIR_CURSOR_BLOCK && !cur.blink && cfg_style != AIR_CURSOR_BLOCK) cur.style = (uint8_t)cfg_style;
 
-    aer_render_ctx rc = { cv, m, &g->pal, ox, oy, alpha, aer_font_glyph, g->font, term_marks, p->s.term };
+    air_render_ctx rc = { cv, m, &g->pal, ox, oy, alpha, air_font_glyph, g->font, term_marks, p->s.term };
     bool searching = g->search_p == p;
     if (searching) { /* rows under the bar are redrawn with it every frame */
         int bx, by, bw, bh;
@@ -764,10 +764,10 @@ static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t 
     }
     for (int y = 0; y < p->rows; y++) {
         if (last != 0 && p->row_mod[y] <= last) continue;
-        aer_span sp;
+        air_span sp;
         int ns = row_spans(p, y, &sp);
-        aer_render_row(&rc, y, view_row(p, y), p->cols, &sp, ns, y == cur.y ? cur.x : -1, cur, focus);
-        aer_win_damage(g->win, ox, oy + y * m->ch, grid_w, m->ch);
+        air_render_row(&rc, y, view_row(p, y), p->cols, &sp, ns, y == cur.y ? cur.x : -1, cur, focus);
+        air_win_damage(g->win, ox, oy + y * m->ch, grid_w, m->ch);
     }
     if (match_shown(p)) { /* accent underline marks the current match */
         long top = history_lines(p) - p->view_off;
@@ -776,7 +776,7 @@ static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t 
             int y = (int)(l - top);
             if (y < 0 || y >= p->rows || (last != 0 && p->row_mod[y] <= last)) continue;
             int x0 = l == g->search_m.line0 ? g->search_m.x0 : 0, x1 = l == g->search_m.line1 ? g->search_m.x1 : p->cols;
-            aer_fill(cv, ox + x0 * m->cw, oy + (y + 1) * m->ch - t, (x1 - x0) * m->cw, t, g->pal.accent, 255);
+            air_fill(cv, ox + x0 * m->cw, oy + (y + 1) * m->ch - t, (x1 - x0) * m->cw, t, g->pal.accent, 255);
         }
     }
     if (searching) draw_search_bar(p, cv);
@@ -786,24 +786,24 @@ static void render_frame(gui *g)
 {
     g->want_draw = false;
     uint64_t last;
-    aer_canvas *cv = aer_win_begin(g->win, &last);
+    air_canvas *cv = air_win_begin(g->win, &last);
     if (!cv) { g->want_draw = true; return; }
     if (cv->w != g->dev_w || cv->h != g->dev_h) last = 0;
-    uint8_t alpha = (uint8_t)lround(aer_cfg_n(&g->cfg, AER_SET_OPACITY) * 255.0);
+    uint8_t alpha = (uint8_t)lround(air_cfg_n(&g->cfg, AIR_SET_OPACITY) * 255.0);
 
-    aer_pane_rect rs[AER_LAYOUT_MAX_PANES];
-    size_t n = aer_layout_rects(&cur_tab(g)->lay, content_area(g), g->gap, rs, AER_LAYOUT_MAX_PANES);
+    air_pane_rect rs[AIR_LAYOUT_MAX_PANES];
+    size_t n = air_layout_rects(&cur_tab(g)->lay, content_area(g), g->gap, rs, AIR_LAYOUT_MAX_PANES);
     if (last == 0 || g->bg_mod > last) { /* gaps between panes */
-        aer_rect a = content_area(g);
-        aer_fill(cv, a.x, a.y, a.w, a.h, g->pal.border, 255);
-        aer_win_damage(g->win, a.x, a.y, a.w, a.h);
+        air_rect a = content_area(g);
+        air_fill(cv, a.x, a.y, a.w, a.h, g->pal.border, 255);
+        air_win_damage(g->win, a.x, a.y, a.w, a.h);
     }
     if (g->bar_h && (last == 0 || g->title_mod > last)) draw_titlebar(g, cv);
     for (size_t i = 0; i < n; i++) render_pane(g, g->panes[rs[i].pane], cv, last, alpha, n > 1);
 
-    /* Debug aid for visual verification: AER_SCREENSHOT=path.ppm dumps every committed frame
+    /* Debug aid for visual verification: AIR_SCREENSHOT=path.ppm dumps every committed frame
      * exactly as rendered (device pixels). Off unless the variable is set. */
-    const char *shot = getenv("AER_SCREENSHOT");
+    const char *shot = getenv("AIR_SCREENSHOT");
     if (shot) {
         FILE *f = fopen(shot, "wb");
         if (f) {
@@ -816,19 +816,19 @@ static void render_frame(gui *g)
             fclose(f);
         }
     }
-    aer_win_commit(g->win, ++g->frame);
+    air_win_commit(g->win, ++g->frame);
     if (g->frame == 1) trace("first frame committed");
-    if (g->frame == 1 && getenv("AER_DEBUG_KEYS")) {
+    if (g->frame == 1 && getenv("AIR_DEBUG_KEYS")) {
         g->keys_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-        if (g->keys_fd >= 0 && aer_loop_add(&g->loop, g->keys_fd, EPOLLIN, on_keys_timer, g) == 0) {
-            g->keys_next = getenv("AER_DEBUG_KEYS");
+        if (g->keys_fd >= 0 && air_loop_add(&g->loop, g->keys_fd, EPOLLIN, on_keys_timer, g) == 0) {
+            g->keys_next = getenv("AIR_DEBUG_KEYS");
             keys_arm(g, 300);
         }
     }
-    if (g->frame == 1 && getenv("AER_TRACE_STARTUP")) {
+    if (g->frame == 1 && getenv("AIR_TRACE_STARTUP")) {
         struct timespec t;
         clock_gettime(CLOCK_REALTIME, &t);
-        fprintf(stderr, "aer: first-frame-realtime-ns %lld\n", (long long)t.tv_sec * 1000000000LL + t.tv_nsec);
+        fprintf(stderr, "air: first-frame-realtime-ns %lld\n", (long long)t.tv_sec * 1000000000LL + t.tv_nsec);
     }
 }
 
@@ -838,10 +838,10 @@ static void render_frame(gui *g)
 static void update_title(gui *g)
 {
     pane *p = focused(g);
-    const char *t = p && p->title[0] ? p->title : "aer";
+    const char *t = p && p->title[0] ? p->title : "air";
     if (strcmp(t, g->title)) {
         snprintf(g->title, sizeof g->title, "%s", t);
-        if (g->win) aer_win_set_title(g->win, g->title);
+        if (g->win) air_win_set_title(g->win, g->title);
     }
     mark_title(g);
 }
@@ -849,13 +849,13 @@ static void update_title(gui *g)
 static void after_output(pane *p)
 {
     gui *g = p->g;
-    aer_term *t = p->s.term;
+    air_term *t = p->s.term;
     bool any = false, vis = pane_visible(g, p);
     for (uint16_t y = 0; y < p->rows; y++)
-        if (aer_term_row_dirty(t, y)) { any = true; if (p->view_off == 0 && vis) mark_row(p, y); }
-    aer_term_clear_damage(t);
+        if (air_term_row_dirty(t, y)) { any = true; if (p->view_off == 0 && vis) mark_row(p, y); }
+    air_term_clear_damage(t);
     if (any && p->view_off > 0 && vis) mark_pane(p);
-    aer_cursor c = aer_term_get_cursor(t);
+    air_cursor c = air_term_get_cursor(t);
     if (c.x != p->last_cur.x || c.y != p->last_cur.y || c.visible != p->last_cur.visible ||
         c.style != p->last_cur.style) {
         mark_row(p, p->last_cur.y);
@@ -863,7 +863,7 @@ static void after_output(pane *p)
         p->last_cur = c;
     }
     bool changed;
-    const char *title = aer_term_title(t, &changed);
+    const char *title = air_term_title(t, &changed);
     if (changed) {
         snprintf(p->title, sizeof p->title, "%s", title);
         size_t tl = strlen(p->title); /* truncation must not split a UTF-8 sequence */
@@ -878,10 +878,10 @@ static void after_output(pane *p)
         }
         update_title(g);
     }
-    aer_term_take_bell(t); /* visual bell: later */
+    air_term_take_bell(t); /* visual bell: later */
     size_t clen;
-    uint8_t *clip = aer_term_take_clipboard(t, &clen);
-    if (clip && aer_cfg_e(&g->cfg, AER_SET_CLIPBOARD_WRITE) == 0) aer_win_set_clipboard(g->win, (const char *)clip, clen);
+    uint8_t *clip = air_term_take_clipboard(t, &clen);
+    if (clip && air_cfg_e(&g->cfg, AIR_SET_CLIPBOARD_WRITE) == 0) air_win_set_clipboard(g->win, (const char *)clip, clen);
     free(clip);
 }
 
@@ -889,8 +889,8 @@ static void arm_blink(gui *g)
 {
     pane *p = focused(g);
     if (!p) return;
-    aer_cursor c = aer_term_get_cursor(p->s.term);
-    bool want = g->focused && (c.blink || aer_cfg_b(&g->cfg, AER_SET_CURSOR_BLINK)) &&
+    air_cursor c = air_term_get_cursor(p->s.term);
+    bool want = g->focused && (c.blink || air_cfg_b(&g->cfg, AIR_SET_CURSOR_BLINK)) &&
                 now_ms() - g->last_activity < BLINK_IDLE_STOP_MS;
     if (want == g->blink_armed) return;
     g->blink_armed = want;
@@ -913,11 +913,11 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
     pane *p = ctx;
     gui *g = p->g;
     (void)fd;
-    if (ev & EPOLLOUT) aer_session_flush(&p->s);
+    if (ev & EPOLLOUT) air_session_flush(&p->s);
     if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR)) {
         bool more;
         double t = trace_on > 0 ? now_ms() : 0;
-        size_t got = aer_session_pump(&p->s, &more);
+        size_t got = air_session_pump(&p->s, &more);
         if (got) { after_output(p); if (p == focused(g)) activity(g); }
         if (trace_on > 0) {
             stats.pump_ms += now_ms() - t;
@@ -925,15 +925,15 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
             if (got && stats.lat_t0 == 0) stats.lat_t0 = t;
         }
     }
-    if (p->s.eof) aer_loop_del(&g->loop, p->s.pty.master);
-    else aer_loop_mod(&g->loop, p->s.pty.master, EPOLLIN | (aer_session_want_write(&p->s) ? EPOLLOUT : 0u));
+    if (p->s.eof) air_loop_del(&g->loop, p->s.pty.master);
+    else air_loop_mod(&g->loop, p->s.pty.master, EPOLLIN | (air_session_want_write(&p->s) ? EPOLLOUT : 0u));
 }
 
 static void send_bytes(pane *p, const char *b, size_t n)
 {
     if (!n || p->s.eof) return;
-    if (aer_session_send(&p->s, b, n) < 0) fprintf(stderr, "aer: input dropped (child not reading)\n");
-    if (aer_session_want_write(&p->s)) aer_loop_mod(&p->g->loop, p->s.pty.master, EPOLLIN | EPOLLOUT);
+    if (air_session_send(&p->s, b, n) < 0) fprintf(stderr, "air: input dropped (child not reading)\n");
+    if (air_session_want_write(&p->s)) air_loop_mod(&p->g->loop, p->s.pty.master, EPOLLIN | EPOLLOUT);
 }
 
 /* Working directory for a pane opened from p: the directory its shell reported with OSC 7 (when
@@ -941,7 +941,7 @@ static void send_bytes(pane *p, const char *b, size_t n)
 static bool pane_cwd(pane *p, char *out, size_t cap)
 {
     if (!p || p->s.pty.master < 0) return false;
-    const char *host, *dir = aer_term_cwd(p->s.term, &host); /* OSC 7, if the shell reports it */
+    const char *host, *dir = air_term_cwd(p->s.term, &host); /* OSC 7, if the shell reports it */
     char me[256] = "";
     gethostname(me, sizeof me - 1);
     struct stat st;
@@ -971,7 +971,7 @@ static void pane_free(pane *p)
 }
 
 /* Create a pane with a session sized for box. cmd NULL: the configured shell. */
-static pane *pane_new(gui *g, aer_rect box, const char *const *cmd, const char *cwd)
+static pane *pane_new(gui *g, air_rect box, const char *const *cmd, const char *cwd)
 {
     int id = -1;
     for (int i = 0; i < MAX_PANES; i++) if (!g->panes[i]) { id = i; break; }
@@ -989,14 +989,14 @@ static pane *pane_new(gui *g, aer_rect box, const char *const *cmd, const char *
     p->row_mod = calloc((size_t)rows, sizeof *p->row_mod);
     p->tmp_row = calloc((size_t)cols, sizeof *p->tmp_row);
     if (!p->row_mod || !p->tmp_row) { pane_free(p); return NULL; }
-    const char *shell = aer_cfg_s(&g->cfg, AER_SET_SHELL);
+    const char *shell = air_cfg_s(&g->cfg, AIR_SET_SHELL);
     const char *argv[] = { "/bin/sh", "-c", shell, NULL };
     if (!cmd) cmd = shell[0] ? argv : NULL;
-    size_t sb = (size_t)aer_cfg_i(&g->cfg, AER_SET_SCROLLBACK_MIB) << 20;
-    int r = aer_session_start(&p->s, cmd, cwd, p->cols, p->rows, sb);
-    if (r < 0) { fprintf(stderr, "aer: cannot start shell: %s\n", strerror(-r)); pane_free(p); return NULL; }
-    if (aer_loop_add(&g->loop, p->s.pty.master, EPOLLIN, on_pty, p) < 0) {
-        aer_session_stop(&p->s);
+    size_t sb = (size_t)air_cfg_i(&g->cfg, AIR_SET_SCROLLBACK_MIB) << 20;
+    int r = air_session_start(&p->s, cmd, cwd, p->cols, p->rows, sb);
+    if (r < 0) { fprintf(stderr, "air: cannot start shell: %s\n", strerror(-r)); pane_free(p); return NULL; }
+    if (air_loop_add(&g->loop, p->s.pty.master, EPOLLIN, on_pty, p) < 0) {
+        air_session_stop(&p->s);
         pane_free(p);
         return NULL;
     }
@@ -1013,8 +1013,8 @@ static void focus_changed(gui *g, pane *old)
     if (old == p) return;
     if (g->search_p && g->search_p != p) search_close(g);
     if (g->focused) {
-        if (old && g->panes[old->id] == old && (aer_term_modes(old->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(old, "\x1b[O", 3);
-        if (p && (aer_term_modes(p->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(p, "\x1b[I", 3);
+        if (old && g->panes[old->id] == old && (air_term_modes(old->s.term) & AIR_MODE_FOCUS_EVENTS)) send_bytes(old, "\x1b[O", 3);
+        if (p && (air_term_modes(p->s.term) & AIR_MODE_FOCUS_EVENTS)) send_bytes(p, "\x1b[I", 3);
     }
     if (old && g->panes[old->id] == old) mark_row(old, old->last_cur.y);
     mark_bg(g);
@@ -1030,26 +1030,26 @@ static void new_tab(gui *g)
     bool have = pane_cwd(old, cwd, sizeof cwd);
     pane *p = pane_new(g, content_area(g), g->ntabs ? NULL : g->cmd, have ? cwd : NULL);
     if (!p) return;
-    aer_layout_init(&g->tabs[g->ntabs].lay, p->id);
+    air_layout_init(&g->tabs[g->ntabs].lay, p->id);
     g->cur = g->ntabs++;
     if (g->font) layout(g); /* places the new tab; the strip may have appeared (server decorations) */
     focus_changed(g, old);
 }
 
-static void split(gui *g, pane *old, enum aer_split s)
+static void split(gui *g, pane *old, enum air_split s)
 {
     tab *t = cur_tab(g);
-    if (aer_layout_count(&t->lay) >= AER_LAYOUT_MAX_PANES) return;
+    if (air_layout_count(&t->lay) >= AIR_LAYOUT_MAX_PANES) return;
     char cwd[PATH_MAX];
     bool have = pane_cwd(old, cwd, sizeof cwd);
-    aer_rect half = old->box; /* initial size; place_tab sets the real one */
-    if (s == AER_SPLIT_H) half.w /= 2; else half.h /= 2;
+    air_rect half = old->box; /* initial size; place_tab sets the real one */
+    if (s == AIR_SPLIT_H) half.w /= 2; else half.h /= 2;
     pane *p = pane_new(g, half, NULL, have ? cwd : NULL);
     if (!p) return;
-    if (t->lay.zoomed >= 0) aer_layout_toggle_zoom(&t->lay);
-    if (aer_layout_split(&t->lay, s, p->id) < 0) {
-        aer_loop_del(&g->loop, p->s.pty.master);
-        aer_session_stop(&p->s);
+    if (t->lay.zoomed >= 0) air_layout_toggle_zoom(&t->lay);
+    if (air_layout_split(&t->lay, s, p->id) < 0) {
+        air_loop_del(&g->loop, p->s.pty.master);
+        air_session_stop(&p->s);
         pane_free(p);
         return;
     }
@@ -1075,19 +1075,19 @@ static void pane_remove(gui *g, pane *p)
     if (g->ptr_pane == p) g->ptr_pane = NULL;
     int ti = -1;
     for (int i = 0; i < g->ntabs && ti < 0; i++) {
-        const aer_layout *l = &g->tabs[i].lay;
-        for (int k = 0; k < AER_LAYOUT_MAX_NODES; k++)
+        const air_layout *l = &g->tabs[i].lay;
+        for (int k = 0; k < AIR_LAYOUT_MAX_NODES; k++)
             if (l->n[k].used && l->n[k].a < 0 && l->n[k].pane == p->id) { ti = i; break; }
     }
     g->any_exited = p->s.exited; /* the status returned is the last removed pane's; a user close gives 0 */
     if (p->s.exited) g->exit_status = p->s.pty.exit_status;
-    if (!p->s.eof) aer_loop_del(&g->loop, p->s.pty.master);
+    if (!p->s.eof) air_loop_del(&g->loop, p->s.pty.master);
     pid_t pid = p->s.exited ? -1 : p->s.pty.pid;
-    aer_session_stop(&p->s); /* SIGHUP to the process group */
+    air_session_stop(&p->s); /* SIGHUP to the process group */
     for (size_t i = 0; pid > 0 && i < sizeof g->orphans / sizeof g->orphans[0]; i++)
         if (g->orphans[i] <= 0) { g->orphans[i] = pid; pid = -1; }
     if (ti >= 0) {
-        if (aer_layout_count(&g->tabs[ti].lay) > 1) aer_layout_remove(&g->tabs[ti].lay, p->id);
+        if (air_layout_count(&g->tabs[ti].lay) > 1) air_layout_remove(&g->tabs[ti].lay, p->id);
         else { /* last pane: the tab goes */
             memmove(&g->tabs[ti], &g->tabs[ti + 1], (size_t)(g->ntabs - ti - 1) * sizeof g->tabs[0]);
             g->ntabs--;
@@ -1111,7 +1111,7 @@ static void reap_panes(gui *g)
 
 /* ---- window callbacks ---- */
 
-static void on_configure(void *ud, const aer_win_state *st)
+static void on_configure(void *ud, const air_win_state *st)
 {
     gui *g = ud;
     g->wst = *st;
@@ -1129,7 +1129,7 @@ static void on_focus(void *ud, bool in)
     gui *g = ud;
     g->focused = in;
     pane *p = focused(g);
-    if (p && (aer_term_modes(p->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(p, in ? "\x1b[I" : "\x1b[O", 3);
+    if (p && (air_term_modes(p->s.term) & AIR_MODE_FOCUS_EVENTS)) send_bytes(p, in ? "\x1b[I" : "\x1b[O", 3);
     mark_title(g);
     if (p) mark_row(p, p->last_cur.y);
     activity(g);
@@ -1143,30 +1143,30 @@ static void font_delta(gui *g, double d)
 
 /* ---- scrollback search ---- */
 
-static const aer_cell *search_row(void *ctx, long line, uint16_t *len) { return abs_row(ctx, line, len); }
+static const air_cell *search_row(void *ctx, long line, uint16_t *len) { return abs_row(ctx, line, len); }
 
-static aer_search_src search_src(pane *p)
+static air_search_src search_src(pane *p)
 {
     long hist = history_lines(p);
-    bool alt = aer_term_modes(p->s.term) & AER_MODE_ALT_SCREEN; /* history belongs to the primary screen */
-    return (aer_search_src){ search_row, p, alt ? hist : 0, hist + p->rows - 1, p->cols };
+    bool alt = air_term_modes(p->s.term) & AIR_MODE_ALT_SCREEN; /* history belongs to the primary screen */
+    return (air_search_src){ search_row, p, alt ? hist : 0, hist + p->rows - 1, p->cols };
 }
 
 /* Find from (line, x) in direction dir; on success select the match and bring it into view. */
 static void search_go(gui *g, long line, int x, int dir)
 {
     pane *p = g->search_p;
-    uint32_t q[AER_SEARCH_QUERY_MAX];
+    uint32_t q[AIR_SEARCH_QUERY_MAX];
     int fold;
-    size_t qn = aer_search_prepare(g->search_q, g->search_len, q, AER_SEARCH_QUERY_MAX, &fold);
-    aer_search_src src = search_src(p);
-    aer_match m;
-    g->search_has = qn && aer_search_find(&src, q, qn, fold, line, x, dir, &m);
+    size_t qn = air_search_prepare(g->search_q, g->search_len, q, AIR_SEARCH_QUERY_MAX, &fold);
+    air_search_src src = search_src(p);
+    air_match m;
+    g->search_has = qn && air_search_find(&src, q, qn, fold, line, x, dir, &m);
     g->search_n = g->search_i = 0;
     if (g->search_has) {
         g->search_m = m;
         size_t before;
-        g->search_n = aer_search_count(&src, q, qn, fold, m.line0, m.x0, &before);
+        g->search_n = air_search_count(&src, q, qn, fold, m.line0, m.x0, &before);
         g->search_i = before + 1;
         p->sel_a = (sel_pt){ m.x0, m.line0 };
         p->sel_b = (sel_pt){ m.x1, m.line1 };
@@ -1195,7 +1195,7 @@ static void search_key(gui *g, uint32_t ks, const char *text, size_t len, unsign
     case XKB_KEY_Return:
     case XKB_KEY_KP_Enter:
         if (!g->search_has) { search_go(g, g->search_anchor.line, g->search_anchor.x, -1); return; }
-        if (mods & AER_MOD_SHIFT) search_go(g, g->search_m.line0, g->search_m.x0, 1);
+        if (mods & AIR_MOD_SHIFT) search_go(g, g->search_m.line0, g->search_m.x0, 1);
         else search_go(g, g->search_m.line0, g->search_m.x0, -1);
         return;
     case XKB_KEY_BackSpace:
@@ -1203,7 +1203,7 @@ static void search_key(gui *g, uint32_t ks, const char *text, size_t len, unsign
         if (g->search_len > 0) g->search_len--;
         break;
     default:
-        if (mods & (AER_MOD_CTRL | AER_MOD_ALT | AER_MOD_SUPER)) return;
+        if (mods & (AIR_MOD_CTRL | AIR_MOD_ALT | AIR_MOD_SUPER)) return;
         if (len == 0 || (unsigned char)text[0] < 0x20 || text[0] == 0x7f) return;
         if (len > sizeof g->search_q - 1 - g->search_len) return;
         memcpy(g->search_q + g->search_len, text, len);
@@ -1234,49 +1234,49 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     if (trace_on > 0 && stats.key_t0 == 0) stats.key_t0 = now_ms();
     long page = p->rows > 1 ? p->rows - 1 : 1;
     tab *t = cur_tab(g);
-    aer_rect area = content_area(g);
-    switch (aer_keymap_lookup(&g->keymap, ks, mods)) {
-    case AER_SET_KEY_COPY: copy_selection(p); return;
-    case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win); return;
-    case AER_SET_KEY_SEARCH: search_toggle(g, p); return;
-    case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
-    case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
-    case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return;
-    case AER_SET_KEY_PAGE_UP: set_view(p, p->view_off + page); return;
-    case AER_SET_KEY_PAGE_DOWN: set_view(p, p->view_off - page); return;
-    case AER_SET_KEY_SCROLL_TOP: set_view(p, LONG_MAX); return;
-    case AER_SET_KEY_SCROLL_BOTTOM: set_view(p, 0); return;
-    case AER_SET_KEY_NEW_TAB: new_tab(g); return;
-    case AER_SET_KEY_CLOSE: pane_remove(g, p); return;
-    case AER_SET_KEY_NEXT_TAB: switch_tab(g, (g->cur + 1) % g->ntabs); return;
-    case AER_SET_KEY_PREV_TAB: switch_tab(g, (g->cur + g->ntabs - 1) % g->ntabs); return;
-    case AER_SET_KEY_SPLIT_RIGHT: split(g, p, AER_SPLIT_H); return;
-    case AER_SET_KEY_SPLIT_DOWN: split(g, p, AER_SPLIT_V); return;
-    case AER_SET_KEY_FOCUS_LEFT:
-    case AER_SET_KEY_FOCUS_RIGHT:
-    case AER_SET_KEY_FOCUS_UP:
-    case AER_SET_KEY_FOCUS_DOWN: {
-        static const enum aer_dir dirs[] = { AER_DIR_LEFT, AER_DIR_RIGHT, AER_DIR_UP, AER_DIR_DOWN };
-        int a = aer_keymap_lookup(&g->keymap, ks, mods) - AER_SET_KEY_FOCUS_LEFT;
-        if (aer_layout_focus_dir(&t->lay, area, g->gap, dirs[a])) focus_changed(g, p);
+    air_rect area = content_area(g);
+    switch (air_keymap_lookup(&g->keymap, ks, mods)) {
+    case AIR_SET_KEY_COPY: copy_selection(p); return;
+    case AIR_SET_KEY_PASTE: if (!g->search_p) air_win_request_paste(g->win); return;
+    case AIR_SET_KEY_SEARCH: search_toggle(g, p); return;
+    case AIR_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
+    case AIR_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
+    case AIR_SET_KEY_FONT_RESET: font_delta(g, 0); return;
+    case AIR_SET_KEY_PAGE_UP: set_view(p, p->view_off + page); return;
+    case AIR_SET_KEY_PAGE_DOWN: set_view(p, p->view_off - page); return;
+    case AIR_SET_KEY_SCROLL_TOP: set_view(p, LONG_MAX); return;
+    case AIR_SET_KEY_SCROLL_BOTTOM: set_view(p, 0); return;
+    case AIR_SET_KEY_NEW_TAB: new_tab(g); return;
+    case AIR_SET_KEY_CLOSE: pane_remove(g, p); return;
+    case AIR_SET_KEY_NEXT_TAB: switch_tab(g, (g->cur + 1) % g->ntabs); return;
+    case AIR_SET_KEY_PREV_TAB: switch_tab(g, (g->cur + g->ntabs - 1) % g->ntabs); return;
+    case AIR_SET_KEY_SPLIT_RIGHT: split(g, p, AIR_SPLIT_H); return;
+    case AIR_SET_KEY_SPLIT_DOWN: split(g, p, AIR_SPLIT_V); return;
+    case AIR_SET_KEY_FOCUS_LEFT:
+    case AIR_SET_KEY_FOCUS_RIGHT:
+    case AIR_SET_KEY_FOCUS_UP:
+    case AIR_SET_KEY_FOCUS_DOWN: {
+        static const enum air_dir dirs[] = { AIR_DIR_LEFT, AIR_DIR_RIGHT, AIR_DIR_UP, AIR_DIR_DOWN };
+        int a = air_keymap_lookup(&g->keymap, ks, mods) - AIR_SET_KEY_FOCUS_LEFT;
+        if (air_layout_focus_dir(&t->lay, area, g->gap, dirs[a])) focus_changed(g, p);
         return;
     }
-    case AER_SET_KEY_ZOOM: aer_layout_toggle_zoom(&t->lay); place_tab(g); return;
-    case AER_SET_KEY_RESIZE_LEFT:
-    case AER_SET_KEY_RESIZE_RIGHT:
-    case AER_SET_KEY_RESIZE_UP:
-    case AER_SET_KEY_RESIZE_DOWN: {
-        static const enum aer_dir dirs[] = { AER_DIR_LEFT, AER_DIR_RIGHT, AER_DIR_UP, AER_DIR_DOWN };
-        int a = aer_keymap_lookup(&g->keymap, ks, mods) - AER_SET_KEY_RESIZE_LEFT;
-        if (t->lay.zoomed < 0 && aer_layout_resize(&t->lay, dirs[a], 0.05f)) place_tab(g);
+    case AIR_SET_KEY_ZOOM: air_layout_toggle_zoom(&t->lay); place_tab(g); return;
+    case AIR_SET_KEY_RESIZE_LEFT:
+    case AIR_SET_KEY_RESIZE_RIGHT:
+    case AIR_SET_KEY_RESIZE_UP:
+    case AIR_SET_KEY_RESIZE_DOWN: {
+        static const enum air_dir dirs[] = { AIR_DIR_LEFT, AIR_DIR_RIGHT, AIR_DIR_UP, AIR_DIR_DOWN };
+        int a = air_keymap_lookup(&g->keymap, ks, mods) - AIR_SET_KEY_RESIZE_LEFT;
+        if (t->lay.zoomed < 0 && air_layout_resize(&t->lay, dirs[a], 0.05f)) place_tab(g);
         return;
     }
-    case AER_SET_KEY_BALANCE: aer_layout_balance(&t->lay); place_tab(g); return;
+    case AIR_SET_KEY_BALANCE: air_layout_balance(&t->lay); place_tab(g); return;
     default: break;
     }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }
     char out[64];
-    size_t n = aer_key_encode(ks, text, len, mods, aer_term_modes(p->s.term), out, sizeof out);
+    size_t n = air_key_encode(ks, text, len, mods, air_term_modes(p->s.term), out, sizeof out);
     if (n) { set_view(p, 0); send_bytes(p, out, n); }
 }
 
@@ -1287,7 +1287,7 @@ static void on_paste(void *ud, const char *data, size_t len)
     if (!p) return;
     char *buf = malloc(len + 16);
     if (!buf) return;
-    size_t n = aer_paste_encode(data, len, aer_term_modes(p->s.term), buf, len + 16);
+    size_t n = air_paste_encode(data, len, air_term_modes(p->s.term), buf, len + 16);
     set_view(p, 0);
     send_bytes(p, buf, n);
     free(buf);
@@ -1297,10 +1297,10 @@ static void on_paste(void *ud, const char *data, size_t len)
 static pane *pane_at(gui *g, double lx, double ly)
 {
     int x = (int)(lx * g->wst.scale), y = (int)(ly * g->wst.scale);
-    aer_pane_rect rs[AER_LAYOUT_MAX_PANES];
-    size_t n = aer_layout_rects(&cur_tab(g)->lay, content_area(g), g->gap, rs, AER_LAYOUT_MAX_PANES);
+    air_pane_rect rs[AIR_LAYOUT_MAX_PANES];
+    size_t n = air_layout_rects(&cur_tab(g)->lay, content_area(g), g->gap, rs, AIR_LAYOUT_MAX_PANES);
     for (size_t i = 0; i < n; i++) {
-        aer_rect r = rs[i].r;
+        air_rect r = rs[i].r;
         if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return g->panes[rs[i].pane];
     }
     return NULL;
@@ -1310,7 +1310,7 @@ static pane *pane_at(gui *g, double lx, double ly)
 static sel_pt cell_at(pane *p, double lx, double ly)
 {
     gui *g = p->g;
-    const aer_metrics *m = aer_font_metrics(g->font);
+    const air_metrics *m = air_font_metrics(g->font);
     double s = g->wst.scale;
     int x = (int)floor((lx * s - p->box.x - g->pad + m->cw / 2.0) / m->cw);
     int y = (int)floor((ly * s - p->box.y - g->pad) / m->ch);
@@ -1323,25 +1323,25 @@ static sel_pt cell_at(pane *p, double lx, double ly)
 
 static unsigned edge_at(gui *g, double lx, double ly)
 {
-    const aer_win_state *st = &g->wst;
-    if (!g->edge) return AER_EDGE_NONE;
+    const air_win_state *st = &g->wst;
+    if (!g->edge) return AIR_EDGE_NONE;
     unsigned e = 0;
-    if (lx < g->edge) e |= AER_EDGE_LEFT;
-    if (lx >= st->w - g->edge) e |= AER_EDGE_RIGHT;
-    if (ly < g->edge) e |= AER_EDGE_TOP;
-    if (ly >= st->h - g->edge) e |= AER_EDGE_BOTTOM;
+    if (lx < g->edge) e |= AIR_EDGE_LEFT;
+    if (lx >= st->w - g->edge) e |= AIR_EDGE_RIGHT;
+    if (ly < g->edge) e |= AIR_EDGE_TOP;
+    if (ly >= st->h - g->edge) e |= AIR_EDGE_BOTTOM;
     return e;
 }
 
 /* Report a pointer event to the program in p if it enabled mouse tracking. Shift keeps local
  * selection available (xterm convention). Returns true if the event was consumed. */
-static bool mouse_report(pane *p, enum aer_ptr_ev ev, double lx, double ly, int button, unsigned mods, bool chrome)
+static bool mouse_report(pane *p, enum air_ptr_ev ev, double lx, double ly, int button, unsigned mods, bool chrome)
 {
     gui *g = p->g;
-    uint32_t modes = aer_term_modes(p->s.term);
-    if (!(modes & AER_MODE_MOUSE_TRACKING) || (mods & AER_MOD_SHIFT) || p->view_off) return false;
-    if (chrome && !(ev == AER_PTR_RELEASE && p->mouse_held)) return false;
-    const aer_metrics *m = aer_font_metrics(g->font);
+    uint32_t modes = air_term_modes(p->s.term);
+    if (!(modes & AIR_MODE_MOUSE_TRACKING) || (mods & AIR_MOD_SHIFT) || p->view_off) return false;
+    if (chrome && !(ev == AIR_PTR_RELEASE && p->mouse_held)) return false;
+    const air_metrics *m = air_font_metrics(g->font);
     double s = g->wst.scale;
     double px = lx * s - p->box.x - g->pad, py = ly * s - p->box.y - g->pad;
     if (px < 0) px = 0;
@@ -1349,25 +1349,25 @@ static bool mouse_report(pane *p, enum aer_ptr_ev ev, double lx, double ly, int 
     uint32_t col = (uint32_t)(px / m->cw), row = (uint32_t)(py / m->ch);
     if (col >= p->cols) col = (uint32_t)p->cols - 1;
     if (row >= p->rows) row = (uint32_t)p->rows - 1;
-    enum aer_mouse_kind k;
+    enum air_mouse_kind k;
     int b = button;
-    if (ev == AER_PTR_PRESS) { k = AER_MOUSE_PRESS; p->mouse_held |= 1u << b; }
-    else if (ev == AER_PTR_RELEASE) {
+    if (ev == AIR_PTR_PRESS) { k = AIR_MOUSE_PRESS; p->mouse_held |= 1u << b; }
+    else if (ev == AIR_PTR_RELEASE) {
         if (!(p->mouse_held & (1u << b))) return false; /* press was not reported (e.g. Shift) */
-        k = AER_MOUSE_RELEASE;
+        k = AIR_MOUSE_RELEASE;
         p->mouse_held &= ~(1u << b);
     } else {
-        bool pix = modes & AER_MODE_MOUSE_SGR_PIXELS; /* report motion only when the position changes */
+        bool pix = modes & AIR_MODE_MOUSE_SGR_PIXELS; /* report motion only when the position changes */
         uint32_t ux = pix ? (uint32_t)px : col, uy = pix ? (uint32_t)py : row;
         if (ux == p->mouse_last_x && uy == p->mouse_last_y) return true;
         p->mouse_last_x = ux;
         p->mouse_last_y = uy;
-        k = AER_MOUSE_MOTION;
+        k = AIR_MOUSE_MOTION;
         b = 0;
         for (int i = 1; i <= 3; i++) if (p->mouse_held & (1u << i)) { b = i; break; }
     }
     char out[64];
-    size_t n = aer_mouse_encode(k, b, p->mouse_held != 0, mods, col, row, (uint32_t)px, (uint32_t)py, modes, out, sizeof out);
+    size_t n = air_mouse_encode(k, b, p->mouse_held != 0, mods, col, row, (uint32_t)px, (uint32_t)py, modes, out, sizeof out);
     if (n) send_bytes(p, out, n);
     return true;
 }
@@ -1375,34 +1375,34 @@ static bool mouse_report(pane *p, enum aer_ptr_ev ev, double lx, double ly, int 
 /* Close tab i with all its panes. */
 static void close_tab(gui *g, int i)
 {
-    while (i < g->ntabs && aer_layout_count(&g->tabs[i].lay) > 1)
-        pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
-    if (i < g->ntabs) pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
+    while (i < g->ntabs && air_layout_count(&g->tabs[i].lay) > 1)
+        pane_remove(g, g->panes[air_layout_focused(&g->tabs[i].lay)]);
+    if (i < g->ntabs) pane_remove(g, g->panes[air_layout_focused(&g->tabs[i].lay)]);
 }
 
 static void bar_click(gui *g, int hit, int button)
 {
     if (hit >= HIT_TAB) { /* close glyph (left button) or middle click anywhere on a tab closes it */
         int i = hit >= HIT_TAB_CLOSE ? hit - HIT_TAB_CLOSE : hit - HIT_TAB;
-        if (hit >= HIT_TAB_CLOSE ? button == AER_BTN_LEFT || button == AER_BTN_MIDDLE : button == AER_BTN_MIDDLE) close_tab(g, i);
-        else if (button == AER_BTN_LEFT) switch_tab(g, i);
+        if (hit >= HIT_TAB_CLOSE ? button == AIR_BTN_LEFT || button == AIR_BTN_MIDDLE : button == AIR_BTN_MIDDLE) close_tab(g, i);
+        else if (button == AIR_BTN_LEFT) switch_tab(g, i);
         return;
     }
-    if (button != AER_BTN_LEFT) return;
+    if (button != AIR_BTN_LEFT) return;
     if (hit == HIT_NEW) new_tab(g);
-    else if (hit == HIT_MIN) aer_win_minimize(g->win);
-    else if (hit == HIT_MAX) aer_win_toggle_maximize(g->win);
+    else if (hit == HIT_MIN) air_win_minimize(g->win);
+    else if (hit == HIT_MAX) air_win_toggle_maximize(g->win);
     else if (hit == HIT_CLOSE) g->quit = true;
 }
 
-static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int button, unsigned mods)
+static void on_pointer(void *ud, enum air_ptr_ev ev, double x, double y, int button, unsigned mods)
 {
     gui *g = ud;
     if (!g->font || !g->ntabs) return;
     unsigned edge = edge_at(g, x, y);
     bool in_bar = !edge && y * g->wst.scale < g->bar_h;
-    if (ev == AER_PTR_RELEASE && g->ptr_pane) { edge = 0; in_bar = false; } /* press began in a pane: finish there */
-    int hit = in_bar && ev != AER_PTR_LEAVE ? bar_hit(g, x, y) : HIT_NONE;
+    if (ev == AIR_PTR_RELEASE && g->ptr_pane) { edge = 0; in_bar = false; } /* press began in a pane: finish there */
+    int hit = in_bar && ev != AIR_PTR_LEAVE ? bar_hit(g, x, y) : HIT_NONE;
     if (hit != g->hover) { g->hover = hit; mark_title(g); }
     pane *under = in_bar || edge ? NULL : pane_at(g, x, y);
     pane *p = g->ptr_pane ? g->ptr_pane : under;
@@ -1410,64 +1410,64 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
     /* Dividers between panes: drag with the left button to resize. */
     double sc = g->wst.scale;
     if (g->drag_node >= 0) {
-        if (ev == AER_PTR_MOTION &&
-            aer_layout_drag(&cur_tab(g)->lay, content_area(g), g->gap, g->drag_node, (int)(x * sc), (int)(y * sc)))
+        if (ev == AIR_PTR_MOTION &&
+            air_layout_drag(&cur_tab(g)->lay, content_area(g), g->gap, g->drag_node, (int)(x * sc), (int)(y * sc)))
             place_tab(g);
-        if (ev == AER_PTR_RELEASE) g->drag_node = -1;
+        if (ev == AIR_PTR_RELEASE) g->drag_node = -1;
         return;
     }
-    int div = in_bar || edge || g->ptr_pane || ev == AER_PTR_LEAVE ? -1
-              : aer_layout_divider_at(&cur_tab(g)->lay, content_area(g), g->gap, (int)(x * sc), (int)(y * sc), scaled(g, 3));
+    int div = in_bar || edge || g->ptr_pane || ev == AIR_PTR_LEAVE ? -1
+              : air_layout_divider_at(&cur_tab(g)->lay, content_area(g), g->gap, (int)(x * sc), (int)(y * sc), scaled(g, 3));
     if (div >= 0) {
-        if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT) g->drag_node = div;
-        else aer_win_set_pointer(g->win, cur_tab(g)->lay.n[div].split == AER_SPLIT_H ? AER_PTR_RESIZE_E : AER_PTR_RESIZE_S);
+        if (ev == AIR_PTR_PRESS && button == AIR_BTN_LEFT) g->drag_node = div;
+        else air_win_set_pointer(g->win, cur_tab(g)->lay.n[div].split == AIR_SPLIT_H ? AIR_PTR_RESIZE_E : AIR_PTR_RESIZE_S);
         return;
     }
 
-    if (ev == AER_PTR_MOTION || ev == AER_PTR_ENTER) {
-        static const enum aer_ptr_shape shapes[16] = {
-            [AER_EDGE_TOP] = AER_PTR_RESIZE_N, [AER_EDGE_BOTTOM] = AER_PTR_RESIZE_S,
-            [AER_EDGE_LEFT] = AER_PTR_RESIZE_W, [AER_EDGE_RIGHT] = AER_PTR_RESIZE_E,
-            [AER_EDGE_TOP | AER_EDGE_LEFT] = AER_PTR_RESIZE_NW, [AER_EDGE_TOP | AER_EDGE_RIGHT] = AER_PTR_RESIZE_NE,
-            [AER_EDGE_BOTTOM | AER_EDGE_LEFT] = AER_PTR_RESIZE_SW, [AER_EDGE_BOTTOM | AER_EDGE_RIGHT] = AER_PTR_RESIZE_SE,
+    if (ev == AIR_PTR_MOTION || ev == AIR_PTR_ENTER) {
+        static const enum air_ptr_shape shapes[16] = {
+            [AIR_EDGE_TOP] = AIR_PTR_RESIZE_N, [AIR_EDGE_BOTTOM] = AIR_PTR_RESIZE_S,
+            [AIR_EDGE_LEFT] = AIR_PTR_RESIZE_W, [AIR_EDGE_RIGHT] = AIR_PTR_RESIZE_E,
+            [AIR_EDGE_TOP | AIR_EDGE_LEFT] = AIR_PTR_RESIZE_NW, [AIR_EDGE_TOP | AIR_EDGE_RIGHT] = AIR_PTR_RESIZE_NE,
+            [AIR_EDGE_BOTTOM | AIR_EDGE_LEFT] = AIR_PTR_RESIZE_SW, [AIR_EDGE_BOTTOM | AIR_EDGE_RIGHT] = AIR_PTR_RESIZE_SE,
         };
-        aer_win_set_pointer(g->win, edge ? shapes[edge] : in_bar ? AER_PTR_DEFAULT : AER_PTR_TEXT);
+        air_win_set_pointer(g->win, edge ? shapes[edge] : in_bar ? AIR_PTR_DEFAULT : AIR_PTR_TEXT);
         if (!p) return;
-        if (ev == AER_PTR_MOTION && mouse_report(p, ev, x, y, 0, mods, edge || in_bar)) return;
-        if (p->selecting && ev == AER_PTR_MOTION) {
+        if (ev == AIR_PTR_MOTION && mouse_report(p, ev, x, y, 0, mods, edge || in_bar)) return;
+        if (p->selecting && ev == AIR_PTR_MOTION) {
             sel_pt c = cell_at(p, x, y);
             if (c.x != p->sel_b.x || c.line != p->sel_b.line) { p->sel_b = c; p->has_sel = true; mark_pane(p); }
         }
         return;
     }
-    if (ev == AER_PTR_LEAVE) return;
-    if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT && edge) { aer_win_begin_resize(g->win, edge); return; }
+    if (ev == AIR_PTR_LEAVE) return;
+    if (ev == AIR_PTR_PRESS && button == AIR_BTN_LEFT && edge) { air_win_begin_resize(g->win, edge); return; }
     if (in_bar) {
-        if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT && hit == HIT_NONE) {
+        if (ev == AIR_PTR_PRESS && button == AIR_BTN_LEFT && hit == HIT_NONE) {
             double t = now_ms();
             bool dbl = t - g->click_time < 400;
             g->click_time = t;
-            if (dbl) aer_win_toggle_maximize(g->win);
-            else aer_win_begin_move(g->win);
-        } else if (ev == AER_PTR_PRESS && hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AER_BTN_LEFT) {
+            if (dbl) air_win_toggle_maximize(g->win);
+            else air_win_begin_move(g->win);
+        } else if (ev == AIR_PTR_PRESS && hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AIR_BTN_LEFT) {
             bar_click(g, hit, button); /* tabs switch on press */
-        } else if (ev == AER_PTR_RELEASE && hit != HIT_NONE && !(hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AER_BTN_LEFT)) {
+        } else if (ev == AIR_PTR_RELEASE && hit != HIT_NONE && !(hit >= HIT_TAB && hit < HIT_TAB_CLOSE && button == AIR_BTN_LEFT)) {
             bar_click(g, hit, button);
         }
         return;
     }
     if (!p) return;
-    if (ev == AER_PTR_PRESS && p != focused(g)) { /* click focuses a pane */
+    if (ev == AIR_PTR_PRESS && p != focused(g)) { /* click focuses a pane */
         pane *old = focused(g);
-        aer_layout_focus_pane(&cur_tab(g)->lay, p->id);
+        air_layout_focus_pane(&cur_tab(g)->lay, p->id);
         focus_changed(g, old);
     }
-    if (ev == AER_PTR_PRESS) g->ptr_pane = p;
+    if (ev == AIR_PTR_PRESS) g->ptr_pane = p;
     if (mouse_report(p, ev, x, y, button, mods, false)) {
-        if (ev == AER_PTR_RELEASE && !p->mouse_held && !p->selecting) g->ptr_pane = NULL;
+        if (ev == AIR_PTR_RELEASE && !p->mouse_held && !p->selecting) g->ptr_pane = NULL;
         return;
     }
-    if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT) {
+    if (ev == AIR_PTR_PRESS && button == AIR_BTN_LEFT) {
         double t = now_ms();
         g->click_count = t - g->click_time < 400 ? g->click_count + 1 : 1;
         g->click_time = t;
@@ -1484,12 +1484,12 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
             p->selecting = true;
         }
         mark_pane(p);
-    } else if (ev == AER_PTR_RELEASE && button == AER_BTN_LEFT) {
+    } else if (ev == AIR_PTR_RELEASE && button == AIR_BTN_LEFT) {
         p->selecting = false;
-    } else if (ev == AER_PTR_PRESS && button == AER_BTN_MIDDLE) {
-        aer_win_request_paste(g->win);
+    } else if (ev == AIR_PTR_PRESS && button == AIR_BTN_MIDDLE) {
+        air_win_request_paste(g->win);
     }
-    if (ev == AER_PTR_RELEASE && !p->selecting && !p->mouse_held) g->ptr_pane = NULL;
+    if (ev == AIR_PTR_RELEASE && !p->selecting && !p->mouse_held) g->ptr_pane = NULL;
 }
 
 static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
@@ -1502,18 +1502,18 @@ static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
     int n = (int)p->scroll_acc;
     if (!n) return;
     p->scroll_acc -= n;
-    uint32_t modes = aer_term_modes(p->s.term);
-    if ((modes & AER_MODE_MOUSE_TRACKING) && !(mods & AER_MOD_SHIFT) && !p->view_off) {
+    uint32_t modes = air_term_modes(p->s.term);
+    if ((modes & AIR_MODE_MOUSE_TRACKING) && !(mods & AIR_MOD_SHIFT) && !p->view_off) {
         /* Wheel as buttons 4 (up) / 5 (down), one report per line. */
-        for (int i = 0; i < abs(n); i++) mouse_report(p, AER_PTR_PRESS, x, y, n < 0 ? 4 : 5, mods, false);
+        for (int i = 0; i < abs(n); i++) mouse_report(p, AIR_PTR_PRESS, x, y, n < 0 ? 4 : 5, mods, false);
         p->mouse_held &= ~(1u << 4 | 1u << 5); /* wheel buttons have no release */
         return;
     }
-    if ((modes & (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL)) == (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL)) {
+    if ((modes & (AIR_MODE_ALT_SCREEN | AIR_MODE_ALT_SCROLL)) == (AIR_MODE_ALT_SCREEN | AIR_MODE_ALT_SCROLL)) {
         /* Alternate-scroll: wheel becomes arrow keys in full-screen apps (less, vim). */
         char out[16];
         uint32_t ks = n < 0 ? XKB_KEY_Up : XKB_KEY_Down;
-        size_t len = aer_key_encode(ks, "", 0, 0, modes, out, sizeof out);
+        size_t len = air_key_encode(ks, "", 0, 0, modes, out, sizeof out);
         for (int i = 0; i < abs(n) * 3; i++) send_bytes(p, out, len);
     } else {
         set_view(p, p->view_off - n * 3);
@@ -1528,18 +1528,18 @@ static void on_watch(void *ud, int fd, unsigned events);
 
 static bool wl_readable;
 static void on_wl(void *ctx, int fd, uint32_t ev) { (void)ctx; (void)fd; (void)ev; wl_readable = true; }
-static void on_wl_timer(void *ctx, int fd, uint32_t ev) { (void)fd; (void)ev; aer_win_timer(((gui *)ctx)->win); }
-static void on_watched(void *ctx, int fd, uint32_t ev) { (void)ev; aer_win_fd_ready(((gui *)ctx)->win, fd); }
+static void on_wl_timer(void *ctx, int fd, uint32_t ev) { (void)fd; (void)ev; air_win_timer(((gui *)ctx)->win); }
+static void on_watched(void *ctx, int fd, uint32_t ev) { (void)ev; air_win_fd_ready(((gui *)ctx)->win, fd); }
 static void on_watch(void *ud, int fd, unsigned events)
 {
     gui *g = ud;
-    if (!events) { aer_loop_del(&g->loop, fd); return; }
-    uint32_t ev = ((events & AER_WATCH_IN) ? EPOLLIN : 0u) | ((events & AER_WATCH_OUT) ? EPOLLOUT : 0u);
-    if (aer_loop_mod(&g->loop, fd, ev) < 0) aer_loop_add(&g->loop, fd, ev, on_watched, g);
+    if (!events) { air_loop_del(&g->loop, fd); return; }
+    uint32_t ev = ((events & AIR_WATCH_IN) ? EPOLLIN : 0u) | ((events & AIR_WATCH_OUT) ? EPOLLOUT : 0u);
+    if (air_loop_mod(&g->loop, fd, ev) < 0) air_loop_add(&g->loop, fd, ev, on_watched, g);
 }
 
 /* Debug aid for visual verification of interactions (no input injection exists on some
- * compositors): AER_DEBUG_KEYS="ctrl+shift+f f o o Return @500 Escape" replays keys through
+ * compositors): AIR_DEBUG_KEYS="ctrl+shift+f f o o Return @500 Escape" replays keys through
  * on_key, one every 120 ms after the first frame; "@ms" waits; "mv:X,Y", "dn:X,Y", "up:X,Y"
  * (left button) and "mid:X,Y" (middle click) replay pointer events at logical coordinates.
  * Off unless the variable is set. */
@@ -1549,7 +1549,7 @@ static void keys_arm(gui *g, long ms)
     timerfd_settime(g->keys_fd, 0, &its, NULL);
 }
 
-static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int button, unsigned mods);
+static void on_pointer(void *ud, enum air_ptr_ev ev, double x, double y, int button, unsigned mods);
 
 static void on_keys_timer(void *ctx, int fd, uint32_t ev)
 {
@@ -1569,12 +1569,12 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
     double px, py;
     char kind[4];
     if (sscanf(tok, "%3[a-z]:%lf,%lf", kind, &px, &py) == 3) { /* pointer, logical px */
-        if (!strcmp(kind, "mv")) on_pointer(g, AER_PTR_MOTION, px, py, 0, 0);
-        else if (!strcmp(kind, "dn")) on_pointer(g, AER_PTR_PRESS, px, py, AER_BTN_LEFT, 0);
-        else if (!strcmp(kind, "up")) on_pointer(g, AER_PTR_RELEASE, px, py, AER_BTN_LEFT, 0);
+        if (!strcmp(kind, "mv")) on_pointer(g, AIR_PTR_MOTION, px, py, 0, 0);
+        else if (!strcmp(kind, "dn")) on_pointer(g, AIR_PTR_PRESS, px, py, AIR_BTN_LEFT, 0);
+        else if (!strcmp(kind, "up")) on_pointer(g, AIR_PTR_RELEASE, px, py, AIR_BTN_LEFT, 0);
         else if (!strcmp(kind, "mid")) {
-            on_pointer(g, AER_PTR_PRESS, px, py, AER_BTN_MIDDLE, 0);
-            on_pointer(g, AER_PTR_RELEASE, px, py, AER_BTN_MIDDLE, 0);
+            on_pointer(g, AIR_PTR_PRESS, px, py, AIR_BTN_MIDDLE, 0);
+            on_pointer(g, AIR_PTR_RELEASE, px, py, AIR_BTN_MIDDLE, 0);
         }
         if (g->keys_next) keys_arm(g, 120);
         return;
@@ -1582,17 +1582,17 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
     unsigned mods = 0;
     char *name = tok;
     for (;;) {
-        if (!strncmp(name, "ctrl+", 5)) { mods |= AER_MOD_CTRL; name += 5; }
-        else if (!strncmp(name, "shift+", 6)) { mods |= AER_MOD_SHIFT; name += 6; }
-        else if (!strncmp(name, "alt+", 4)) { mods |= AER_MOD_ALT; name += 4; }
+        if (!strncmp(name, "ctrl+", 5)) { mods |= AIR_MOD_CTRL; name += 5; }
+        else if (!strncmp(name, "shift+", 6)) { mods |= AIR_MOD_SHIFT; name += 6; }
+        else if (!strncmp(name, "alt+", 4)) { mods |= AIR_MOD_ALT; name += 4; }
         else break;
     }
     xkb_keysym_t ks = xkb_keysym_from_name(name, XKB_KEYSYM_NO_FLAGS);
     char text[8] = { 0 };
     int tl = 0;
-    if (ks != XKB_KEY_NoSymbol && !(mods & AER_MOD_CTRL)) {
+    if (ks != XKB_KEY_NoSymbol && !(mods & AIR_MOD_CTRL)) {
         uint32_t cp = xkb_keysym_to_utf32(ks);
-        if (cp >= 0x20 && cp != 0x7f) tl = (int)aer_utf8_encode(cp, text);
+        if (cp >= 0x20 && cp != 0x7f) tl = (int)air_utf8_encode(cp, text);
     }
     if (ks != XKB_KEY_NoSymbol) on_key(g, ks, text, (size_t)tl, mods);
     if (g->keys_next) keys_arm(g, 120);
@@ -1647,7 +1647,7 @@ static void on_signal(void *ctx, int fd, uint32_t ev)
     while (read(fd, &si, sizeof si) == (ssize_t)sizeof si) {
         if (si.ssi_signo == SIGCHLD) {
             for (int i = 0; i < MAX_PANES; i++)
-                if (g->panes[i] && !g->panes[i]->s.exited && aer_pty_reap(&g->panes[i]->s.pty) == 1) g->panes[i]->s.exited = true;
+                if (g->panes[i] && !g->panes[i]->s.exited && air_pty_reap(&g->panes[i]->s.pty) == 1) g->panes[i]->s.exited = true;
             for (size_t i = 0; i < sizeof g->orphans / sizeof g->orphans[0]; i++)
                 if (g->orphans[i] > 0 && waitpid(g->orphans[i], NULL, WNOHANG) != 0) g->orphans[i] = 0;
         } else {
@@ -1671,17 +1671,17 @@ static void watch_config(gui *g)
         g->ino = -1;
         return;
     }
-    aer_loop_add(&g->loop, g->ino, EPOLLIN, on_inotify, g);
+    air_loop_add(&g->loop, g->ino, EPOLLIN, on_inotify, g);
 }
 
-int aer_gui_main(const char *const *cmd)
+int air_gui_main(const char *const *cmd)
 {
     static gui G;
     gui *g = &G;
     g->sfd = g->ino = g->blink_fd = g->sync_fd = g->keys_fd = g->drag_node = -1;
     g->blink_on = true;
     g->cmd = cmd;
-    snprintf(g->title, sizeof g->title, "aer");
+    snprintf(g->title, sizeof g->title, "air");
 
     sigset_t mask;
     sigemptyset(&mask);
@@ -1692,11 +1692,11 @@ int aer_gui_main(const char *const *cmd)
     signal(SIGPIPE, SIG_IGN);
 
     trace("enter");
-    if (aer_config_init(&g->cfg) < 0) return 1;
-    if (aer_config_default_path(g->cfg_path, sizeof g->cfg_path) == 0)
-        aer_config_load(&g->cfg, g->cfg_path, cfg_report, g);
+    if (air_config_init(&g->cfg) < 0) return 1;
+    if (air_config_default_path(g->cfg_path, sizeof g->cfg_path) == 0)
+        air_config_load(&g->cfg, g->cfg_path, cfg_report, g);
     apply_config(g, true);
-    if (aer_loop_init(&g->loop) < 0) return 1;
+    if (air_loop_init(&g->loop) < 0) return 1;
     trace("config loaded");
 
     /* Startup is ordered so waits overlap work: the shell starts first (100x30 until the window
@@ -1707,37 +1707,37 @@ int aer_gui_main(const char *const *cmd)
     if (!g->ntabs) return 1;
     trace("session started");
 
-    aer_win_handler hd = { g, on_configure, on_close, on_key, on_focus, on_pointer, on_scroll,
+    air_win_handler hd = { g, on_configure, on_close, on_key, on_focus, on_pointer, on_scroll,
                           on_frame, on_paste, on_watch };
-    g->win = aer_win_open(&hd, "dev.aer.terminal", "aer", 800, 600, aer_cfg_n(&g->cfg, AER_SET_OPACITY) < 1.0);
-    if (!g->win) { fprintf(stderr, "aer: cannot connect to a Wayland compositor\n"); aer_session_stop(&focused(g)->s); return 1; }
+    g->win = air_win_open(&hd, "dev.air.terminal", "air", 800, 600, air_cfg_n(&g->cfg, AIR_SET_OPACITY) < 1.0);
+    if (!g->win) { fprintf(stderr, "air: cannot connect to a Wayland compositor\n"); air_session_stop(&focused(g)->s); return 1; }
     trace("window requested");
 
     /* Initial geometry from 1x metrics: 100x30 cells. */
-    if (!open_font(g, 1.0)) { aer_session_stop(&focused(g)->s); aer_win_destroy(g->win); return 1; }
+    if (!open_font(g, 1.0)) { air_session_stop(&focused(g)->s); air_win_destroy(g->win); return 1; }
     trace("font opened (1x)");
-    const aer_metrics *m = aer_font_metrics(g->font);
-    int pad = (int)aer_cfg_i(&g->cfg, AER_SET_PADDING);
-    aer_win_set_size_hint(g->win, 100 * m->cw + 2 * pad, 30 * m->ch + 2 * pad + TITLEBAR_LOGICAL);
+    const air_metrics *m = air_font_metrics(g->font);
+    int pad = (int)air_cfg_i(&g->cfg, AIR_SET_PADDING);
+    air_win_set_size_hint(g->win, 100 * m->cw + 2 * pad, 30 * m->ch + 2 * pad + TITLEBAR_LOGICAL);
 
     g->sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
     g->blink_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    aer_loop_add(&g->loop, g->sfd, EPOLLIN, on_signal, g);
-    aer_loop_add(&g->loop, g->blink_fd, EPOLLIN, on_blink, g);
-    aer_loop_add(&g->loop, aer_win_fd(g->win), EPOLLIN, on_wl, g);
-    aer_loop_add(&g->loop, aer_win_timer_fd(g->win), EPOLLIN, on_wl_timer, g);
+    air_loop_add(&g->loop, g->sfd, EPOLLIN, on_signal, g);
+    air_loop_add(&g->loop, g->blink_fd, EPOLLIN, on_blink, g);
+    air_loop_add(&g->loop, air_win_fd(g->win), EPOLLIN, on_wl, g);
+    air_loop_add(&g->loop, air_win_timer_fd(g->win), EPOLLIN, on_wl_timer, g);
     watch_config(g);
 
     while (!g->quit) {
-        if (g->font && aer_font_check(g->font)) { /* cached font match was stale: re-open */
+        if (g->font && air_font_check(g->font)) { /* cached font match was stale: re-open */
             g->font_reopen = true;
             if (open_font(g, g->font_scale)) layout(g);
         }
         if (g->want_draw) render(g);
-        if (aer_win_prepare(g->win) < 0) break;
+        if (air_win_prepare(g->win) < 0) break;
         wl_readable = false;
-        if (aer_loop_run_once(&g->loop, -1) < 0) { aer_win_dispatch(g->win, false); break; }
-        if (aer_win_dispatch(g->win, wl_readable) < 0) break;
+        if (air_loop_run_once(&g->loop, -1) < 0) { air_win_dispatch(g->win, false); break; }
+        if (air_win_dispatch(g->win, wl_readable) < 0) break;
         reap_panes(g);
     }
 
@@ -1745,19 +1745,19 @@ int aer_gui_main(const char *const *cmd)
     for (int i = 0; i < MAX_PANES; i++) { /* SIGHUP to shells still running */
         pane *p = g->panes[i];
         if (!p) continue;
-        aer_session_stop(&p->s);
+        air_session_stop(&p->s);
         pane_free(p);
     }
     waitpid(-1, NULL, WNOHANG);
-    aer_win_destroy(g->win);
-    aer_font_close(g->font);
-    aer_config_free(&g->cfg);
+    air_win_destroy(g->win);
+    air_font_close(g->font);
+    air_config_free(&g->cfg);
     if (g->ino >= 0) close(g->ino);
     close(g->sfd);
     close(g->blink_fd);
     if (g->sync_fd >= 0) close(g->sync_fd);
     if (g->keys_fd >= 0) close(g->keys_fd);
-    aer_loop_fini(&g->loop);
+    air_loop_fini(&g->loop);
     int st = g->exit_status;
     return g->any_exited && WIFEXITED(st) ? WEXITSTATUS(st) : 0;
 }

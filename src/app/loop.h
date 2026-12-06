@@ -1,26 +1,26 @@
 /* Minimal epoll dispatcher: fd -> callback. Single thread; no timers unless a timerfd is added. */
-#ifndef AER_LOOP_H
-#define AER_LOOP_H
+#ifndef AIR_LOOP_H
+#define AIR_LOOP_H
 #include <stdbool.h>
 #include <stdint.h>
 
-#define AER_LOOP_MAX_FDS 64
+#define AIR_LOOP_MAX_FDS 64
 
-typedef void (*aer_loop_cb)(void *ctx, int fd, uint32_t events);
+typedef void (*air_loop_cb)(void *ctx, int fd, uint32_t events);
 
-typedef struct aer_loop {
+typedef struct air_loop {
     int epfd;
     bool quit;
-    struct aer_loop_slot { int fd; aer_loop_cb cb; void *ctx; } slots[AER_LOOP_MAX_FDS];
-} aer_loop;
+    struct air_loop_slot { int fd; air_loop_cb cb; void *ctx; } slots[AIR_LOOP_MAX_FDS];
+} air_loop;
 
-int aer_loop_init(aer_loop *l);
-void aer_loop_fini(aer_loop *l);
+int air_loop_init(air_loop *l);
+void air_loop_fini(air_loop *l);
 /* events: EPOLLIN/EPOLLOUT... Returns 0 or -1. */
-int aer_loop_add(aer_loop *l, int fd, uint32_t events, aer_loop_cb cb, void *ctx);
-int aer_loop_mod(aer_loop *l, int fd, uint32_t events);
-void aer_loop_del(aer_loop *l, int fd);
+int air_loop_add(air_loop *l, int fd, uint32_t events, air_loop_cb cb, void *ctx);
+int air_loop_mod(air_loop *l, int fd, uint32_t events);
+void air_loop_del(air_loop *l, int fd);
 /* Wait once (timeout_ms -1 = forever) and dispatch. Returns events dispatched, -1 on error. */
-int aer_loop_run_once(aer_loop *l, int timeout_ms);
+int air_loop_run_once(air_loop *l, int timeout_ms);
 
 #endif

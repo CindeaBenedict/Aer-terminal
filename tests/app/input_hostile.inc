@@ -27,7 +27,7 @@ static void h_paste_property(void)
             unsigned char buf[64 + 12 + 8];
             memset(buf, 0xA5, sizeof buf);
             size_t cap = len + 12;
-            size_t n = aer_paste_encode((const char *)in, len, br ? AER_MODE_BRACKETED_PASTE : 0, (char *)buf, cap);
+            size_t n = air_paste_encode((const char *)in, len, br ? AIR_MODE_BRACKETED_PASTE : 0, (char *)buf, cap);
             if (n > cap) { HFAIL("paste wrote %zu > cap %zu", n, cap); continue; }
             for (size_t i = cap; i < sizeof buf; i++)
                 if (buf[i] != 0xA5) { HFAIL("paste wrote past cap at %zu", i); break; }
@@ -68,7 +68,7 @@ static void h_paste_property(void)
             while (k < b1 && buf[k] >= 0x80) k++;
             if (k != b1) HFAIL("paste has extra ASCII iter %d", iter);
             /* too-small buffer is refused, never overrun */
-            if (aer_paste_encode((const char *)in, len, br ? AER_MODE_BRACKETED_PASTE : 0, (char *)buf, len + 11) != 0)
+            if (air_paste_encode((const char *)in, len, br ? AIR_MODE_BRACKETED_PASTE : 0, (char *)buf, len + 11) != 0)
                 HFAIL("paste accepted cap len+11");
         }
     }
@@ -76,24 +76,24 @@ static void h_paste_property(void)
     static const char *const evil[] = {"\x1b[201~", "\x1b\x1b[201~", "\x1b[20\x1b[201~1~", "a\x1b[201~\x1b[200~b", ("\x1b" "]0;x\x07"), "\x03\x04\x1a"};
     for (size_t e = 0; e < sizeof evil / sizeof *evil; e++) {
         char o[64];
-        size_t n = aer_paste_encode(evil[e], strlen(evil[e]), AER_MODE_BRACKETED_PASTE, o, sizeof o);
+        size_t n = air_paste_encode(evil[e], strlen(evil[e]), AIR_MODE_BRACKETED_PASTE, o, sizeof o);
         size_t escs = 0;
         for (size_t i = 0; i < n; i++) escs += (unsigned char)o[i] == 0x1b;
         if (escs != 2) HFAIL("evil paste %zu: %zu ESC bytes in output", e, escs);
     }
     /* empty / NULL-ish payloads */
     char o[32];
-    if (aer_paste_encode("", 0, AER_MODE_BRACKETED_PASTE, o, sizeof o) != 12) HFAIL("empty bracketed paste");
-    if (aer_paste_encode("", 0, 0, o, sizeof o) != 0) HFAIL("empty plain paste");
+    if (air_paste_encode("", 0, AIR_MODE_BRACKETED_PASTE, o, sizeof o) != 12) HFAIL("empty bracketed paste");
+    if (air_paste_encode("", 0, 0, o, sizeof o) != 0) HFAIL("empty plain paste");
     /* modes with unrelated bits must not enable brackets */
-    if (aer_paste_encode("x", 1, AER_MODE_AUTOWRAP | AER_MODE_LNM, o, sizeof o) != 1) HFAIL("paste unrelated modes");
+    if (air_paste_encode("x", 1, AIR_MODE_AUTOWRAP | AIR_MODE_LNM, o, sizeof o) != 1) HFAIL("paste unrelated modes");
 }
 
 /* Key encoding: output never exceeds cap, never writes past it, and for the documented minimum
  * buffer (32) every keysym/mod/mode combination fits. */
 static void h_key_bounds(void)
 {
-    static const unsigned modes_list[] = {0, AER_MODE_CURSOR_KEYS_APP, AER_MODE_LNM, AER_MODE_CURSOR_KEYS_APP | AER_MODE_LNM | AER_MODE_KEYPAD_APP};
+    static const unsigned modes_list[] = {0, AIR_MODE_CURSOR_KEYS_APP, AIR_MODE_LNM, AIR_MODE_CURSOR_KEYS_APP | AIR_MODE_LNM | AIR_MODE_KEYPAD_APP};
     for (uint32_t ks = 0; ks < 0x20000; ks++) {
         if (ks > 0x400 && ks < 0xfd00) ks = 0xfd00;
         for (unsigned mods = 0; mods < 16; mods += (ks > 0xff00 ? 1 : 5))
@@ -102,7 +102,7 @@ static void h_key_bounds(void)
                 size_t tl = strlen(text);
                 unsigned char buf[40];
                 memset(buf, 0xA5, sizeof buf);
-                size_t n = aer_key_encode(ks, text, tl, mods, modes_list[mi], (char *)buf, 32);
+                size_t n = air_key_encode(ks, text, tl, mods, modes_list[mi], (char *)buf, 32);
                 if (n > 32) { HFAIL("key %#x produced %zu > 32 bytes", ks, n); return; }
                 for (size_t i = 32; i < sizeof buf; i++)
                     if (buf[i] != 0xA5) { HFAIL("key %#x wrote past cap", ks); return; }
@@ -111,26 +111,26 @@ static void h_key_bounds(void)
     /* multi-byte text is passed through with Alt prefix, but long text with a small cap is the
      * regression K3 below */
     char o[32];
-    size_t n = aer_key_encode(XKB_KEY_eacute, "\xc3\xa9", 2, AER_MOD_ALT, 0, o, sizeof o);
+    size_t n = air_key_encode(XKB_KEY_eacute, "\xc3\xa9", 2, AIR_MOD_ALT, 0, o, sizeof o);
     if (n != 3 || memcmp(o, "\x1b\xc3\xa9", 3)) HFAIL("alt+e-acute");
     /* SUPER-only is not a modifier parameter */
-    n = aer_key_encode(XKB_KEY_Up, "", 0, AER_MOD_SUPER, 0, o, sizeof o);
+    n = air_key_encode(XKB_KEY_Up, "", 0, AIR_MOD_SUPER, 0, o, sizeof o);
     if (n != 3 || memcmp(o, "\x1b[A", 3)) HFAIL("super+up");
     /* cap 0: nothing written, nothing returned */
-    if (aer_key_encode(XKB_KEY_Up, "", 0, 0, 0, o, 0) != 0) HFAIL("cap 0 arrow");
-    if (aer_key_encode(XKB_KEY_a, "a", 1, 0, 0, o, 0) != 0) HFAIL("cap 0 text");
+    if (air_key_encode(XKB_KEY_Up, "", 0, 0, 0, o, 0) != 0) HFAIL("cap 0 arrow");
+    if (air_key_encode(XKB_KEY_a, "a", 1, 0, 0, o, 0) != 0) HFAIL("cap 0 text");
 }
 
 /* REGRESSION K3 (fixed in M1.4; was low, not reachable with the GUI's 64-byte buffer and xkb's short text): with
- * Alt held and text longer than cap-1, aer_key_encode emits the lone ESC prefix and returns 1
+ * Alt held and text longer than cap-1, air_key_encode emits the lone ESC prefix and returns 1
  * instead of 0 (src/app/input.c: n += put(ESC) is not rolled back when put(text) fails; same for
  * Alt+Return/BackSpace with cap == 1). The result must be all-or-nothing. */
 static void h_key_alltornothing_k3(void)
 {
     char o[8];
-    size_t n = aer_key_encode(XKB_KEY_a, "abcdefgh", 8, AER_MOD_ALT, 0, o, 4);
+    size_t n = air_key_encode(XKB_KEY_a, "abcdefgh", 8, AIR_MOD_ALT, 0, o, 4);
     if (n != 0) HFAIL("K3: Alt+overlong text with cap 4 returned %zu bytes (want 0)", n);
-    n = aer_key_encode(XKB_KEY_Return, "\r", 1, AER_MOD_ALT, 0, o, 1);
+    n = air_key_encode(XKB_KEY_Return, "\r", 1, AIR_MOD_ALT, 0, o, 1);
     if (n != 0) HFAIL("K3: Alt+Return with cap 1 returned %zu bytes (want 0)", n);
 }
 

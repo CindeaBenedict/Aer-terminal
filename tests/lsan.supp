@@ -1,2 +1,2 @@
-# Library-internal one-time allocations (config parsing caches), not owned by aer.
+# Library-internal one-time allocations (config parsing caches), not owned by air.
 leak:libfontconfig.so

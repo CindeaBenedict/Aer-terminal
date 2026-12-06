@@ -4,6 +4,19 @@
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
 
+## Phase A6 (rename aer to air) — DONE 2026-12-06 (owner request)
+- **Renamed:**
+  - binary `air`; C prefixes `air_`/`AIR_`; `include/air/`; app_id/icon `dev.air.terminal`;
+  - `tools/air-check.sh` and `tools/air-env.sh`; build dirs `build/air-*`;
+  - debug env `AIR_SCREENSHOT`, `AIR_TRACE_STARTUP`, `AIR_BENCH_NOWAIT`, `AIR_DEBUG_KEYS`; terminfo entry `air`;
+  - project skills' commands and live ADR text.
+- **Not renamed:** historical evidence (EXPERIMENTS, benchmarks, reviews, reports, earlier STATUS sections) keeps the names it was recorded with. The `nt-*` agents and skills are unchanged.
+- **Config compatibility:** `air/air.conf`, else an existing `aer/aer.conf`, else `nt/nt.conf` (test_legacy_path extended).
+- **Logos:** the app icon (`logos/app_icon.png`, frosted "a") is name-neutral and already ships as the `dev.air.terminal` hicolor icons. **The wordmark `logos/aer.png` still spells "aer." and needs a new "air." asset from the owner.**
+- **Installed for the owner** (no sudo): `cmake --install build/air-release-gcc --prefix ~/.local --strip`, giving `~/.local/bin/air` (240 KB), the launcher entry `~/.local/share/applications/dev.air.terminal.desktop` (Exec set to the absolute path), the hicolor icons, and a trusted Desktop shortcut `~/Desktop/air.desktop`.
+- **Gate:** gcc/clang × debug/sanitize/release 12/12, 0 warnings. The installed binary launches and was screenshot-verified.
+- **Worktrees:** the four merged agent worktrees were removed with owner approval; each was verified merged or superseded first.
+
 ## Phase A3 (terminal protocols) — IN PROGRESS 2026-12-06
 - **Done in 816d0f7:**
   - mouse tracking 9/1000/1002/1003 (one at a time), SGR 1006 and SGR-pixels 1016 encodings, legacy X10 bytes limited to cell 222. Shift bypasses tracking so local selection still works.

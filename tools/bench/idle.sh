@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Idle cost: CPU time and wakeups (context switches) of the terminal process while its child
-# sleeps. Usage: tools/bench/idle.sh OUT.txt AER_BIN [SECONDS]
-# One terminal at a time; SETTLE s settle (default 16: past aer 10 s and kitty 15 s cursor-blink
+# sleeps. Usage: tools/bench/idle.sh OUT.txt AIR_BIN [SECONDS]
+# One terminal at a time; SETTLE s settle (default 16: past air 10 s and kitty 15 s cursor-blink
 # stop timeouts), then SECONDS sampled.
 # CPU = utime+stime ticks (USER_HZ), wakeups = voluntary+involuntary switches, both summed over
 # all threads (/proc/PID/task/*). Threads that exited during the window are not counted.
 set -u
-out=${1:?out}; aer=${2:?aer binary}; secs=${3:-30}
+out=${1:?out}; air=${2:?air binary}; secs=${3:-30}
 hz=$(getconf CLK_TCK)
 : > "$out"
 sample() { # pid -> "ticks switches"
@@ -22,7 +22,7 @@ run() { # name, then argv
   sleep "${SETTLE:-16}"
   local pid
   case $name in
-    aer) pid=$launcher ;;
+    air) pid=$launcher ;;
     kitty) pid=$(pgrep -n -x kitty) ;;
   esac
   read -r t0 s0 < <(sample "$pid")
@@ -32,5 +32,5 @@ run() { # name, then argv
   kill "$pid" 2>/dev/null; wait "$launcher" 2>/dev/null
   sleep 1
 }
-run aer "$aer" -e sh -c "sleep $((secs + 30))"
+run air "$air" -e sh -c "sleep $((secs + 30))"
 command -v kitty >/dev/null && run kitty kitty --config NONE -o confirm_os_window_close=0 sh -c "sleep $((secs + 30))"

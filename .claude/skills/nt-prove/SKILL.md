@@ -21,4 +21,4 @@ When the tools exist:
 
 Recording (required): `docs/verification/<topic>.md` gets the property, scope (function, bounds, configuration), tool and version, exact command, result, assumptions (allocator model, compiler, memcpy/memset stubs, no concurrency) and unresolved goals. Keep failed attempts. Invariants derived by hand stay labelled "proof sketch, checked by tests" (as in `docs/verification/RESOURCE_MODEL.md`) until a tool proves them.
 
-Priority targets: `aer_sb_push` invariants 1–7, `mark_intern` termination and table bound, `aer_wcwidth` index ranges (stage1 < 0x1100, block < AER_WW_NBLOCKS), parser parameter accumulation (no overflow, count ≤ AER_MAX_PARAMS), `aer_resp_push` ring bounds, layout tree transformations (src/layout).
+Priority targets: `air_sb_push` invariants 1–7, `mark_intern` termination and table bound, `air_wcwidth` index ranges (stage1 < 0x1100, block < AIR_WW_NBLOCKS), parser parameter accumulation (no overflow, count ≤ AIR_MAX_PARAMS), `air_resp_push` ring bounds, layout tree transformations (src/layout).

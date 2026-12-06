@@ -20,43 +20,43 @@ static void rep(void *ctx, unsigned line, const char *msg)
 
 int main(void)
 {
-    aer_config c;
-    aer_keymap km;
-    const unsigned CS = AER_MOD_CTRL | AER_MOD_SHIFT;
-    CHECK(aer_config_init(&c) == 0);
-    aer_keymap_build(&km, &c, rep, NULL);
+    air_config c;
+    air_keymap km;
+    const unsigned CS = AIR_MOD_CTRL | AIR_MOD_SHIFT;
+    CHECK(air_config_init(&c) == 0);
+    air_keymap_build(&km, &c, rep, NULL);
     CHECK(reports == 0);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_C, CS) == AER_SET_KEY_COPY); /* shifted keysym */
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_c, CS) == AER_SET_KEY_COPY);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_c, AER_MOD_CTRL) == -1);     /* Ctrl+C goes to the program */
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_V, CS) == AER_SET_KEY_PASTE);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_F, CS) == AER_SET_KEY_SEARCH);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_plus, CS) == AER_SET_KEY_FONT_BIGGER);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_equal, CS) == AER_SET_KEY_FONT_BIGGER);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_underscore, CS) == AER_SET_KEY_FONT_SMALLER);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_parenright, CS) == AER_SET_KEY_FONT_RESET);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_Page_Up, AER_MOD_SHIFT) == AER_SET_KEY_PAGE_UP);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_Page_Up, 0) == -1);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_End, AER_MOD_SHIFT) == AER_SET_KEY_SCROLL_BOTTOM);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_C, CS | AER_MOD_ALT) == -1); /* extra modifier: no match */
+    CHECK(air_keymap_lookup(&km, XKB_KEY_C, CS) == AIR_SET_KEY_COPY); /* shifted keysym */
+    CHECK(air_keymap_lookup(&km, XKB_KEY_c, CS) == AIR_SET_KEY_COPY);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_c, AIR_MOD_CTRL) == -1);     /* Ctrl+C goes to the program */
+    CHECK(air_keymap_lookup(&km, XKB_KEY_V, CS) == AIR_SET_KEY_PASTE);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_F, CS) == AIR_SET_KEY_SEARCH);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_plus, CS) == AIR_SET_KEY_FONT_BIGGER);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_equal, CS) == AIR_SET_KEY_FONT_BIGGER);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_underscore, CS) == AIR_SET_KEY_FONT_SMALLER);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_parenright, CS) == AIR_SET_KEY_FONT_RESET);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_Page_Up, AIR_MOD_SHIFT) == AIR_SET_KEY_PAGE_UP);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_Page_Up, 0) == -1);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_End, AIR_MOD_SHIFT) == AIR_SET_KEY_SCROLL_BOTTOM);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_C, CS | AIR_MOD_ALT) == -1); /* extra modifier: no match */
     char err[128];
-    CHECK(aer_config_set(&c, AER_SET_KEY_COPY, "ctrl+Insert ctrl+shift+c", err, sizeof err) == 0);
-    CHECK(aer_config_set(&c, AER_SET_KEY_SEARCH, "none", err, sizeof err) == 0);
-    CHECK(aer_config_set(&c, AER_SET_KEY_PASTE, "shift+Insert super+v", err, sizeof err) == 0);
-    aer_keymap_build(&km, &c, rep, NULL);
+    CHECK(air_config_set(&c, AIR_SET_KEY_COPY, "ctrl+Insert ctrl+shift+c", err, sizeof err) == 0);
+    CHECK(air_config_set(&c, AIR_SET_KEY_SEARCH, "none", err, sizeof err) == 0);
+    CHECK(air_config_set(&c, AIR_SET_KEY_PASTE, "shift+Insert super+v", err, sizeof err) == 0);
+    air_keymap_build(&km, &c, rep, NULL);
     CHECK(reports == 0);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_Insert, AER_MOD_CTRL) == AER_SET_KEY_COPY);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_Insert, AER_MOD_SHIFT) == AER_SET_KEY_PASTE);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_v, AER_MOD_SUPER) == AER_SET_KEY_PASTE);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_F, CS) == -1); /* unbound: reaches the program */
+    CHECK(air_keymap_lookup(&km, XKB_KEY_Insert, AIR_MOD_CTRL) == AIR_SET_KEY_COPY);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_Insert, AIR_MOD_SHIFT) == AIR_SET_KEY_PASTE);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_v, AIR_MOD_SUPER) == AIR_SET_KEY_PASTE);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_F, CS) == -1); /* unbound: reaches the program */
     /* unknown names and conflicts are reported and skipped; the first in schema order wins */
-    CHECK(aer_config_set(&c, AER_SET_KEY_SEARCH, "ctrl+shift+c ctrl+shift+nosuchkey ctrl+shift+g", err, sizeof err) == 0);
-    aer_keymap_build(&km, &c, rep, NULL);
+    CHECK(air_config_set(&c, AIR_SET_KEY_SEARCH, "ctrl+shift+c ctrl+shift+nosuchkey ctrl+shift+g", err, sizeof err) == 0);
+    air_keymap_build(&km, &c, rep, NULL);
     CHECK(reports == 2);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_C, CS) == AER_SET_KEY_COPY);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_G, CS) == AER_SET_KEY_SEARCH);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_C, CS) == AIR_SET_KEY_COPY);
+    CHECK(air_keymap_lookup(&km, XKB_KEY_G, CS) == AIR_SET_KEY_SEARCH);
     CHECK(strstr(last, "nosuchkey") != NULL);
-    aer_config_free(&c);
+    air_config_free(&c);
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("keymap: all tests passed");
     return 0;

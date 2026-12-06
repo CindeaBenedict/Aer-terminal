@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=aer
+Name=air
 GenericName=Terminal
 Comment=Fast, minimal native terminal
-Exec=aer
-Icon=dev.aer.terminal
+Exec=air
+Icon=dev.air.terminal
 Terminal=false
 Categories=System;TerminalEmulator;
 Keywords=terminal;shell;console;command;prompt;
-StartupWMClass=dev.aer.terminal
+StartupWMClass=dev.air.terminal

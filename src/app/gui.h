@@ -1,5 +1,5 @@
-#ifndef AER_GUI_H
-#define AER_GUI_H
+#ifndef AIR_GUI_H
+#define AIR_GUI_H
 /* Run the windowed terminal. cmd: argv to run instead of the configured shell, or NULL. */
-int aer_gui_main(const char *const *cmd);
+int air_gui_main(const char *const *cmd);
 #endif

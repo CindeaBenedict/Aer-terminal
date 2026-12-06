@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Interleaved startup A/B for aer builds: launch -> first committed frame (wall clock).
+"""Interleaved startup A/B for air builds: launch -> first committed frame (wall clock).
 Usage: python3 -I tools/bench/startup_ab.py BASE_NT CAND_NT OUT.json [--runs N]
 
-Each round launches BASE and CAND once in random order with AER_TRACE_STARTUP=1 and
+Each round launches BASE and CAND once in random order with AIR_TRACE_STARTUP=1 and
 `-e sh -c 'sleep 0.4'`; t0 is taken immediately before fork/exec, t1 is the
 `first-frame-realtime-ns` line the build prints after its first wl_surface.commit.
 Reports median/mean/stdev/p95/p99 and the median ratio with a 95 % bootstrap CI.
-Requires a Wayland session. Machine state is recorded separately (tools/aer-env.sh)."""
+Requires a Wayland session. Machine state is recorded separately (tools/air-env.sh)."""
 import json
 import math
 import random
@@ -21,7 +21,7 @@ if "--runs" in args:
     i = args.index("--runs"); runs = int(args[i + 1]); del args[i:i + 2]
 base, cand, out = args
 rng = random.Random(7)
-env = dict(__import__("os").environ, AER_TRACE_STARTUP="1")
+env = dict(__import__("os").environ, AIR_TRACE_STARTUP="1")
 
 
 def once(binary):
