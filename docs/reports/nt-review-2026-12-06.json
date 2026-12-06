@@ -1,0 +1,138 @@
+{
+  "request": "You are an independent reviewer of an early-stage native Linux terminal emulator. Using only the facts below, list (1) required capabilities for a production terminal that are missing or under-specified, (2) security or correctness risks not covered by the listed reviews and tests, (3) weaknesses in the benchmark methodology or claims, (4) roadmap ordering problems. For each item give severity (high/medium/low), rationale and a concrete acceptance test. Do not assume anything marked planned or missing is implemented.",
+  "report_date": "2026-12-06",
+  "commit": "51f2b3d",
+  "project": {
+    "name": "nt (Native Terminal, working name)",
+    "language": "C17",
+    "platform": "Linux, Wayland first; X11/XCB planned (M2)",
+    "build": "CMake + Ninja, GCC 15.2 and Clang 21.1, compile_commands.json",
+    "frameworks_forbidden": ["GTK", "Qt", "SDL", "Electron", "Tauri", "embedded browser"],
+    "runtime_dependencies": ["libc", "libm", "libwayland-client", "libxkbcommon", "libfontconfig", "libfreetype"],
+    "renderer": "CPU (software) into wl_shm buffers; GPU only if measured benefit justifies cost",
+    "principles": [
+      "correctness and security are release gates",
+      "no daemon, network listener, AI process or plugin init in standalone mode",
+      "bounded buffers, checked size arithmetic, terminal output treated as untrusted",
+      "no performance claim without reproducible evidence"
+    ],
+    "future_separate_projects": ["macOS and Windows ports", "modal editor", "VM hosting", "mobile clients"]
+  },
+  "source_size_lines": {
+    "src/core (parser, dispatch, grid, scrollback, wcwidth)": 2237,
+    "src/app (GUI glue, headless, input encoding, event loop, session)": 1520,
+    "src/wl (Wayland window, input, clipboard)": 983,
+    "src/font (fontconfig/FreeType, glyph cache, match cache)": 696,
+    "src/render (CPU rasteriser, themes)": 494,
+    "src/config (schema-driven settings)": 400,
+    "src/layout (pane tree library)": 313,
+    "src/pty (PTY spawn, write queue)": 182,
+    "tests": 2876,
+    "fuzz targets": 76,
+    "tools (bench/check scripts)": 491
+  },
+  "features": [
+    {"area": "VT parser", "status": "implemented", "detail": "resumable state machine (ESC/CSI/OSC/DCS skip), max 32 params clamped to 65535, OSC capped at 4 KiB, CAN/SUB abort, C1 8-bit inert, CSI parameter fast path"},
+    {"area": "UTF-8", "status": "implemented", "detail": "strict decoder (overlongs, surrogates rejected, U+FFFD), O(1) two-stage wcwidth table"},
+    {"area": "Grid", "status": "implemented", "detail": "row ring, alt screen (47/1047/1049), scroll regions (DECSTBM), wide chars, insert/delete chars/lines, tabs, origin mode, autowrap, DECSC/DECRC, RIS"},
+    {"area": "Combining marks", "status": "partial", "detail": "up to 3 marks per cell via interned table (4095 sequences); rendered without shaping; ZWJ emoji not joined; Mc marks not reordered"},
+    {"area": "Scrollback", "status": "implemented", "detail": "circular arena with exact byte budget (default 8 MiB), trailing-blank trim, viewport scrolling with Shift+PgUp/PgDn/Home/End"},
+    {"area": "Reflow on resize", "status": "missing", "detail": "planned M2; history rows may be wider than current columns"},
+    {"area": "Charsets", "status": "partial", "detail": "ASCII and DEC special graphics (G0/G1, SO/SI) only"},
+    {"area": "Terminal replies", "status": "implemented", "detail": "allowlist only: DA1, DA2, DSR 5, CPR, DECRQM; no title/clipboard/colour/font query answered"},
+    {"area": "Window title", "status": "implemented", "detail": "OSC 0/1/2 with sanitisation (C0, C1, bidi, zero-width, invisible format chars removed), 256-byte cap, UTF-8-safe"},
+    {"area": "Wayland window", "status": "implemented", "detail": "xdg-shell, server/client-side decorations, fractional scale, viewporter, cursor-shape, damage-driven redraw, frame-callback pacing"},
+    {"area": "X11/XCB", "status": "missing", "detail": "planned M2"},
+    {"area": "Keyboard", "status": "implemented", "detail": "xkbcommon, compose (lazy), key repeat, xterm-style modifier encoding, application cursor keys"},
+    {"area": "Kitty keyboard protocol / modifyOtherKeys", "status": "missing", "detail": "not planned yet"},
+    {"area": "Mouse reporting (1000/1002/1003/1006)", "status": "missing", "detail": "planned M2"},
+    {"area": "Selection, copy, paste", "status": "implemented", "detail": "mouse selection, word selection, Ctrl+Shift+C/V, bracketed paste (2004), paste filter (ESC, C0, DEL, C1, malformed UTF-8 dropped; CRLF->CR); clipboard send bounded to 500 ms per request"},
+    {"area": "Primary selection (middle-click)", "status": "missing", "detail": "not implemented"},
+    {"area": "Drag and drop", "status": "missing", "detail": "offers are rejected deliberately"},
+    {"area": "OSC 8 hyperlinks, OSC 52 clipboard, OSC 7 cwd, OSC 133 prompts", "status": "missing", "detail": "planned M2"},
+    {"area": "Synchronized output (mode 2026)", "status": "missing", "detail": "planned M2"},
+    {"area": "Search in scrollback", "status": "missing", "detail": "planned M2"},
+    {"area": "Fonts", "status": "implemented", "detail": "fontconfig match with on-disk match cache validated on a background thread, FreeType glyph cache, fallback fonts, colour emoji, synthetic bold/italic, font zoom Ctrl+Shift+/-/0"},
+    {"area": "Text shaping / ligatures (HarfBuzz)", "status": "missing", "detail": "planned M2; needs dependency approval"},
+    {"area": "Box drawing", "status": "implemented", "detail": "procedural light/heavy/double/rounded lines and block elements; double-line corners approximate"},
+    {"area": "Themes", "status": "implemented", "detail": "dark and light token sets with WCAG contrast tests; background opacity"},
+    {"area": "Configuration", "status": "implemented", "detail": "INI-style file at $XDG_CONFIG_HOME/nt/nt.conf, schema (X-macro) with validation, live reload, comment-preserving atomic save; 10 settings"},
+    {"area": "Keybinding configuration", "status": "missing", "detail": "planned M2"},
+    {"area": "Tabs, splits, workspaces", "status": "partial", "detail": "pane-tree library with tests exists (split, close, focus, swap, resize, zoom, balance, serialisation); not wired into the GUI (M4)"},
+    {"area": "Session daemon / detach-reattach", "status": "missing", "detail": "planned M4, optional, never in standalone mode"},
+    {"area": "Headless mode", "status": "implemented", "detail": "nt --headless [--size CxR] -- CMD: runs CMD in a PTY, dumps final screen; backpressure, bounded interrupt (SIGHUP then SIGKILL after 1 s), exit status 128+signo when interrupted"},
+    {"area": "External coding-agent orchestration", "status": "missing", "detail": "planned M5-M6 (adapters for existing CLIs, worktrees, task DAG); the terminal never implements an agent or model proxy"},
+    {"area": "Local models (Ollama/llama.cpp)", "status": "missing", "detail": "planned M7, optional"},
+    {"area": "Remote access (QR pairing)", "status": "missing", "detail": "planned M8 with independent security review"},
+    {"area": "Plugins (C ABI, optional Lua)", "status": "missing", "detail": "planned M9"},
+    {"area": "Accessibility (screen readers, AT-SPI)", "status": "missing", "detail": "not on roadmap yet"},
+    {"area": "IME / text-input-v3", "status": "missing", "detail": "not on roadmap yet; compose sequences only"},
+    {"area": "Packaging / install", "status": "missing", "detail": "M10"}
+  ],
+  "testing": {
+    "suites": ["core_unit (7,413,343 checks incl. exhaustive CSI sweep and split-at-every-byte equivalence)", "config", "render", "layout", "pty (lifecycle, fd hygiene, rlimit spawn failure, queue bound)", "input (key encoding ~900k combinations, paste property test)", "headless_echo (integration)"],
+    "gate": "GCC and Clang x Debug, ASan+UBSan, Release: 7/7 suites pass, zero warnings with -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wvla -Wformat=2 -Wnull-dereference",
+    "fuzzing": "libFuzzer+ASan+UBSan: fuzz_term (latest 60 s/337k runs and 91 s/757k runs clean), fuzz_config (60 s/4.87M runs clean); bounded runs, not continuous",
+    "tsan": "font validation thread checked with TSan",
+    "formal_verification": "not done; tools (Frama-C, CBMC) not installed. Invariants checked by exhaustive, model-based and mutation tests only",
+    "gui_automation": "none; no input injection available on GNOME Wayland. GUI checked by frame dumps and manual owner checks (owner interactive M1 check still pending)",
+    "conformance_suites": "vttest/esctest not run (not installed)"
+  },
+  "security_reviews": [
+    {"id": "REVIEW-M3", "result": "1 High (copy overflow) and 1 Medium (mark-hash DoS) fixed; low items fixed"},
+    {"id": "REVIEW-M1", "result": "no Critical/High; 1 Medium (clipboard send could freeze UI) fixed with residual; 7 Low fixed; re-reviewed"},
+    {"open_items": [
+      "clipboard send bound is per receive request (500 ms each); repeated requests can stall UI; async send planned",
+      "a stalled paste source blocks pasting until the selection changes (no timer)",
+      "non-async-signal-safe calls between fork and exec (safe today: spawn before threads)",
+      "close_range fallback closes fds 3-1023 only on kernels < 5.9",
+      "pastes larger than free write-queue space (256 KiB) are dropped whole",
+      "scrollback budget from config up to 1024 MiB is not capped further"
+    ]}
+  ],
+  "benchmarks": {
+    "machine": "Intel Core Ultra 9 285H (6P+8E+2LPE), 30 GiB RAM, Ubuntu 26.04, GNOME Shell 50.1 Wayland, scale 1.25, CPU governor powersave (cannot be changed without root)",
+    "method": "frozen workload suite v1 (32 MiB ascii/sgr/unicode/scroll/mixed/holdout, SHA-256 pinned); interleaved A/B with bootstrap 95% CI and Holm-corrected sign tests for decisions",
+    "fresh_2026_12_06": {
+      "core_parse_MiB_per_s_median_of_7_pinned_P_cores_120x40": {"ascii": 184.6, "sgr": 186.7, "unicode": 90.2, "scroll": 179.0, "mixed": 121.2, "holdout": 183.6},
+      "headless_end_to_end_cat_32MiB_ascii": "0.24 s median of 7 (about 133 MiB/s), peak RSS 7.9 MiB",
+      "renderer_warm_full_frame_100x30_scale_1.25_ms": {"ascii": 0.44, "sgr": 0.54, "unicode": 0.49},
+      "binary_size_bytes": {"unstripped": 206360, "stripped": 183000}
+    },
+    "recorded_2026_12_05_06": {
+      "launch_to_first_frame_p50_ms": {"nt": 23.1},
+      "launch_to_command_executed_p50_ms": {"nt": 11.6, "Ptyxis 50.1": 144.2, "kitty 0.45": 540.8, "GNOME Terminal 3.58": 588.9},
+      "idle_PSS_kB": {"nt": 4790, "GNOME Terminal (server)": 26538, "kitty (GPU memory excluded)": 71577, "Ptyxis (+agent)": 77914},
+      "in_window_drain_32MiB_median_ms_nt_vs_kitty": {"ascii": [295.9, 536.9], "unicode_with_marks": [309.2, 611.4], "sgr": [280.0, 483.3], "scroll": [253.8, 465.3]},
+      "drain_time_ratio_nt_over_kitty_95CI": {"ascii": "0.551 [0.500, 0.587]", "unicode": "0.506 [0.473, 0.538]", "sgr": "0.579 [0.535, 0.626]", "scroll": "0.545 [0.504, 0.564]"},
+      "idle_wakeups_30s": {"nt": 0, "kitty": 0},
+      "pty_output_to_frame_commit_ms": {"p50": "1.00-1.05", "p95": "1.36-1.50", "p99": "16-23 (frame-callback pacing)"}
+    },
+    "known_limitations": [
+      "competitors foot, Alacritty, Ghostty, st, WezTerm, xterm not measured (not installed)",
+      "kitty renders on GPU and has shaping/ligatures; nt has neither, so comparisons are not feature-matched",
+      "keyboard-to-screen (end-to-end input) latency not measured; needs hardware or compositor presentation feedback",
+      "powersave governor makes absolute numbers noisy; renderer fresh numbers (0.44-0.54 ms) are higher than recorded ones (0.27-0.30 ms)",
+      "startup comparison mixes nt first frame against competitors' command-executed time (conservative for nt)"
+    ]
+  },
+  "roadmap": [
+    {"id": "M0", "deliverable": "environment, ADRs, baseline", "status": "done"},
+    {"id": "M1", "deliverable": "Wayland standalone terminal", "status": "done except owner interactive check"},
+    {"id": "M2", "deliverable": "Unicode/fonts, clipboard, selection, scrollback, search, config, X11", "status": "partially done (see features)"},
+    {"id": "M3", "deliverable": "profile-driven optimisation", "status": "in progress; experiments E1-E7 accepted except E3 rejected"},
+    {"id": "M4", "deliverable": "tabs, panes, workspaces, optional session daemon", "status": "library only"},
+    {"id": "M5-M6", "deliverable": "external coding-agent adapters, worktrees, task DAG, optional MCP", "status": "not started"},
+    {"id": "M7", "deliverable": "local model integration", "status": "not started"},
+    {"id": "M8", "deliverable": "QR pairing, remote monitoring", "status": "not started"},
+    {"id": "M9", "deliverable": "plugin ABI, optional Lua, licensing hooks", "status": "not started"},
+    {"id": "M10", "deliverable": "release candidate", "status": "not started"}
+  ],
+  "questions_for_reviewer": [
+    "Which escape sequences commonly emitted by vim/neovim, tmux, htop, fzf, less and shells (zsh, fish, bash) would misbehave given the unsupported list?",
+    "Is the reply allowlist sufficient for terminal capability detection by modern TUIs (e.g. XTVERSION, DA3, kitty keyboard query, OSC 10/11 colour queries) without leaking information?",
+    "What terminfo entry should be shipped instead of advertising xterm-256color?",
+    "Which accessibility and IME requirements must be designed in before the architecture hardens?",
+    "Are there benchmark workloads (e.g. vtebench, real TUI traces, resize storms) whose absence makes the throughput claims misleading?"
+  ]
+}

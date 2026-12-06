@@ -1,5 +1,5 @@
 # Engineering status
-- Current milestone: M3 (profile-driven optimisation) in progress under the owner goal of 2026-12-05 (performance-first, verified, competitive). M1.4 gate items still open: owner interactive check, independent nt-qa/nt-security review.
+- Current goal: owner goal 2026-12-06 "aer" (ROADMAP: phases A1–A7, V). Active phase: A1 rename. The M1.4 owner interactive check is still open. M3 optimisation continues alongside, with baselines idle PSS 4.7 MiB, stripped binary 183 KB, command start 11.6 ms, first frame 23.1 ms.
 - Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
