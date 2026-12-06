@@ -426,15 +426,15 @@ static void copy_selection(pane *p)
         if (x0 < 0) x0 = 0;
         size_t start = n, keep = n;
         for (int x = x0; r && x < x1; x++) {
-            if (r[x].flags & AER_CELL_WIDE_SPACER) continue;
-            uint32_t cp = r[x].cp ? r[x].cp : ' ';
+            if (aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) continue;
+            uint32_t cp = aer_cell_cp(&r[x]) ? aer_cell_cp(&r[x]) : ' ';
             n += aer_utf8_encode(cp, out + n);
             uint32_t mk[AER_MAX_MARKS];
             size_t nm = aer_term_marks(p->s.term, &r[x], mk, AER_MAX_MARKS);
             for (size_t i = 0; i < nm && i < AER_MAX_MARKS; i++) n += aer_utf8_encode(mk[i], out + n);
             if (cp != ' ' || nm) keep = n;
         }
-        bool wrapped = r && len > 0 && len == p->cols && (r[len - 1].flags & AER_CELL_WRAPPED);
+        bool wrapped = r && len > 0 && len == p->cols && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
         if (line != b.line && !wrapped) { n = keep; out[n++] = '\n'; }
         else if (line == b.line) n = keep > start || n == start ? keep : n;
     }
@@ -449,10 +449,10 @@ static void select_word(pane *p, int x, long line)
     uint16_t len = 0;
     const aer_cell *r = abs_row(p, line, &len);
     if (len > p->cols) len = (uint16_t)p->cols;
-    if (!r || x >= len || !is_word(r[x].cp)) return;
+    if (!r || x >= len || !is_word(aer_cell_cp(&r[x]))) return;
     int a = x, b = x;
-    while (a > 0 && is_word(r[a - 1].cp)) a--;
-    while (b + 1 < len && is_word(r[b + 1].cp)) b++;
+    while (a > 0 && is_word(aer_cell_cp(&r[a - 1]))) a--;
+    while (b + 1 < len && is_word(aer_cell_cp(&r[b + 1]))) b++;
     p->sel_a = (sel_pt){ a, line };
     p->sel_b = (sel_pt){ b + 1, line };
     p->has_sel = true;

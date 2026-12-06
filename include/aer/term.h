@@ -25,19 +25,41 @@ enum aer_cell_flag {
     AER_CELL_WIDE_SPACER = 1u << 1, /* right half of a wide character; cp = 0 */
     AER_CELL_WRAPPED = 1u << 2,     /* set on the LAST cell of a row that soft-wrapped */
 };
-/* Combining marks: flags bits 4..15 hold a mark-sequence id (0 = none) into the terminal's
- * interned table; cp stays the base character. Read the marks with aer_term_marks(). */
-#define AER_CELL_MARK_SHIFT 4u
-#define AER_CELL_MARK_ID(c) ((unsigned)((c)->flags >> AER_CELL_MARK_SHIFT))
+/* Combining marks: each cell carries a mark-sequence id (0 = none) into the terminal's interned
+ * table; cp stays the base character. Read the marks with aer_term_marks(). */
 #define AER_MAX_MARKS 3u      /* marks kept per cell; further marks are dropped */
 #define AER_MARK_IDS 4095u    /* distinct mark sequences per terminal; when full, new ones are dropped */
 
+/* 12-byte cell. The field layout is PRIVATE: read it only through the aer_cell_* accessors below;
+ * construct/mutate it through src/core/internal.h. Three uint32 words (shifts and masks):
+ *   w[0]: bits 0..20 code point (0 = empty), bit 21 WIDE, 22 WIDE_SPACER, 23 WRAPPED, 24..31 attrs
+ *   w[1]: bits 0..25 fg colour (kind << 24 | payload), bits 26..31 mark id bits 0..5
+ *   w[2]: bits 0..25 bg colour,                          bits 26..31 mark id bits 6..11
+ * An all-default blank cell is all-zero bytes (memset clears are valid). */
 typedef struct aer_cell {
-    uint32_t cp;    /* Unicode scalar; 0 = empty (rendered as blank) */
-    uint32_t fg, bg;
-    uint16_t attrs; /* enum aer_attr */
-    uint16_t flags; /* enum aer_cell_flag */
+    uint32_t w_[3]; /* private */
 } aer_cell;
+#define AER_CELL_CP_MASK 0x1fffffu
+#define AER_CELL_FLAG_SHIFT 21u
+#define AER_CELL_FLAG_MASK 0x7u
+#define AER_CELL_ATTR_SHIFT 24u
+#define AER_CELL_COLOR_MASK 0x3ffffffu
+#define AER_CELL_MARK_SHIFT 26u
+_Static_assert(sizeof(aer_cell) == 12, "aer_cell must be 12 bytes");
+_Static_assert((AER_CELL_FLAG_MASK << AER_CELL_FLAG_SHIFT) == 0x00e00000u, "flag bits");
+
+static inline uint32_t aer_cell_cp(const aer_cell *c) { return c->w_[0] & AER_CELL_CP_MASK; }
+static inline unsigned aer_cell_flags(const aer_cell *c) /* AER_CELL_* bits */
+{
+    return (c->w_[0] >> AER_CELL_FLAG_SHIFT) & AER_CELL_FLAG_MASK;
+}
+static inline unsigned aer_cell_attrs(const aer_cell *c) { return c->w_[0] >> AER_CELL_ATTR_SHIFT; }
+static inline uint32_t aer_cell_fg(const aer_cell *c) { return c->w_[1] & AER_CELL_COLOR_MASK; }
+static inline uint32_t aer_cell_bg(const aer_cell *c) { return c->w_[2] & AER_CELL_COLOR_MASK; }
+static inline unsigned aer_cell_mark_id(const aer_cell *c)
+{
+    return (c->w_[1] >> AER_CELL_MARK_SHIFT) | ((c->w_[2] >> AER_CELL_MARK_SHIFT) << 6);
+}
 
 enum aer_mode {
     AER_MODE_CURSOR_KEYS_APP = 1u << 0, /* DECCKM */

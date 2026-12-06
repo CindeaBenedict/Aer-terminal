@@ -290,3 +290,20 @@ the clear and the case for the 12-byte cell (step 3) is weaker than estimated (b
 binding for L1/L2-resident grid rows). Remaining scroll cost candidates: history arena copy
 (streaming writes into a multi-MiB arena) and the trim scan; measure with a cycle profiler before
 redesigning cells (perf is blocked: blocker 2). Do not retry without new evidence.
+
+## E16 — 12-byte cell behind accessors (ADR-0003 amendment) — ACCEPTED
+Hypothesis: 25 % fewer cell bytes cut memory traffic in bulk writes, row clears, scrollback copies
+and render reads, and raise history retention per MiB by 4/3. Change (nt-terminal worktree, lead
+reviewed and integrated): `aer_cell` = 3 × uint32 (layout in `include/aer/term.h`), read via
+`aer_cell_*` accessors, built via `aer_cell_make`/setters in `src/core/internal.h`; `aer_row_trim`
+ORs 48-byte groups via memcpy; blank default cell is still all-zero bytes.
+Verification: gcc/clang × debug/ASan+UBSan/release 12/12, 0 warnings (accessor-only step and
+layout step separately, then on the integrated tree); new `test_cell_layout` (fg×bg colour set ×
+mark ids {0,1,63,64,4095} × 8 flag combos × 256 attrs, setter isolation, all 4096 mark ids) and
+`test_sb_retention` (1 MiB budget, 2000-col lines: 40 kept vs ≤ 30 at 16 B); existing
+differential tests unchanged; `fuzz_term` 120 s 932 k runs, `fuzz_text_diff` 120 s 2.02 M runs,
+clean; `bench_render` checksum identical (29c031666dc8a1b5); GUI screenshot md5 identical
+base vs candidate; stripped binary 240 440 B both.
+A/B (`docs/benchmarks/v2/ab-c12-12byte-cell.json`, 11 rounds, pinned cpu 2, gcc release, base
+6ad5e6e): ascii **+7.4 % [1.067, 1.083]**, holdout **+7.2 % [1.064, 1.080]**, unicode +3.3 %,
+scroll +3.0 %, sgr +1.8 %, mixed +1.2 % (all CIs above 1, below the 5 % bar) — no regression.

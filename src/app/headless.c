@@ -96,8 +96,8 @@ static void dump_screen(const aer_term *t, FILE *out)
         const aer_cell *row = aer_term_row(t, y);
         size_t len = 0, keep = 0;
         for (uint16_t x = 0; x < aer_term_cols(t); x++) {
-            if (row[x].flags & AER_CELL_WIDE_SPACER) continue;
-            uint32_t cp = row[x].cp ? row[x].cp : ' ';
+            if (aer_cell_flags(&row[x]) & AER_CELL_WIDE_SPACER) continue;
+            uint32_t cp = aer_cell_cp(&row[x]) ? aer_cell_cp(&row[x]) : ' ';
             len += aer_utf8_encode(cp, line + len);
             uint32_t mk[AER_MAX_MARKS];
             size_t nm = aer_term_marks(t, &row[x], mk, AER_MAX_MARKS);

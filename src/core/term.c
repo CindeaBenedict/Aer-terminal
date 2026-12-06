@@ -105,7 +105,7 @@ size_t aer_term_history_lines(const aer_term *t) { return t->sb.count; }
 
 const aer_cell *aer_term_history_row(const aer_term *t, size_t idx, uint16_t *len)
 {
-    static const aer_cell none[1] = {{0, 0, 0, 0, 0}};
+    static const aer_cell none[1] = {{{0}}};
     if (idx >= t->sb.count) {
         if (len) *len = 0;
         return NULL;

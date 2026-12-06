@@ -6,7 +6,7 @@
 
 static inline aer_cell blank_cell(const aer_term *t)
 {
-    aer_cell c = {0, 0, t->pen_bg, 0, 0};
+    aer_cell c = aer_cell_make(0, 0, 0, 0, t->pen_bg);
     return c;
 }
 
@@ -14,7 +14,7 @@ static inline aer_cell **cur_rows(const aer_term *t) { return t->grid[t->cur].ro
 
 static void fill_cells(aer_cell *p, size_t n, aer_cell v)
 {
-    if (v.bg == 0) {
+    if (aer_cell_bg(&v) == 0) {
         memset(p, 0, n * sizeof *p);
         return;
     }
@@ -69,20 +69,21 @@ void aer_grid_mark_all_dirty(aer_term *t) { memset(t->dirty, 1, t->rows); }
 
 static bool cell_blank(const aer_cell *c)
 {
-    return (c->cp == 0 || c->cp == ' ') && c->fg == 0 && c->bg == 0 && c->attrs == 0 &&
-           !(c->flags & AER_CELL_WRAPPED) && AER_CELL_MARK_ID(c) == 0;
+    return (aer_cell_cp(c) == 0 || aer_cell_cp(c) == ' ') && aer_cell_fg(c) == 0 && aer_cell_bg(c) == 0 && aer_cell_attrs(c) == 0 &&
+           !(aer_cell_flags(c) & AER_CELL_WRAPPED) && aer_cell_mark_id(c) == 0;
 }
 
 /* Length of row[0..n) without trailing blank cells. An all-zero cell is blank (aer_cell has no
- * padding: 4+4+4+2+2 bytes), so runs of cleared cells are skipped four at a time with word ORs
- * before the exact per-cell test. Equivalent to the per-cell loop (differential test in test_core). */
+ * padding: 3 x uint32), so runs of cleared cells are skipped four at a time (48 bytes, loaded with
+ * memcpy: cells are only 4-byte aligned) with word ORs before the exact per-cell test. Equivalent
+ * to the per-cell loop (differential test in test_core). */
 size_t aer_row_trim(const aer_cell *row, size_t n)
 {
-    _Static_assert(sizeof(aer_cell) == 16, "aer_cell layout");
+    _Static_assert(sizeof(aer_cell) == 12, "aer_cell layout");
     while (n >= 4) {
-        uint64_t w[8];
+        uint64_t w[6];
         memcpy(w, row + n - 4, sizeof w);
-        if ((w[0] | w[1] | w[2] | w[3] | w[4] | w[5] | w[6] | w[7]) != 0) break;
+        if ((w[0] | w[1] | w[2] | w[3] | w[4] | w[5]) != 0) break;
         n -= 4;
     }
     while (n > 0 && cell_blank(&row[n - 1])) n--;
@@ -183,8 +184,8 @@ void aer_grid_erase(aer_term *t, uint16_t y, uint16_t x0, uint16_t x1)
     if (x1 > t->cols) x1 = t->cols;
     if (y >= t->rows || x0 >= x1) return;
     aer_cell *row = cur_rows(t)[y];
-    if (x0 > 0 && (row[x0].flags & AER_CELL_WIDE_SPACER)) x0--;
-    if (x1 < t->cols && (row[x1 - 1].flags & AER_CELL_WIDE)) x1++;
+    if (x0 > 0 && (aer_cell_flags(&row[x0]) & AER_CELL_WIDE_SPACER)) x0--;
+    if (x1 < t->cols && (aer_cell_flags(&row[x1 - 1]) & AER_CELL_WIDE)) x1++;
     fill_cells(row + x0, (size_t)(x1 - x0), blank_cell(t));
     t->dirty[y] = 1;
 }
@@ -209,10 +210,10 @@ void aer_grid_insert_cells(aer_term *t, uint16_t n)
     if (n > t->cols - x) n = (uint16_t)(t->cols - x);
     if (n == 0) return;
     aer_cell b = blank_cell(t);
-    if (x > 0 && (row[x].flags & AER_CELL_WIDE_SPACER)) row[x - 1] = row[x] = b;
+    if (x > 0 && (aer_cell_flags(&row[x]) & AER_CELL_WIDE_SPACER)) row[x - 1] = row[x] = b;
     memmove(row + x + n, row + x, (size_t)(t->cols - x - n) * sizeof *row);
     fill_cells(row + x, n, b);
-    if (row[t->cols - 1].flags & AER_CELL_WIDE) row[t->cols - 1] = b;
+    if (aer_cell_flags(&row[t->cols - 1]) & AER_CELL_WIDE) row[t->cols - 1] = b;
     t->dirty[t->cy] = 1;
 }
 
@@ -223,10 +224,10 @@ void aer_grid_delete_cells(aer_term *t, uint16_t n)
     if (n > t->cols - x) n = (uint16_t)(t->cols - x);
     if (n == 0) return;
     aer_cell b = blank_cell(t);
-    if (x > 0 && (row[x].flags & AER_CELL_WIDE_SPACER)) row[x - 1] = row[x] = b;
+    if (x > 0 && (aer_cell_flags(&row[x]) & AER_CELL_WIDE_SPACER)) row[x - 1] = row[x] = b;
     memmove(row + x, row + x + n, (size_t)(t->cols - x - n) * sizeof *row);
     fill_cells(row + t->cols - n, n, b);
-    if (x + n < t->cols && (row[x].flags & AER_CELL_WIDE_SPACER)) row[x] = b;
+    if (x + n < t->cols && (aer_cell_flags(&row[x]) & AER_CELL_WIDE_SPACER)) row[x] = b;
     t->dirty[t->cy] = 1;
 }
 
@@ -303,13 +304,14 @@ void aer_grid_reverse_index(aer_term *t)
 static void fix_halves(aer_term *t, aer_cell *row, uint16_t x, uint16_t w)
 {
     aer_cell b = blank_cell(t);
-    if (x > 0 && (row[x].flags & AER_CELL_WIDE_SPACER)) row[x - 1] = b;
-    if (x + w < t->cols && (row[x + w - 1].flags & AER_CELL_WIDE)) row[x + w] = b;
+    if (x > 0 && (aer_cell_flags(&row[x]) & AER_CELL_WIDE_SPACER)) row[x - 1] = b;
+    if (x + w < t->cols && (aer_cell_flags(&row[x + w - 1]) & AER_CELL_WIDE)) row[x + w] = b;
 }
 
 static void wrap_now(aer_term *t)
 {
-    cur_rows(t)[t->cy][t->cols - 1].flags |= AER_CELL_WRAPPED;
+    aer_cell *lc = &cur_rows(t)[t->cy][t->cols - 1];
+    aer_cell_set_flags(lc, aer_cell_flags(lc) | AER_CELL_WRAPPED);
     t->cx = 0;
     aer_grid_linefeed(t);
 }
@@ -375,12 +377,12 @@ static void attach_mark(aer_term *t, uint32_t cp)
     else if (t->cx > 0) x = (uint16_t)(t->cx - 1);
     else return;
     aer_cell *row = cur_rows(t)[t->cy];
-    if ((row[x].flags & AER_CELL_WIDE_SPACER) && x > 0) x--;
+    if ((aer_cell_flags(&row[x]) & AER_CELL_WIDE_SPACER) && x > 0) x--;
     aer_cell *c = &row[x];
-    if (c->cp == 0) return;
+    if (aer_cell_cp(c) == 0) return;
     uint32_t seq[AER_MAX_MARKS];
     uint32_t n = 0;
-    unsigned id = AER_CELL_MARK_ID(c);
+    unsigned id = aer_cell_mark_id(c);
     if (id > t->marks.n) return; /* not reachable: ids only come from mark_intern */
     if (id) {
         const aer_markseq *e = &t->marks.seq[id - 1];
@@ -391,13 +393,13 @@ static void attach_mark(aer_term *t, uint32_t cp)
     seq[n++] = cp;
     unsigned nid = mark_intern(&t->marks, seq, n);
     if (!nid) return;
-    c->flags = (uint16_t)((c->flags & ((1u << AER_CELL_MARK_SHIFT) - 1u)) | (nid << AER_CELL_MARK_SHIFT));
+    aer_cell_set_mark_id(c, nid);
     t->dirty[t->cy] = 1;
 }
 
 size_t aer_term_marks(const aer_term *t, const aer_cell *c, uint32_t *out, size_t cap)
 {
-    unsigned id = AER_CELL_MARK_ID(c);
+    unsigned id = aer_cell_mark_id(c);
     if (id == 0 || id > t->marks.n) return 0;
     const aer_markseq *e = &t->marks.seq[id - 1];
     for (size_t i = 0; i < e->n && i < cap; i++) out[i] = e->cp[i];
@@ -427,13 +429,8 @@ void aer_grid_print(aer_term *t, uint32_t cp)
     if (t->modes & AER_MODE_INSERT) aer_grid_insert_cells(t, (uint16_t)w);
     aer_cell *row = cur_rows(t)[t->cy];
     fix_halves(t, row, t->cx, (uint16_t)w);
-    aer_cell c = {cp, t->pen_fg, t->pen_bg, t->pen_attrs, (uint16_t)(w == 2 ? AER_CELL_WIDE : 0)};
-    row[t->cx] = c;
-    if (w == 2) {
-        c.cp = 0;
-        c.flags = AER_CELL_WIDE_SPACER;
-        row[t->cx + 1] = c;
-    }
+    row[t->cx] = aer_cell_make(cp, w == 2 ? AER_CELL_WIDE : 0, t->pen_attrs, t->pen_fg, t->pen_bg);
+    if (w == 2) row[t->cx + 1] = aer_cell_make(0, AER_CELL_WIDE_SPACER, t->pen_attrs, t->pen_fg, t->pen_bg);
     t->dirty[t->cy] = 1;
     t->cx = (uint16_t)(t->cx + w);
     if (t->cx >= t->cols) {
@@ -485,8 +482,8 @@ size_t aer_grid_print_text(aer_term *t, const uint8_t *s, size_t n)
         aer_cell *row = cur_rows(t)[t->cy];
         uint16_t x = t->cx;
         fix_halves(t, row, x, (uint16_t)w);
-        row[x] = (aer_cell){ cp, fg, bg, attrs, (uint16_t)(w == 2 ? AER_CELL_WIDE : 0) };
-        if (w == 2) row[x + 1] = (aer_cell){ 0, fg, bg, attrs, AER_CELL_WIDE_SPACER };
+        row[x] = aer_cell_make(cp, w == 2 ? AER_CELL_WIDE : 0, attrs, fg, bg);
+        if (w == 2) row[x + 1] = aer_cell_make(0, AER_CELL_WIDE_SPACER, attrs, fg, bg);
         t->dirty[t->cy] = 1;
         x = (uint16_t)(x + w);
         if (x >= cols) { x = (uint16_t)(cols - 1); t->pending_wrap = true; }
@@ -522,9 +519,9 @@ void aer_grid_print_ascii(aer_term *t, const uint8_t *s, size_t n)
         if (span > n) span = n;
         uint16_t x = t->cx;
         fix_halves(t, row, x, (uint16_t)span);
-        aer_cell c = {0, t->pen_fg, t->pen_bg, t->pen_attrs, 0};
+        aer_cell c = aer_cell_make(0, 0, t->pen_attrs, t->pen_fg, t->pen_bg);
         for (size_t k = 0; k < span; k++) {
-            c.cp = s[k];
+            aer_cell_set_cp(&c, s[k]);
             row[x + k] = c;
         }
         t->dirty[t->cy] = 1;
@@ -604,13 +601,13 @@ static const aer_cell *rf_row(const rf *c, uint64_t g, size_t *len)
     return c->t->grid[0].rows[g - c->hist];
 }
 
-static bool rf_padding(const aer_cell *x) { return x->cp == 0 && x->flags == AER_CELL_WRAPPED; }
+static bool rf_padding(const aer_cell *x) { return aer_cell_cp(x) == 0 && aer_cell_flags(x) == AER_CELL_WRAPPED; }
 
 static bool rf_wrapped(const rf *c, uint64_t g)
 {
     size_t n;
     const aer_cell *p = rf_row(c, g, &n);
-    return n > 0 && (p[n - 1].flags & AER_CELL_WRAPPED);
+    return n > 0 && (aer_cell_flags(&p[n - 1]) & AER_CELL_WRAPPED);
 }
 
 /* Cells of row g that are content: without the wide-padding cell of a wrapped row. */
@@ -628,13 +625,13 @@ static size_t rf_trim(const aer_cell *p, size_t n)
     size_t full = n;
     for (;;) {
         n = aer_row_trim(p, n);
-        if (n == 0 || !(p[n - 1].flags & AER_CELL_WRAPPED)) break;
+        if (n == 0 || !(aer_cell_flags(&p[n - 1]) & AER_CELL_WRAPPED)) break;
         aer_cell x = p[n - 1];
-        x.flags &= (uint16_t)~AER_CELL_WRAPPED;
+        aer_cell_set_flags(&x, aer_cell_flags(&x) & ~(unsigned)AER_CELL_WRAPPED);
         if (!cell_blank(&x)) break;
         n--;
     }
-    if (n > 0 && n < full && (p[n - 1].flags & AER_CELL_WIDE)) n++;
+    if (n > 0 && n < full && (aer_cell_flags(&p[n - 1]) & AER_CELL_WIDE)) n++;
     return n;
 }
 
@@ -644,8 +641,8 @@ static void rf_finish_row(rf *c, bool wrapped, bool pad)
         if (wrapped) {
             aer_cell *last = &c->buf[c->ncols - 1];
             /* {cp 0, flags == WRAPPED} means "padding"; real empty content there becomes a space */
-            if (!pad && last->cp == 0 && last->flags == 0) last->cp = ' ';
-            last->flags |= AER_CELL_WRAPPED;
+            if (!pad && aer_cell_cp(last) == 0 && aer_cell_flags(last) == 0) aer_cell_set_cp(last, ' ');
+            aer_cell_set_flags(last, aer_cell_flags(last) | AER_CELL_WRAPPED);
         }
         if (c->gr < c->s) {
             size_t len = wrapped ? c->ncols : aer_row_trim(c->buf, c->ncols);
@@ -654,7 +651,7 @@ static void rf_finish_row(rf *c, bool wrapped, bool pad)
             aer_cell *dst = c->ng->rows[c->gr - c->s];
             memcpy(dst, c->buf, (size_t)c->ncols * sizeof *dst);
             if (c->gr - c->s + 1 == c->nrows) { /* last screen row: nothing follows it */
-                dst[c->ncols - 1].flags &= (uint16_t)~AER_CELL_WRAPPED;
+                aer_cell_set_flags(&dst[c->ncols - 1], aer_cell_flags(&dst[c->ncols - 1]) & ~(unsigned)AER_CELL_WRAPPED);
                 c->done = true;
             }
         }
@@ -669,13 +666,13 @@ static void rf_place(rf *c, aer_cell lead, const aer_cell *sp, unsigned sc)
 {
     unsigned w = sp ? 2u : 1u;
     if (w == 2 && c->ncols < 2) {
-        lead.flags &= (uint16_t)~AER_CELL_WIDE;
+        aer_cell_set_flags(&lead, aer_cell_flags(&lead) & ~(unsigned)AER_CELL_WIDE);
         sp = NULL;
         w = 1;
     }
     if (c->col == c->ncols) rf_finish_row(c, true, false);
     else if (c->col + w > c->ncols) { /* wide character, one column left: pad and wrap */
-        if (c->emit) c->buf[c->col] = (aer_cell){0, 0, lead.bg, 0, 0};
+        if (c->emit) c->buf[c->col] = aer_cell_make(0, 0, 0, 0, aer_cell_bg(&lead));
         c->col = c->ncols;
         rf_finish_row(c, true, true);
     }
@@ -762,30 +759,30 @@ static uint64_t rf_line(rf *c, uint64_t g)
         if (r == lr) n = nl;
         for (size_t i = 0; i < n && !c->done; i++) {
             aer_cell a = p[i];
-            a.flags &= (uint16_t)~AER_CELL_WRAPPED;
-            if (a.flags & AER_CELL_WIDE) {
-                if (i + 1 < n && (p[i + 1].flags & AER_CELL_WIDE_SPACER)) {
+            aer_cell_set_flags(&a, aer_cell_flags(&a) & ~(unsigned)AER_CELL_WRAPPED);
+            if (aer_cell_flags(&a) & AER_CELL_WIDE) {
+                if (i + 1 < n && (aer_cell_flags(&p[i + 1]) & AER_CELL_WIDE_SPACER)) {
                     aer_cell sp = p[i + 1];
-                    sp.flags &= (uint16_t)~AER_CELL_WRAPPED;
+                    aer_cell_set_flags(&sp, aer_cell_flags(&sp) & ~(unsigned)AER_CELL_WRAPPED);
                     rf_place(c, a, &sp, 2);
                     i++;
                 } else if (i + 1 == n) { /* spacer was trimmed from stored history: restore it */
-                    aer_cell sp = {0, a.fg, a.bg, a.attrs, AER_CELL_WIDE_SPACER};
+                    aer_cell sp = aer_cell_make(0, AER_CELL_WIDE_SPACER, aer_cell_attrs(&a), aer_cell_fg(&a), aer_cell_bg(&a));
                     rf_place(c, a, &sp, 1);
                 } else {
-                    a.flags &= (uint16_t)~AER_CELL_WIDE;
+                    aer_cell_set_flags(&a, aer_cell_flags(&a) & ~(unsigned)AER_CELL_WIDE);
                     rf_place(c, a, NULL, 1);
                 }
             } else {
-                if (a.flags & AER_CELL_WIDE_SPACER) { /* orphan half: keep colours, drop the flag */
-                    a.cp = 0;
-                    a.flags = 0;
+                if (aer_cell_flags(&a) & AER_CELL_WIDE_SPACER) { /* orphan half: keep colours, drop the flag */
+                    aer_cell_set_cp(&a, 0);
+                    aer_cell_set_flags(&a, 0);
                 }
                 rf_place(c, a, NULL, 1);
             }
         }
     }
-    for (uint64_t k = 0; k < ext && !c->done; k++) rf_place(c, (aer_cell){0, 0, 0, 0, 0}, NULL, 1);
+    for (uint64_t k = 0; k < ext && !c->done; k++) rf_place(c, aer_cell_make(0, 0, 0, 0, 0), NULL, 1);
     if (c->done) return g1;
     for (int k = 0; k < 2; k++) { /* positions beyond the content of a non-extending tracker */
         rf_track *r = &c->tr[k];
@@ -816,8 +813,8 @@ static void copy_alt(aer_grid *dst, const aer_grid *src, uint16_t ocols, uint16_
         aer_cell *d = dst->rows[y];
         memcpy(d, src->rows[y], (size_t)mc * sizeof *d);
         if (cols != ocols) {
-            for (uint16_t x = 0; x < mc; x++) d[x].flags &= (uint16_t)~AER_CELL_WRAPPED;
-            if (cols < ocols && (d[mc - 1].flags & AER_CELL_WIDE)) d[mc - 1] = (aer_cell){0, 0, 0, 0, 0};
+            for (uint16_t x = 0; x < mc; x++) aer_cell_set_flags(&d[x], aer_cell_flags(&d[x]) & ~(unsigned)AER_CELL_WRAPPED);
+            if (cols < ocols && (aer_cell_flags(&d[mc - 1]) & AER_CELL_WIDE)) d[mc - 1] = aer_cell_make(0, 0, 0, 0, 0);
         }
     }
 }
@@ -891,13 +888,13 @@ int aer_grid_resize(aer_term *t, uint16_t cols, uint16_t rows)
                 const aer_cell *p = aer_sb_line(&t->sb, (size_t)q, &l);
                 if (l > cols) l = cols; /* invariant: history rows are <= cols; clamp defensively */
                 if (l) memcpy(d, p, (size_t)l * sizeof *d);
-                if (l && l < cols && (d[l - 1].flags & AER_CELL_WIDE)) /* trimmed spacer */
-                    d[l] = (aer_cell){0, d[l - 1].fg, d[l - 1].bg, d[l - 1].attrs, AER_CELL_WIDE_SPACER};
+                if (l && l < cols && (aer_cell_flags(&d[l - 1]) & AER_CELL_WIDE)) /* trimmed spacer */
+                    d[l] = aer_cell_make(0, AER_CELL_WIDE_SPACER, aer_cell_attrs(&d[l - 1]), aer_cell_fg(&d[l - 1]), aer_cell_bg(&d[l - 1]));
             } else if (q - hist < orows) {
                 memcpy(d, t->grid[0].rows[q - hist], (size_t)cols * sizeof *d);
             }
         }
-        ng[0].rows[rows - 1][cols - 1].flags &= (uint16_t)~AER_CELL_WRAPPED; /* nothing follows the last row */
+        { aer_cell *lc = &ng[0].rows[rows - 1][cols - 1]; aer_cell_set_flags(lc, aer_cell_flags(lc) & ~(unsigned)AER_CELL_WRAPPED); } /* nothing follows the last row */
         ncx = mx;
         ncy = (uint16_t)(hist + my - s);
         npend = mpend;

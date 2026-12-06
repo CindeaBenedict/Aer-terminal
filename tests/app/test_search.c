@@ -1,6 +1,7 @@
 /* Scrollback search: logical lines across soft wraps, wide chars, smart case, direction,
  * counts, bounds. Rows come from a fake source built from strings. */
 #include "search.h"
+#include "../../src/core/internal.h" /* aer_cell_make: test-only construction */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,10 +37,10 @@ static void put(const char *s)
         uint32_t c = cps[i] == '#' ? 0x4e00 : cps[i];
         if (c == '\n') { nrows++; x = 0; continue; }
         int w = aer_wcwidth(c) == 2 ? 2 : 1;
-        if (x + w > COLS) { rows[nrows - 1][COLS - 1].flags |= AER_CELL_WRAPPED; lens[nrows - 1] = COLS; nrows++; x = 0; }
+        if (x + w > COLS) { aer_cell_set_flags(&rows[nrows - 1][COLS - 1], AER_CELL_WRAPPED); lens[nrows - 1] = COLS; nrows++; x = 0; }
         aer_cell *cl = &rows[nrows - 1][x];
-        cl->cp = c;
-        if (w == 2) { cl->flags |= AER_CELL_WIDE; rows[nrows - 1][x + 1].flags = AER_CELL_WIDE_SPACER; }
+        *cl = aer_cell_make(c, w == 2 ? AER_CELL_WIDE : 0, 0, 0, 0);
+        if (w == 2) rows[nrows - 1][x + 1] = aer_cell_make(0, AER_CELL_WIDE_SPACER, 0, 0, 0);
         x += w;
         if (x > lens[nrows - 1]) lens[nrows - 1] = (uint16_t)x;
     }

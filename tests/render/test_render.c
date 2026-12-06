@@ -1,4 +1,5 @@
 #include "aer/render.h"
+#include "../../src/core/internal.h" /* aer_cell_make: test-only construction */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +29,7 @@ static const aer_metrics M = { .cw = 8, .ch = 16, .ascent = 12, .line = 1, .unde
 
 static aer_cell cell(uint32_t cp, uint32_t fg, uint32_t bg, uint16_t attrs)
 {
-    return (aer_cell){ .cp = cp, .fg = fg, .bg = bg, .attrs = attrs };
+    return aer_cell_make(cp, 0, attrs, fg, bg);
 }
 
 static void test_palette_contrast(void)

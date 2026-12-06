@@ -14,11 +14,11 @@ static void touch(aer_term *t)
     for (uint16_t y = 0; y < rows; y++) {
         const aer_cell *r = aer_term_row(t, y);
         for (uint16_t x = 0; x < cols; x++) {
-            sink += r[x].cp;
+            sink += aer_cell_cp(&r[x]);
             /* wide-cell pairing invariant: lead is followed by its spacer, spacer follows a lead */
-            if ((r[x].flags & AER_CELL_WIDE) && (x + 1 >= cols || !(r[x + 1].flags & AER_CELL_WIDE_SPACER))) abort();
-            if ((r[x].flags & AER_CELL_WIDE_SPACER) && (x == 0 || !(r[x - 1].flags & AER_CELL_WIDE) || r[x].cp)) abort();
-            if (r[x].cp >= 0x110000 || (r[x].cp >= 0xd800 && r[x].cp <= 0xdfff)) abort();
+            if ((aer_cell_flags(&r[x]) & AER_CELL_WIDE) && (x + 1 >= cols || !(aer_cell_flags(&r[x + 1]) & AER_CELL_WIDE_SPACER))) abort();
+            if ((aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) && (x == 0 || !(aer_cell_flags(&r[x - 1]) & AER_CELL_WIDE) || aer_cell_cp(&r[x]))) abort();
+            if (aer_cell_cp(&r[x]) >= 0x110000 || (aer_cell_cp(&r[x]) >= 0xd800 && aer_cell_cp(&r[x]) <= 0xdfff)) abort();
         }
         (void)aer_term_row_dirty(t, y);
     }
@@ -29,7 +29,7 @@ static void touch(aer_term *t)
         uint16_t len;
         const aer_cell *r = aer_term_history_row(t, i, &len);
         if (!r) abort();
-        for (uint16_t x = 0; x < len; x++) sink += r[x].cp;
+        for (uint16_t x = 0; x < len; x++) sink += aer_cell_cp(&r[x]);
     }
     uint8_t buf[64];
     while (aer_term_take_response(t, buf, sizeof buf)) {}

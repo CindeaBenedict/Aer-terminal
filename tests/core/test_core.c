@@ -19,7 +19,7 @@ static int g_fail, g_checks;
 static void feed(aer_term *t, const char *s) { aer_term_feed(t, (const uint8_t *)s, strlen(s)); }
 static aer_term *mk(uint16_t c, uint16_t r) { aer_term *t = aer_term_new(c, r, 1u << 20); if (!t) abort(); return t; }
 static const aer_cell *at(aer_term *t, int x, int y) { return &aer_term_row(t, (uint16_t)y)[x]; }
-static uint32_t cp(aer_term *t, int x, int y) { return at(t, x, y)->cp; }
+static uint32_t cp(aer_term *t, int x, int y) { return aer_cell_cp(at(t, x, y)); }
 
 /* Row as ASCII string (blank -> ' ', non-ASCII -> '?', spacer -> '_'). */
 static const char *rowstr(aer_term *t, int y)
@@ -30,7 +30,7 @@ static const char *rowstr(aer_term *t, int y)
     uint16_t cols = aer_term_cols(t);
     for (int x = 0; x < cols; x++) {
         const aer_cell *c = at(t, x, y);
-        b[x] = (c->flags & AER_CELL_WIDE_SPACER) ? '_' : c->cp == 0 ? ' ' : c->cp < 0x7f ? (char)c->cp : '?';
+        b[x] = (aer_cell_flags(c) & AER_CELL_WIDE_SPACER) ? '_' : aer_cell_cp(c) == 0 ? ' ' : aer_cell_cp(c) < 0x7f ? (char)aer_cell_cp(c) : '?';
     }
     b[cols] = 0;
     return b;
@@ -116,8 +116,8 @@ static void test_wcwidth_exhaustive(void)
  * zero cells, blank spaces, wrapped flags and coloured blanks. */
 static bool ref_blank(const aer_cell *c)
 {
-    return (c->cp == 0 || c->cp == ' ') && c->fg == 0 && c->bg == 0 && c->attrs == 0 &&
-           !(c->flags & AER_CELL_WRAPPED);
+    return (aer_cell_cp(c) == 0 || aer_cell_cp(c) == ' ') && aer_cell_fg(c) == 0 && aer_cell_bg(c) == 0 && aer_cell_attrs(c) == 0 &&
+           !(aer_cell_flags(c) & AER_CELL_WRAPPED);
 }
 
 static void test_row_trim(void)
@@ -131,13 +131,13 @@ static void test_row_trim(void)
             x ^= x << 13, x ^= x >> 7, x ^= x << 17;
             memset(&row[i], 0, sizeof row[i]);
             unsigned r = (unsigned)(x % 16);
-            if (r == 0) row[i].cp = 'a';
-            else if (r == 1) row[i].cp = ' ';
-            else if (r == 2) row[i].bg = 3;
-            else if (r == 3) row[i].flags = AER_CELL_WRAPPED;
-            else if (r == 4) row[i].attrs = 1;
-            else if (r == 5) row[i].fg = 1;
-            else if (r == 6) row[i].flags = AER_CELL_WIDE_SPACER;
+            if (r == 0) row[i] = aer_cell_make('a', 0, 0, 0, 0);
+            else if (r == 1) row[i] = aer_cell_make(' ', 0, 0, 0, 0);
+            else if (r == 2) row[i] = aer_cell_make(0, 0, 0, 0, 3);
+            else if (r == 3) row[i] = aer_cell_make(0, AER_CELL_WRAPPED, 0, 0, 0);
+            else if (r == 4) row[i] = aer_cell_make(0, 0, 1, 0, 0);
+            else if (r == 5) row[i] = aer_cell_make(0, 0, 0, 1, 0);
+            else if (r == 6) row[i] = aer_cell_make(0, AER_CELL_WIDE_SPACER, 0, 0, 0);
         }
         size_t want = n;
         while (want > 0 && ref_blank(&row[want - 1])) want--;
@@ -166,7 +166,7 @@ static void test_sb_model(void)
                 uint16_t len = (uint16_t)(x % (cols + 1u));
                 if (x % 5 == 0) len = 0;
                 memset(row, 0, sizeof row);
-                for (uint16_t k = 0; k < len; k++) row[k] = (aer_cell){ 'a' + k % 26, id, 0, 0, 0 };
+                for (uint16_t k = 0; k < len; k++) row[k] = aer_cell_make('a' + k % 26, 0, 0, id, 0);
                 aer_sb_push(t, row);
                 const aer_scrollback *sb = &t->sb;
                 bool storable = sb->lines && len <= sb->ccap;
@@ -186,7 +186,7 @@ static void test_sb_model(void)
                     const aer_cell *c = aer_sb_line(sb, i, &l);
                     if (l != pushed_len[m]) { bad++; continue; }
                     for (uint16_t k = 0; k < l; k++)
-                        if (c[k].fg != pushed_id[m] || c[k].cp != (uint32_t)('a' + k % 26)) { bad++; break; }
+                        if (aer_cell_fg(&c[k]) != pushed_id[m] || aer_cell_cp(&c[k]) != (uint32_t)('a' + k % 26)) { bad++; break; }
                 }
                 if (id % 97 == 0) /* pairwise physical non-overlap of live lines */
                     for (size_t i = 0; i < sb->count; i++)
@@ -210,13 +210,13 @@ static void test_marks(void)
     aer_term *t = mk(6, 3);
     feed(t, "e\xcc\x81x"); /* e + U+0301, then x */
     const aer_cell *r = aer_term_row(t, 0);
-    CHECK(r[0].cp == 'e' && aer_term_marks(t, &r[0], mk_, 4) == 1 && mk_[0] == 0x301);
-    CHECK(r[1].cp == 'x' && AER_CELL_MARK_ID(&r[1]) == 0);
+    CHECK(aer_cell_cp(&r[0]) == 'e' && aer_term_marks(t, &r[0], mk_, 4) == 1 && mk_[0] == 0x301);
+    CHECK(aer_cell_cp(&r[1]) == 'x' && aer_cell_mark_id(&r[1]) == 0);
     CHECK(aer_term_get_cursor(t).x == 2);
     /* identical sequences share one id */
     feed(t, "a\xcc\x81");
     r = aer_term_row(t, 0);
-    CHECK(AER_CELL_MARK_ID(&r[2]) == AER_CELL_MARK_ID(&r[0]) && t->marks.n == 1);
+    CHECK(aer_cell_mark_id(&r[2]) == aer_cell_mark_id(&r[0]) && t->marks.n == 1);
     /* at most AER_MAX_MARKS marks per cell, in order */
     feed(t, "\r\no\xcc\x80\xcc\x81\xcc\x82\xcc\x83");
     r = aer_term_row(t, 1);
@@ -224,21 +224,21 @@ static void test_marks(void)
     /* overwriting a cell drops its marks */
     feed(t, "\rZ");
     r = aer_term_row(t, 1);
-    CHECK(r[0].cp == 'Z' && AER_CELL_MARK_ID(&r[0]) == 0);
+    CHECK(aer_cell_cp(&r[0]) == 'Z' && aer_cell_mark_id(&r[0]) == 0);
     /* mark at column 0 with nothing before it: dropped, cursor unchanged */
     feed(t, "\r\n\xcc\x81");
     r = aer_term_row(t, 2);
-    CHECK(AER_CELL_MARK_ID(&r[0]) == 0 && aer_term_get_cursor(t).x == 0);
+    CHECK(aer_cell_mark_id(&r[0]) == 0 && aer_term_get_cursor(t).x == 0);
     aer_term_free(t);
 
     /* wide char: mark goes to the lead cell; pending-wrap: mark goes to the last column */
     t = mk(4, 2);
     feed(t, "\xe6\x97\xa5\xcc\x81"); /* U+65E5 + U+0301 */
     r = aer_term_row(t, 0);
-    CHECK((r[0].flags & AER_CELL_WIDE) && aer_term_marks(t, &r[0], mk_, 4) == 1 && AER_CELL_MARK_ID(&r[1]) == 0);
+    CHECK((aer_cell_flags(&r[0]) & AER_CELL_WIDE) && aer_term_marks(t, &r[0], mk_, 4) == 1 && aer_cell_mark_id(&r[1]) == 0);
     feed(t, "\rabcd\xcc\x88");
     r = aer_term_row(t, 0);
-    CHECK(r[3].cp == 'd' && aer_term_marks(t, &r[3], mk_, 4) == 1 && mk_[0] == 0x308);
+    CHECK(aer_cell_cp(&r[3]) == 'd' && aer_term_marks(t, &r[3], mk_, 4) == 1 && mk_[0] == 0x308);
     aer_term_free(t);
 
     /* marks survive scrolling into history; a marked blank is not trimmed */
@@ -247,7 +247,7 @@ static void test_marks(void)
     CHECK(aer_term_history_lines(t) == 1);
     uint16_t len;
     const aer_cell *h = aer_term_history_row(t, 0, &len);
-    CHECK(h && len == 3 && h[2].cp == ' ' && aer_term_marks(t, &h[2], mk_, 4) == 1 && mk_[0] == 0x301);
+    CHECK(h && len == 3 && aer_cell_cp(&h[2]) == ' ' && aer_term_marks(t, &h[2], mk_, 4) == 1 && mk_[0] == 0x301);
     aer_term_free(t);
 
     /* id table bounded: 4095 distinct sequences, then new ones are dropped, existing still work */
@@ -278,7 +278,7 @@ static void test_basic_wrap(void)
     feed(t, "f");
     ROW(t, 1, "f    ");
     CHECK(aer_term_get_cursor(t).x == 1 && aer_term_get_cursor(t).y == 1);
-    CHECK(at(t, 4, 0)->flags & AER_CELL_WRAPPED);
+    CHECK(aer_cell_flags(at(t, 4, 0)) & AER_CELL_WRAPPED);
     /* CR after pending wrap does not wrap */
     feed(t, "\r\nabcde\rX");
     ROW(t, 2, "Xbcde");
@@ -336,7 +336,7 @@ static void test_cursor_moves(void)
     feed(t, "\x1b[3;3H\x1b[31m\x1b" "7\x1b[H\x1b[0m\x1b" "8");
     CHECK(aer_term_get_cursor(t).x == 2 && aer_term_get_cursor(t).y == 2);
     feed(t, "x");
-    CHECK(at(t, 2, 2)->fg == AER_COLOR_PALETTE(1));
+    CHECK(aer_cell_fg(at(t, 2, 2)) == AER_COLOR_PALETTE(1));
     /* BS / HT */
     feed(t, "\x1b[H\t");
     CHECK(aer_term_get_cursor(t).x == 8);
@@ -367,7 +367,7 @@ static void test_erase(void)
     CHECK(ROW_IS(t, 1, "      "));
     /* BCE: erase uses current background */
     feed(t, "\x1b[44m\x1b[2J");
-    CHECK(at(t, 0, 0)->bg == AER_COLOR_PALETTE(4) && at(t, 5, 2)->bg == AER_COLOR_PALETTE(4));
+    CHECK(aer_cell_bg(at(t, 0, 0)) == AER_COLOR_PALETTE(4) && aer_cell_bg(at(t, 5, 2)) == AER_COLOR_PALETTE(4));
     aer_term_free(t);
 }
 
@@ -463,36 +463,36 @@ static void test_sgr(void)
 {
     aer_term *t = mk(40, 3);
     feed(t, "\x1b[1;3;4;5;7;8;9;2mA");
-    CHECK(at(t, 0, 0)->attrs == (AER_ATTR_BOLD | AER_ATTR_ITALIC | AER_ATTR_UNDERLINE | AER_ATTR_BLINK |
+    CHECK(aer_cell_attrs(at(t, 0, 0)) == (AER_ATTR_BOLD | AER_ATTR_ITALIC | AER_ATTR_UNDERLINE | AER_ATTR_BLINK |
                                  AER_ATTR_INVERSE | AER_ATTR_HIDDEN | AER_ATTR_STRIKE | AER_ATTR_DIM));
     feed(t, "\x1b[22;23;24;25;27;28;29mB");
-    CHECK(at(t, 1, 0)->attrs == 0);
+    CHECK(aer_cell_attrs(at(t, 1, 0)) == 0);
     feed(t, "\x1b[31;42mC");
-    CHECK(at(t, 2, 0)->fg == AER_COLOR_PALETTE(1) && at(t, 2, 0)->bg == AER_COLOR_PALETTE(2));
+    CHECK(aer_cell_fg(at(t, 2, 0)) == AER_COLOR_PALETTE(1) && aer_cell_bg(at(t, 2, 0)) == AER_COLOR_PALETTE(2));
     feed(t, "\x1b[91;102mD");
-    CHECK(at(t, 3, 0)->fg == AER_COLOR_PALETTE(9) && at(t, 3, 0)->bg == AER_COLOR_PALETTE(10));
+    CHECK(aer_cell_fg(at(t, 3, 0)) == AER_COLOR_PALETTE(9) && aer_cell_bg(at(t, 3, 0)) == AER_COLOR_PALETTE(10));
     feed(t, "\x1b[39;49mE");
-    CHECK(at(t, 4, 0)->fg == 0 && at(t, 4, 0)->bg == 0);
+    CHECK(aer_cell_fg(at(t, 4, 0)) == 0 && aer_cell_bg(at(t, 4, 0)) == 0);
     feed(t, "\x1b[38;5;200;48;5;17mF");
-    CHECK(at(t, 5, 0)->fg == AER_COLOR_PALETTE(200) && at(t, 5, 0)->bg == AER_COLOR_PALETTE(17));
+    CHECK(aer_cell_fg(at(t, 5, 0)) == AER_COLOR_PALETTE(200) && aer_cell_bg(at(t, 5, 0)) == AER_COLOR_PALETTE(17));
     feed(t, "\x1b[38;2;1;2;3;48;2;250;251;252mG");
-    CHECK(at(t, 6, 0)->fg == AER_COLOR_RGB(1, 2, 3) && at(t, 6, 0)->bg == AER_COLOR_RGB(250, 251, 252));
+    CHECK(aer_cell_fg(at(t, 6, 0)) == AER_COLOR_RGB(1, 2, 3) && aer_cell_bg(at(t, 6, 0)) == AER_COLOR_RGB(250, 251, 252));
     feed(t, "\x1b[38:5:99mH\x1b[48:5:100mI");
-    CHECK(at(t, 7, 0)->fg == AER_COLOR_PALETTE(99) && at(t, 8, 0)->bg == AER_COLOR_PALETTE(100));
+    CHECK(aer_cell_fg(at(t, 7, 0)) == AER_COLOR_PALETTE(99) && aer_cell_bg(at(t, 8, 0)) == AER_COLOR_PALETTE(100));
     feed(t, "\x1b[38:2:10:20:30mJ");
-    CHECK(at(t, 9, 0)->fg == AER_COLOR_RGB(10, 20, 30));
+    CHECK(aer_cell_fg(at(t, 9, 0)) == AER_COLOR_RGB(10, 20, 30));
     feed(t, "\x1b[38:2::40:50:60mK"); /* with empty colour-space id */
-    CHECK(at(t, 10, 0)->fg == AER_COLOR_RGB(40, 50, 60));
+    CHECK(aer_cell_fg(at(t, 10, 0)) == AER_COLOR_RGB(40, 50, 60));
     feed(t, "\x1b[48:2:0:7:8:9;1mL");
-    CHECK(at(t, 11, 0)->bg == AER_COLOR_RGB(7, 8, 9) && (at(t, 11, 0)->attrs & AER_ATTR_BOLD));
+    CHECK(aer_cell_bg(at(t, 11, 0)) == AER_COLOR_RGB(7, 8, 9) && (aer_cell_attrs(at(t, 11, 0)) & AER_ATTR_BOLD));
     feed(t, "\x1b[mM");
-    CHECK(at(t, 12, 0)->fg == 0 && at(t, 12, 0)->bg == 0 && at(t, 12, 0)->attrs == 0);
+    CHECK(aer_cell_fg(at(t, 12, 0)) == 0 && aer_cell_bg(at(t, 12, 0)) == 0 && aer_cell_attrs(at(t, 12, 0)) == 0);
     /* out-of-range colours ignored; sequence still consumed */
     feed(t, "\x1b[38;5;300mN\x1b[38;2;1;2;999mO");
-    CHECK(at(t, 13, 0)->fg == 0 && at(t, 14, 0)->fg == 0);
+    CHECK(aer_cell_fg(at(t, 13, 0)) == 0 && aer_cell_fg(at(t, 14, 0)) == 0);
     /* underline sub-parameter */
     feed(t, "\x1b[4:3mP\x1b[4:0mQ");
-    CHECK((at(t, 15, 0)->attrs & AER_ATTR_UNDERLINE) && !(at(t, 16, 0)->attrs & AER_ATTR_UNDERLINE));
+    CHECK((aer_cell_attrs(at(t, 15, 0)) & AER_ATTR_UNDERLINE) && !(aer_cell_attrs(at(t, 16, 0)) & AER_ATTR_UNDERLINE));
     /* truncated extended colour does not crash and swallows the rest */
     feed(t, "\x1b[0;38;2;1mR");
     CHECK(cp(t, 17, 0) == 'R');
@@ -504,8 +504,8 @@ static void test_utf8(void)
     aer_term *t = mk(30, 3);
     feed(t, "\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80");
     CHECK(cp(t, 0, 0) == 0xe9 && cp(t, 1, 0) == 0x20ac && cp(t, 2, 0) == 0x1f600);
-    CHECK(at(t, 2, 0)->flags & AER_CELL_WIDE);
-    CHECK(at(t, 3, 0)->flags & AER_CELL_WIDE_SPACER);
+    CHECK(aer_cell_flags(at(t, 2, 0)) & AER_CELL_WIDE);
+    CHECK(aer_cell_flags(at(t, 3, 0)) & AER_CELL_WIDE_SPACER);
     aer_term_free(t);
 
     struct { const char *in; size_t len; unsigned nfffd; } bad[] = {
@@ -557,7 +557,7 @@ static void test_wide(void)
     /* wide at last column wraps */
     feed(t, "\x1b[2J\x1b[1;6H\xe6\x97\xa5");
     ROW(t, 1, "?_    ");
-    CHECK(at(t, 5, 0)->flags & AER_CELL_WRAPPED);
+    CHECK(aer_cell_flags(at(t, 5, 0)) & AER_CELL_WRAPPED);
     /* erase part of wide */
     feed(t, "\x1b[2J\x1b[1;1H\xe6\x97\xa5\x1b[1;2H\x1b[K");
     ROW(t, 0, "      ");
@@ -566,10 +566,10 @@ static void test_wide(void)
     ROW(t, 0, "      ");
     /* DCH between halves */
     feed(t, "\x1b[1;1Hab\xe6\x97\xa5\x1b[1;4H\x1b[P");
-    CHECK(!(at(t, 3, 0)->flags & AER_CELL_WIDE_SPACER));
+    CHECK(!(aer_cell_flags(at(t, 3, 0)) & AER_CELL_WIDE_SPACER));
     /* ICH pushing lead to the edge */
     feed(t, "\x1b[2J\x1b[1;5H\xe6\x97\xa5\x1b[1;1H\x1b[@");
-    CHECK(!(at(t, 5, 0)->flags & AER_CELL_WIDE));
+    CHECK(!(aer_cell_flags(at(t, 5, 0)) & AER_CELL_WIDE));
     /* cols == 1 cannot hold wide */
     aer_term_free(t);
     t = mk(1, 2);
@@ -590,9 +590,9 @@ static void test_scrollback(void)
     CHECK(aer_term_history_lines(t) == 2);
     uint16_t len = 99;
     const aer_cell *h = aer_term_history_row(t, 0, &len);
-    CHECK(h && len == 1 && h[0].cp == 'a');
+    CHECK(h && len == 1 && aer_cell_cp(&h[0]) == 'a');
     h = aer_term_history_row(t, 1, &len);
-    CHECK(h && len == 1 && h[0].cp == 'b');
+    CHECK(h && len == 1 && aer_cell_cp(&h[0]) == 'b');
     CHECK(aer_term_history_row(t, 2, &len) == NULL && len == 0);
     feed(t, "\r\n\r\n\r\n"); /* blank lines: len 0 */
     h = aer_term_history_row(t, aer_term_history_lines(t) - 1, &len);
@@ -613,9 +613,9 @@ static void test_scrollback(void)
     CHECK(t->sb.used <= t->sb.budget);
     uint16_t l;
     const aer_cell *last = aer_term_history_row(t, n - 1, &l);
-    CHECK(last && last[0].cp == '1' && last[1].cp == '9' && last[2].cp == '8'); /* newest retained */
+    CHECK(last && aer_cell_cp(&last[0]) == '1' && aer_cell_cp(&last[1]) == '9' && aer_cell_cp(&last[2]) == '8'); /* newest retained */
     const aer_cell *first = aer_term_history_row(t, 0, &l);
-    CHECK(first && (first[0].cp != '0' || first[1].cp != '0' || first[2].cp != '0')); /* oldest evicted */
+    CHECK(first && (aer_cell_cp(&first[0]) != '0' || aer_cell_cp(&first[1]) != '0' || aer_cell_cp(&first[2]) != '0')); /* oldest evicted */
     aer_term_free(t);
 
     /* no scrollback */
@@ -632,6 +632,87 @@ static void test_scrollback(void)
     t = aer_term_new(200, 2, 512);
     for (int i = 0; i < 20; i++) feed(t, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n");
     CHECK(t->sb.used <= 512);
+    aer_term_free(t);
+}
+
+/* aer_cell is 12 bytes; every field round-trips without bleeding into its neighbours. */
+static void test_cell_layout(void)
+{
+    CHECK(sizeof(aer_cell) == 12);
+    aer_cell z;
+    memset(&z, 0, sizeof z);
+    CHECK(aer_cell_cp(&z) == 0 && aer_cell_flags(&z) == 0 && aer_cell_attrs(&z) == 0 && aer_cell_fg(&z) == 0 &&
+          aer_cell_bg(&z) == 0 && aer_cell_mark_id(&z) == 0);
+    aer_cell m0 = aer_cell_make(0, 0, 0, AER_COLOR_DEFAULT, AER_COLOR_DEFAULT);
+    CHECK(memcmp(&m0, &z, sizeof z) == 0); /* the default blank cell is all-zero bytes */
+    const uint32_t cols[] = { AER_COLOR_DEFAULT, AER_COLOR_PALETTE(0), AER_COLOR_PALETTE(1), AER_COLOR_PALETTE(255),
+                              AER_COLOR_RGB(0, 0, 0), AER_COLOR_RGB(255, 255, 255), AER_COLOR_RGB(1, 2, 3) };
+    const unsigned ncol = sizeof cols / sizeof cols[0];
+    const unsigned ids[] = { 0, 1, 63, 64, 4095 };
+    const uint32_t cps[] = { 0, 'a', 0x65e5, 0x10ffff };
+    unsigned bad = 0;
+    for (unsigned ic = 0; ic < ncol; ic++)
+        for (unsigned ib = 0; ib < ncol; ib++)
+            for (unsigned ii = 0; ii < sizeof ids / sizeof ids[0]; ii++)
+                for (unsigned fl = 0; fl < 8; fl++)
+                    for (unsigned at = 0; at < 256; at++) {
+                        uint32_t cp = cps[(ic + ib + ii + fl + at) % 4];
+                        aer_cell c = aer_cell_make(cp, fl, at, cols[ic], cols[ib]);
+                        aer_cell_set_mark_id(&c, ids[ii]);
+                        if (aer_cell_cp(&c) != cp || aer_cell_flags(&c) != fl || aer_cell_attrs(&c) != at ||
+                            aer_cell_fg(&c) != cols[ic] || aer_cell_bg(&c) != cols[ib] || aer_cell_mark_id(&c) != ids[ii])
+                            bad++;
+                        /* mutators touch only their own field */
+                        aer_cell d = c;
+                        aer_cell_set_flags(&d, (fl + 3) & 7u);
+                        if (aer_cell_flags(&d) != ((fl + 3) & 7u) || aer_cell_cp(&d) != cp || aer_cell_attrs(&d) != at ||
+                            aer_cell_fg(&d) != cols[ic] || aer_cell_bg(&d) != cols[ib] || aer_cell_mark_id(&d) != ids[ii])
+                            bad++;
+                        d = c;
+                        aer_cell_set_cp(&d, 'q');
+                        if (aer_cell_cp(&d) != 'q' || aer_cell_flags(&d) != fl || aer_cell_attrs(&d) != at ||
+                            aer_cell_fg(&d) != cols[ic] || aer_cell_bg(&d) != cols[ib] || aer_cell_mark_id(&d) != ids[ii])
+                            bad++;
+                        d = c;
+                        aer_cell_set_mark_id(&d, 4095u - ids[ii]);
+                        if (aer_cell_mark_id(&d) != 4095u - ids[ii] || aer_cell_cp(&d) != cp || aer_cell_flags(&d) != fl ||
+                            aer_cell_attrs(&d) != at || aer_cell_fg(&d) != cols[ic] || aer_cell_bg(&d) != cols[ib])
+                            bad++;
+                    }
+    CHECK(bad == 0);
+    /* every mark id 0..4095 round-trips */
+    bad = 0;
+    for (unsigned id = 0; id <= AER_MARK_IDS; id++) {
+        aer_cell c = aer_cell_make(0x10ffff, 7, 255, AER_COLOR_RGB(255, 255, 255), AER_COLOR_RGB(255, 255, 255));
+        aer_cell_set_mark_id(&c, id);
+        if (aer_cell_mark_id(&c) != id || aer_cell_fg(&c) != AER_COLOR_RGB(255, 255, 255) ||
+            aer_cell_bg(&c) != AER_COLOR_RGB(255, 255, 255) || aer_cell_attrs(&c) != 255 || aer_cell_flags(&c) != 7)
+            bad++;
+    }
+    CHECK(bad == 0);
+}
+
+/* Scrollback arena capacity follows the 12-byte cell: lines kept for a fixed budget go up 4/3. */
+static void test_sb_retention(void)
+{
+    const size_t budget = 1u << 20;
+    const uint16_t cols = 2000;
+    aer_term *t = aer_term_new(cols, 2, budget);
+    CHECK(t != NULL);
+    if (!t) return;
+    static char line[2001 + 3];
+    memset(line, 'x', cols);
+    memcpy(line + cols, "\r\n", 3);
+    for (int i = 0; i < 400; i++) aer_term_feed(t, (const uint8_t *)line, sizeof line - 1);
+    size_t nmax = budget / 256u;
+    size_t ccap = (budget - nmax * sizeof(aer_sbline)) / sizeof(aer_cell); /* the budget formula */
+    CHECK(t->sb.nmax == nmax && t->sb.ccap == ccap);
+    CHECK(t->sb.used == ccap * 12u + nmax * sizeof(aer_sbline) && t->sb.used <= budget);
+    size_t kept = aer_term_history_lines(t), max12 = ccap / cols;
+    size_t ccap16 = (budget - nmax * sizeof(aer_sbline)) / 16u, max16 = ccap16 / cols; /* the old 16-byte cell */
+    CHECK(kept <= max12 && kept + 1 >= max12);
+    CHECK(kept * 3 >= max16 * 4 - 3 && max12 * 3 >= max16 * 4 - 3);
+    printf("sb retention: %zu lines (16-byte cells: <= %zu)\n", kept, max16);
     aer_term_free(t);
 }
 
@@ -765,7 +846,7 @@ static void test_modes_and_style(void)
     CHECK(aer_term_get_cursor(t).visible && aer_term_get_cursor(t).x == 0);
     CHECK(ROW_IS(t, 0, "          "));
     feed(t, "a");
-    CHECK(at(t, 0, 0)->fg == 0);
+    CHECK(aer_cell_fg(at(t, 0, 0)) == 0);
     aer_term_free(t);
 }
 
@@ -826,7 +907,7 @@ static void test_resize(void)
     t = mk(4, 2);
     feed(t, "ab\xe6\x97\xa5");
     CHECK(aer_term_resize(t, 3, 2) == 0);
-    CHECK(!(at(t, 2, 0)->flags & AER_CELL_WIDE));
+    CHECK(!(aer_cell_flags(at(t, 2, 0)) & AER_CELL_WIDE));
     /* resize while in alt screen */
     feed(t, "\x1b[?1049h");
     CHECK(aer_term_resize(t, 5, 3) == 0);
@@ -853,14 +934,14 @@ static void test_robustness(void)
     aer_term *t = mk(20, 3);
     /* >32 params: ignored, parser resyncs */
     feed(t, "\x1b[1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1mA");
-    CHECK(cp(t, 0, 0) == 'A' && at(t, 0, 0)->attrs == 0);
+    CHECK(cp(t, 0, 0) == 'A' && aer_cell_attrs(at(t, 0, 0)) == 0);
     CHECK(t->unsup.count > 0);
     /* CAN/SUB cancel */
     feed(t, "\x1b[3\x18" "B\x1b[3\x1a" "C");
     CHECK(cp(t, 1, 0) == 'B' && cp(t, 2, 0) == 'C');
     /* ESC inside CSI restarts */
     feed(t, "\x1b[3\x1b[1mD");
-    CHECK(cp(t, 3, 0) == 'D' && (at(t, 3, 0)->attrs & AER_ATTR_BOLD));
+    CHECK(cp(t, 3, 0) == 'D' && (aer_cell_attrs(at(t, 3, 0)) & AER_ATTR_BOLD));
     /* C0 executes inside CSI without aborting */
     feed(t, "\x1b[1\r;3Hx");
     CHECK(aer_term_get_cursor(t).x >= 1);
@@ -999,7 +1080,7 @@ static void test_split_exact_utf8_and_osc(void)
         aer_term_feed(t, (const uint8_t *)s, k);
         aer_term_feed(t, (const uint8_t *)s + k, sizeof s - 1 - k);
         CHECK(cp(t, 0, 0) == 0x1f600 && cp(t, 2, 0) == 0x65e5 && cp(t, 4, 0) == 'z');
-        CHECK(at(t, 2, 0)->fg == AER_COLOR_RGB(9, 8, 7));
+        CHECK(aer_cell_fg(at(t, 2, 0)) == AER_COLOR_RGB(9, 8, 7));
         bool ch;
         CHECK(strcmp(aer_term_title(t, &ch), "\xc3\xa9t") == 0);
         aer_term_free(t);
@@ -1233,6 +1314,8 @@ int main(void)
     test_wcwidth();
     test_wcwidth_exhaustive();
     test_row_trim();
+    test_cell_layout();
+    test_sb_retention();
     test_sb_model();
     test_marks();
     test_basic_wrap();

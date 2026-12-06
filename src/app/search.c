@@ -43,7 +43,7 @@ static bool row_wrapped(const aer_search_src *s, long line)
 {
     uint16_t len = 0;
     const aer_cell *r = s->row(s->ctx, line, &len);
-    return r && len == s->cols && len > 0 && (r[len - 1].flags & AER_CELL_WRAPPED);
+    return r && len == s->cols && len > 0 && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
 }
 
 /* First line of the logical line (chunk) containing `line`. */
@@ -71,15 +71,15 @@ static long collect(const aer_search_src *s, long l0, lbuf *b, int fold)
         const aer_cell *r = s->row(s->ctx, l, &len);
         int w = r ? (len < s->cols ? len : s->cols) : 0;
         bool wrapped = row_wrapped(s, l);
-        if (wrapped && w > 0 && r[w - 1].cp == 0 && !(r[w - 1].flags & AER_CELL_WIDE_SPACER)) {
+        if (wrapped && w > 0 && aer_cell_cp(&r[w - 1]) == 0 && !(aer_cell_flags(&r[w - 1]) & AER_CELL_WIDE_SPACER)) {
             /* Padding left when a wide char did not fit at the end: not part of the text. */
             uint16_t nl = 0;
             const aer_cell *nr = l < s->last ? s->row(s->ctx, l + 1, &nl) : NULL;
-            if (nr && nl > 0 && (nr[0].flags & AER_CELL_WIDE)) w--;
+            if (nr && nl > 0 && (aer_cell_flags(&nr[0]) & AER_CELL_WIDE)) w--;
         }
         for (int x = 0; x < w && b->n < b->cap; x++) {
-            if (r[x].flags & AER_CELL_WIDE_SPACER) continue;
-            uint32_t c = r[x].cp ? r[x].cp : ' ';
+            if (aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) continue;
+            uint32_t c = aer_cell_cp(&r[x]) ? aer_cell_cp(&r[x]) : ' ';
             b->cp[b->n] = fold ? fold_cp(c) : c;
             b->line[b->n] = l;
             b->x[b->n] = x;
@@ -119,7 +119,7 @@ static void fill(const aer_search_src *s, const lbuf *b, size_t i, size_t qn, ae
     m->line1 = b->line[e];
     uint16_t len = 0;
     const aer_cell *r = s->row(s->ctx, b->line[e], &len);
-    int w = r && b->x[e] < len && (r[b->x[e]].flags & AER_CELL_WIDE) ? 2 : 1;
+    int w = r && b->x[e] < len && (aer_cell_flags(&r[b->x[e]]) & AER_CELL_WIDE) ? 2 : 1;
     m->x1 = b->x[e] + w;
 }
 

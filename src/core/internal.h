@@ -4,6 +4,34 @@
 #define AER_CORE_INTERNAL_H
 #include "aer/term.h"
 
+/* Cell construction and mutation (the layout is private to term.h). A freshly made cell has
+ * mark id 0. Inputs are masked to their fields: cp < 2^21, colours < 2^26 (kind <= 2), flags are
+ * AER_CELL_* bits, attrs fit 8 bits. */
+static inline aer_cell aer_cell_make(uint32_t cp, unsigned flags, unsigned attrs, uint32_t fg, uint32_t bg)
+{
+    aer_cell c;
+    c.w_[0] = (cp & AER_CELL_CP_MASK) | ((flags & AER_CELL_FLAG_MASK) << AER_CELL_FLAG_SHIFT) |
+              ((attrs & 0xffu) << AER_CELL_ATTR_SHIFT);
+    c.w_[1] = fg & AER_CELL_COLOR_MASK;
+    c.w_[2] = bg & AER_CELL_COLOR_MASK;
+    return c;
+}
+/* Replace the AER_CELL_* flag bits only; every other field (incl. the mark id) is preserved. */
+static inline void aer_cell_set_flags(aer_cell *c, unsigned flags)
+{
+    c->w_[0] = (c->w_[0] & ~(AER_CELL_FLAG_MASK << AER_CELL_FLAG_SHIFT)) |
+               ((flags & AER_CELL_FLAG_MASK) << AER_CELL_FLAG_SHIFT);
+}
+static inline void aer_cell_set_cp(aer_cell *c, uint32_t cp)
+{
+    c->w_[0] = (c->w_[0] & ~AER_CELL_CP_MASK) | (cp & AER_CELL_CP_MASK);
+}
+static inline void aer_cell_set_mark_id(aer_cell *c, unsigned id) /* id <= AER_MARK_IDS */
+{
+    c->w_[1] = (c->w_[1] & AER_CELL_COLOR_MASK) | ((id & 63u) << AER_CELL_MARK_SHIFT);
+    c->w_[2] = (c->w_[2] & AER_CELL_COLOR_MASK) | (((id >> 6) & 63u) << AER_CELL_MARK_SHIFT);
+}
+
 #define AER_MAX_PARAMS 32u
 #define AER_OSC_MAX 4096u
 #define AER_OSC52_MAX (4u << 20) /* OSC 52 only: base64 bytes kept on the heap (3 MiB decoded) */

@@ -57,12 +57,12 @@ static size_t text_of(const aer_term *t, uint32_t *out, size_t cap)
     for (size_t i = 0; i < total; i++) {
         size_t len;
         const aer_cell *p = any_row(t, i, &len);
-        bool wrapped = len > 0 && (p[len - 1].flags & AER_CELL_WRAPPED);
+        bool wrapped = len > 0 && (aer_cell_flags(&p[len - 1]) & AER_CELL_WRAPPED);
         for (size_t k = 0; k < len; k++) {
-            if (p[k].flags & AER_CELL_WIDE_SPACER) continue;
-            if (k == len - 1 && p[k].cp == 0 && p[k].flags == AER_CELL_WRAPPED) continue;
+            if (aer_cell_flags(&p[k]) & AER_CELL_WIDE_SPACER) continue;
+            if (k == len - 1 && aer_cell_cp(&p[k]) == 0 && aer_cell_flags(&p[k]) == AER_CELL_WRAPPED) continue;
             if (n + 8 >= cap) abort();
-            out[n++] = p[k].cp ? p[k].cp : ' ';
+            out[n++] = aer_cell_cp(&p[k]) ? aer_cell_cp(&p[k]) : ' ';
             uint32_t m[AER_MAX_MARKS];
             size_t nm = aer_term_marks(t, &p[k], m, AER_MAX_MARKS);
             for (size_t j = 0; j < nm; j++) out[n++] = m[j] | 0x40000000u;
@@ -108,10 +108,10 @@ static bool invariants(const aer_term *t)
         for (uint16_t y = 0; y < t->rows; y++) {
             const aer_cell *r = t->grid[g].rows[y];
             for (uint16_t x = 0; x < t->cols; x++) {
-                if ((r[x].flags & AER_CELL_WIDE) && (x + 1 >= t->cols || !(r[x + 1].flags & AER_CELL_WIDE_SPACER))) { ok = false; why = 9; }
-                if ((r[x].flags & AER_CELL_WIDE_SPACER) && (x == 0 || !(r[x - 1].flags & AER_CELL_WIDE))) { ok = false; why = 10; }
+                if ((aer_cell_flags(&r[x]) & AER_CELL_WIDE) && (x + 1 >= t->cols || !(aer_cell_flags(&r[x + 1]) & AER_CELL_WIDE_SPACER))) { ok = false; why = 9; }
+                if ((aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) && (x == 0 || !(aer_cell_flags(&r[x - 1]) & AER_CELL_WIDE))) { ok = false; why = 10; }
             }
-            if (g == 0 && y + 1 == t->rows && (r[t->cols - 1].flags & AER_CELL_WRAPPED)) { ok = false; why = 11; }
+            if (g == 0 && y + 1 == t->rows && (aer_cell_flags(&r[t->cols - 1]) & AER_CELL_WRAPPED)) { ok = false; why = 11; }
         }
     uint16_t cx = t->cur == 0 ? t->cx : t->saved[0].x, cy = t->cur == 0 ? t->cy : t->saved[0].y;
     bool pend = t->cur == 0 ? t->pending_wrap : t->saved[0].wrap;
@@ -171,11 +171,11 @@ static bool row_is(aer_term *t, int y, const char *s)
 {
     for (int x = 0; x < aer_term_cols(t); x++) {
         uint32_t want = s[x] && s[x] != ' ' ? (uint32_t)(unsigned char)s[x] : 0;
-        uint32_t got = C(t, x, y)->cp;
+        uint32_t got = aer_cell_cp(C(t, x, y));
         if (got == ' ') got = 0;
         if (got != want) return false;
         if (!s[x]) { /* rest must be blank */
-            for (int k = x; k < aer_term_cols(t); k++) if (C(t, k, y)->cp && C(t, k, y)->cp != ' ') return false;
+            for (int k = x; k < aer_term_cols(t); k++) if (aer_cell_cp(C(t, k, y)) && aer_cell_cp(C(t, k, y)) != ' ') return false;
             return true;
         }
     }
@@ -226,13 +226,13 @@ static void test_hard_newlines_and_soft_wrap(void)
     aer_term *t = mk(10, 6, 1u << 20);
     feed(t, "abcdefghijklmno\r\npq\r\n\r\nrst");
     /* rows: abcdefghij(w) klmno / pq / (empty) / rst */
-    CHECK(C(t, 9, 0)->flags & AER_CELL_WRAPPED);
-    CHECK(!(C(t, 4, 1)->flags & AER_CELL_WRAPPED));
+    CHECK(aer_cell_flags(C(t, 9, 0)) & AER_CELL_WRAPPED);
+    CHECK(!(aer_cell_flags(C(t, 4, 1)) & AER_CELL_WRAPPED));
     CHECK(aer_term_resize(t, 4, 12) == 0);
     CHECK(row_is(t, 0, "abcd") && row_is(t, 1, "efgh") && row_is(t, 2, "ijkl") && row_is(t, 3, "mno"));
     CHECK(row_is(t, 4, "pq") && row_is(t, 5, "") && row_is(t, 6, "rst"));
-    CHECK(C(t, 3, 0)->flags & AER_CELL_WRAPPED && C(t, 3, 2)->flags & AER_CELL_WRAPPED);
-    CHECK(!(C(t, 3, 3)->flags & AER_CELL_WRAPPED) && !(C(t, 3, 4)->flags & AER_CELL_WRAPPED));
+    CHECK(aer_cell_flags(C(t, 3, 0)) & AER_CELL_WRAPPED && aer_cell_flags(C(t, 3, 2)) & AER_CELL_WRAPPED);
+    CHECK(!(aer_cell_flags(C(t, 3, 3)) & AER_CELL_WRAPPED) && !(aer_cell_flags(C(t, 3, 4)) & AER_CELL_WRAPPED));
     CHECK(aer_term_get_cursor(t).x == 3 && aer_term_get_cursor(t).y == 6);
     CHECK(aer_term_resize(t, 30, 6) == 0);
     CHECK(row_is(t, 0, "abcdefghijklmno") && row_is(t, 1, "pq") && row_is(t, 3, "rst"));
@@ -246,18 +246,18 @@ static void test_wide_and_marks_and_sgr(void)
     feed(t, "ab\xe6\x97\xa5" "cd\xe6\x97\xa5" "e\r\n"); /* ab日cd日e */
     CHECK(aer_term_resize(t, 3, 8) == 0);
     /* ab| 日 does not fit in col 2: padding cell + wrap */
-    CHECK(C(t, 2, 0)->cp == 0 && C(t, 2, 0)->flags == AER_CELL_WRAPPED);
-    CHECK((C(t, 0, 1)->flags & AER_CELL_WIDE) && (C(t, 1, 1)->flags & AER_CELL_WIDE_SPACER) && C(t, 0, 1)->cp == 0x65e5);
-    CHECK(C(t, 2, 1)->cp == 'c');
+    CHECK(aer_cell_cp(C(t, 2, 0)) == 0 && aer_cell_flags(C(t, 2, 0)) == AER_CELL_WRAPPED);
+    CHECK((aer_cell_flags(C(t, 0, 1)) & AER_CELL_WIDE) && (aer_cell_flags(C(t, 1, 1)) & AER_CELL_WIDE_SPACER) && aer_cell_cp(C(t, 0, 1)) == 0x65e5);
+    CHECK(aer_cell_cp(C(t, 2, 1)) == 'c');
     CHECK(invariants(t));
     CHECK(aer_term_resize(t, 7, 8) == 0);
-    CHECK(C(t, 2, 0)->cp == 0x65e5 && (C(t, 2, 0)->flags & AER_CELL_WIDE));
-    CHECK(C(t, 4, 0)->cp == 'c' && C(t, 5, 0)->cp == 'd');
-    CHECK(C(t, 6, 0)->cp == 0 && C(t, 6, 0)->flags == AER_CELL_WRAPPED); /* 日 at col 6 does not fit in 7 */
+    CHECK(aer_cell_cp(C(t, 2, 0)) == 0x65e5 && (aer_cell_flags(C(t, 2, 0)) & AER_CELL_WIDE));
+    CHECK(aer_cell_cp(C(t, 4, 0)) == 'c' && aer_cell_cp(C(t, 5, 0)) == 'd');
+    CHECK(aer_cell_cp(C(t, 6, 0)) == 0 && aer_cell_flags(C(t, 6, 0)) == AER_CELL_WRAPPED); /* 日 at col 6 does not fit in 7 */
     CHECK(aer_term_resize(t, 8, 8) == 0);
-    CHECK(C(t, 6, 0)->cp == 0x65e5 && C(t, 7, 0)->flags == (AER_CELL_WIDE_SPACER | AER_CELL_WRAPPED));
-    CHECK(C(t, 0, 1)->cp == 'e');
-    CHECK(C(t, 0, 0)->cp == 'a' && C(t, 1, 0)->cp == 'b' && C(t, 2, 0)->cp == 0x65e5);
+    CHECK(aer_cell_cp(C(t, 6, 0)) == 0x65e5 && aer_cell_flags(C(t, 7, 0)) == (AER_CELL_WIDE_SPACER | AER_CELL_WRAPPED));
+    CHECK(aer_cell_cp(C(t, 0, 1)) == 'e');
+    CHECK(aer_cell_cp(C(t, 0, 0)) == 'a' && aer_cell_cp(C(t, 1, 0)) == 'b' && aer_cell_cp(C(t, 2, 0)) == 0x65e5);
     CHECK(invariants(t));
     /* a width of 1 keeps the text (narrow cells) */
     uint32_t a[256], b[256];
@@ -271,15 +271,15 @@ static void test_wide_and_marks_and_sgr(void)
     feed(t, "\x1b[31;1me\xcc\x81x\x1b[44my\x1b[0mz\xcc\x82\xcc\x83" "abcdef");
     CHECK(aer_term_resize(t, 3, 8) == 0);
     uint32_t m[4];
-    CHECK(C(t, 0, 0)->cp == 'e' && aer_term_marks(t, C(t, 0, 0), m, 4) == 1 && m[0] == 0x301);
-    CHECK(C(t, 0, 0)->fg == AER_COLOR_PALETTE(1) && (C(t, 0, 0)->attrs & AER_ATTR_BOLD));
-    CHECK(C(t, 1, 0)->cp == 'x' && C(t, 2, 0)->cp == 'y' && C(t, 2, 0)->bg == AER_COLOR_PALETTE(4));
-    CHECK(C(t, 0, 1)->cp == 'z' && aer_term_marks(t, C(t, 0, 1), m, 4) == 2 && m[0] == 0x302 && m[1] == 0x303);
-    CHECK(C(t, 0, 1)->fg == 0 && C(t, 0, 1)->bg == 0);
+    CHECK(aer_cell_cp(C(t, 0, 0)) == 'e' && aer_term_marks(t, C(t, 0, 0), m, 4) == 1 && m[0] == 0x301);
+    CHECK(aer_cell_fg(C(t, 0, 0)) == AER_COLOR_PALETTE(1) && (aer_cell_attrs(C(t, 0, 0)) & AER_ATTR_BOLD));
+    CHECK(aer_cell_cp(C(t, 1, 0)) == 'x' && aer_cell_cp(C(t, 2, 0)) == 'y' && aer_cell_bg(C(t, 2, 0)) == AER_COLOR_PALETTE(4));
+    CHECK(aer_cell_cp(C(t, 0, 1)) == 'z' && aer_term_marks(t, C(t, 0, 1), m, 4) == 2 && m[0] == 0x302 && m[1] == 0x303);
+    CHECK(aer_cell_fg(C(t, 0, 1)) == 0 && aer_cell_bg(C(t, 0, 1)) == 0);
     CHECK(aer_term_resize(t, 10, 5) == 0);
-    CHECK(C(t, 0, 0)->cp == 'e' && aer_term_marks(t, C(t, 0, 0), m, 4) == 1);
-    CHECK(C(t, 3, 0)->cp == 'z' && aer_term_marks(t, C(t, 3, 0), m, 4) == 2);
-    CHECK(C(t, 2, 0)->bg == AER_COLOR_PALETTE(4) && C(t, 4, 0)->bg == 0);
+    CHECK(aer_cell_cp(C(t, 0, 0)) == 'e' && aer_term_marks(t, C(t, 0, 0), m, 4) == 1);
+    CHECK(aer_cell_cp(C(t, 3, 0)) == 'z' && aer_term_marks(t, C(t, 3, 0), m, 4) == 2);
+    CHECK(aer_cell_bg(C(t, 2, 0)) == AER_COLOR_PALETTE(4) && aer_cell_bg(C(t, 4, 0)) == 0);
     aer_term_free(t);
 }
 
@@ -291,8 +291,8 @@ static void test_cursor(void)
     CHECK(aer_term_resize(t, 5, 6) == 0);
     CHECK(aer_term_get_cursor(t).x == 4 && aer_term_get_cursor(t).y == 1 && t->pending_wrap);
     feed(t, "k"); /* continues on a new row, the line stays one logical line */
-    CHECK(C(t, 4, 1)->flags & AER_CELL_WRAPPED);
-    CHECK(C(t, 0, 2)->cp == 'k' && aer_term_get_cursor(t).x == 1 && aer_term_get_cursor(t).y == 2);
+    CHECK(aer_cell_flags(C(t, 4, 1)) & AER_CELL_WRAPPED);
+    CHECK(aer_cell_cp(C(t, 0, 2)) == 'k' && aer_term_get_cursor(t).x == 1 && aer_term_get_cursor(t).y == 2);
     CHECK(aer_term_resize(t, 20, 6) == 0);
     CHECK(row_is(t, 0, "abcdefghijk") && aer_term_get_cursor(t).x == 11 && aer_term_get_cursor(t).y == 0);
     CHECK(!t->pending_wrap);
@@ -303,14 +303,14 @@ static void test_cursor(void)
     CHECK(aer_term_resize(t, 14, 6) == 0);
     CHECK(!t->pending_wrap && aer_term_get_cursor(t).x == 10);
     feed(t, "K");
-    CHECK(C(t, 10, 0)->cp == 'K');
+    CHECK(aer_cell_cp(C(t, 10, 0)) == 'K');
     aer_term_free(t);
 
     /* mid-line cursor stays on its character */
     t = mk(10, 6, 1u << 20);
     feed(t, "abcdefghij\x1b[1;4H");
     CHECK(aer_term_resize(t, 3, 6) == 0);
-    CHECK(aer_term_get_cursor(t).x == 0 && aer_term_get_cursor(t).y == 1 && C(t, 0, 1)->cp == 'd');
+    CHECK(aer_term_get_cursor(t).x == 0 && aer_term_get_cursor(t).y == 1 && aer_cell_cp(C(t, 0, 1)) == 'd');
     CHECK(aer_term_resize(t, 7, 6) == 0);
     CHECK(aer_term_get_cursor(t).x == 3 && aer_term_get_cursor(t).y == 0);
     aer_term_free(t);
@@ -322,7 +322,7 @@ static void test_cursor(void)
     CHECK(t->saved[0].x == 2 && t->saved[0].y == 1); /* 'g' */
     CHECK(aer_term_get_cursor(t).y == 3 && aer_term_get_cursor(t).x == 0);
     feed(t, "\x1b" "8");
-    CHECK(aer_term_get_cursor(t).x == 2 && aer_term_get_cursor(t).y == 1 && C(t, 2, 1)->cp == 'g');
+    CHECK(aer_term_get_cursor(t).x == 2 && aer_term_get_cursor(t).y == 1 && aer_cell_cp(C(t, 2, 1)) == 'g');
     t->saved[1].x = 9, t->saved[1].y = 7;
     CHECK(aer_term_resize(t, 3, 5) == 0);
     CHECK(t->saved[1].x == 2 && t->saved[1].y == 4 && invariants(t));
@@ -383,7 +383,7 @@ static void test_alt_screen(void)
     CHECK(t->cur == 1);
     CHECK(aer_term_resize(t, 6, 4) == 0);
     /* alternate screen: truncated, not reflowed */
-    CHECK(row_is(t, 0, "ALTERN") && !(C(t, 5, 0)->flags & AER_CELL_WRAPPED) && row_is(t, 1, "SCREEN"));
+    CHECK(row_is(t, 0, "ALTERN") && !(aer_cell_flags(C(t, 5, 0)) & AER_CELL_WRAPPED) && row_is(t, 1, "SCREEN"));
     CHECK(invariants(t));
     feed(t, "\x1b[?1049l");
     CHECK(t->cur == 0);

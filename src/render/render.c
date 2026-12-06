@@ -289,11 +289,11 @@ void aer_render_row(const aer_render_ctx *r, int y, const aer_cell *row, int col
         uint8_t a = 255;
         if (x < cols) {
             const aer_cell *c = &row[x];
-            bool inv = c->attrs & AER_ATTR_INVERSE;
-            uint32_t bgv = inv ? c->fg : c->bg;
+            bool inv = aer_cell_attrs(c) & AER_ATTR_INVERSE;
+            uint32_t bgv = inv ? aer_cell_fg(c) : aer_cell_bg(c);
             bgc = aer_resolve_color(p, bgv, inv);
             /* Default background honours opacity; explicit colours stay opaque. */
-            if (!inv && AER_COLOR_KIND(c->bg) == AER_COLOR_KIND_DEFAULT) a = r->bg_alpha;
+            if (!inv && AER_COLOR_KIND(aer_cell_bg(c)) == AER_COLOR_KIND_DEFAULT) a = r->bg_alpha;
             for (int s = 0; s < nspans; s++)
                 if (x >= spans[s].x0 && x < spans[s].x1) { bgc = spans[s].bg; a = 255; }
             if (block_cursor && x == cursor_x) { bgc = p->cursor; a = 255; }
@@ -309,28 +309,28 @@ void aer_render_row(const aer_render_ctx *r, int y, const aer_cell *row, int col
     /* Pass 2: glyphs and decorations. */
     for (int x = 0; x < cols; x++) {
         const aer_cell *c = &row[x];
-        if (c->flags & AER_CELL_WIDE_SPACER) continue;
-        bool inv = c->attrs & AER_ATTR_INVERSE;
-        uint32_t fgc = aer_resolve_color(p, inv ? c->bg : c->fg, !inv);
+        if (aer_cell_flags(c) & AER_CELL_WIDE_SPACER) continue;
+        bool inv = aer_cell_attrs(c) & AER_ATTR_INVERSE;
+        uint32_t fgc = aer_resolve_color(p, inv ? aer_cell_bg(c) : aer_cell_fg(c), !inv);
         if (block_cursor && x == cursor_x) fgc = p->cursor_text;
-        else if (c->attrs & AER_ATTR_DIM) fgc = mix(fgc, aer_resolve_color(p, c->bg, false), 150);
+        else if (aer_cell_attrs(c) & AER_ATTR_DIM) fgc = mix(fgc, aer_resolve_color(p, aer_cell_bg(c), false), 150);
         int px = r->ox + x * m->cw;
-        if (c->cp > ' ' && !(c->attrs & AER_ATTR_HIDDEN)) {
-            if (!aer_draw_box(&band, px, 0, m, c->cp, fgc)) {
-                unsigned style = (c->attrs & AER_ATTR_BOLD ? AER_STYLE_BOLD : 0u) |
-                                 (c->attrs & AER_ATTR_ITALIC ? AER_STYLE_ITALIC : 0u);
-                const aer_glyph *g = r->glyph ? r->glyph(r->glyph_ctx, c->cp, style) : NULL;
+        if (aer_cell_cp(c) > ' ' && !(aer_cell_attrs(c) & AER_ATTR_HIDDEN)) {
+            if (!aer_draw_box(&band, px, 0, m, aer_cell_cp(c), fgc)) {
+                unsigned style = (aer_cell_attrs(c) & AER_ATTR_BOLD ? AER_STYLE_BOLD : 0u) |
+                                 (aer_cell_attrs(c) & AER_ATTR_ITALIC ? AER_STYLE_ITALIC : 0u);
+                const aer_glyph *g = r->glyph ? r->glyph(r->glyph_ctx, aer_cell_cp(c), style) : NULL;
                 if (g) aer_blend_mask(&band, px + g->left, m->ascent - g->top, g, fgc);
             }
         }
-        int cells = (c->flags & AER_CELL_WIDE) ? 2 : 1;
-        if (AER_CELL_MARK_ID(c) && r->marks && r->glyph && !(c->attrs & AER_ATTR_HIDDEN)) {
+        int cells = (aer_cell_flags(c) & AER_CELL_WIDE) ? 2 : 1;
+        if (aer_cell_mark_id(c) && r->marks && r->glyph && !(aer_cell_attrs(c) & AER_ATTR_HIDDEN)) {
             /* No shaping: a zero-advance mark with a negative left bearing is designed for the pen
              * position after its base; otherwise it is placed at the cell origin. */
             uint32_t mk[AER_MAX_MARKS];
             size_t n = r->marks(r->marks_ctx, c, mk, AER_MAX_MARKS);
-            unsigned style = (c->attrs & AER_ATTR_BOLD ? AER_STYLE_BOLD : 0u) |
-                             (c->attrs & AER_ATTR_ITALIC ? AER_STYLE_ITALIC : 0u);
+            unsigned style = (aer_cell_attrs(c) & AER_ATTR_BOLD ? AER_STYLE_BOLD : 0u) |
+                             (aer_cell_attrs(c) & AER_ATTR_ITALIC ? AER_STYLE_ITALIC : 0u);
             for (size_t i = 0; i < n && i < AER_MAX_MARKS; i++) {
                 const aer_glyph *g = r->glyph(r->glyph_ctx, mk[i], style);
                 if (!g || !g->alpha) continue;
@@ -338,16 +338,16 @@ void aer_render_row(const aer_render_ctx *r, int y, const aer_cell *row, int col
                 aer_blend_mask(&band, pen + g->left, m->ascent - g->top, g, fgc);
             }
         }
-        if (c->attrs & AER_ATTR_UNDERLINE)
+        if (aer_cell_attrs(c) & AER_ATTR_UNDERLINE)
             aer_fill(&band, px, m->underline_y, cells * m->cw, m->line, fgc, 255);
-        if (c->attrs & AER_ATTR_STRIKE)
+        if (aer_cell_attrs(c) & AER_ATTR_STRIKE)
             aer_fill(&band, px, m->ascent - m->ch / 4, cells * m->cw, m->line, fgc, 255);
     }
 
     /* Pass 3: non-block or unfocused cursor. */
     if (cursor_x >= 0 && cursor_x < cols && cursor.visible && !block_cursor) {
         int px = r->ox + cursor_x * m->cw;
-        int w = (row[cursor_x].flags & AER_CELL_WIDE) ? 2 * m->cw : m->cw;
+        int w = (aer_cell_flags(&row[cursor_x]) & AER_CELL_WIDE) ? 2 * m->cw : m->cw;
         int t = m->line > 1 ? m->line : 2;
         if (!focused) { /* hollow block */
             aer_fill(&band, px, 0, w, m->line, p->cursor, 255);

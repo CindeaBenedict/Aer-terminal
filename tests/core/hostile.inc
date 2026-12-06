@@ -86,14 +86,14 @@ static void h_inv(aer_term *t, const char *ctx)
             const aer_cell *r = t->grid[s].rows[y];
             for (uint16_t x = 0; x < cols; x++) {
                 const aer_cell *k = &r[x];
-                if (k->flags & AER_CELL_WIDE) {
-                    HCHECK(x + 1 < cols && (r[x + 1].flags & AER_CELL_WIDE_SPACER), ctx);
+                if (aer_cell_flags(k) & AER_CELL_WIDE) {
+                    HCHECK(x + 1 < cols && (aer_cell_flags(&r[x + 1]) & AER_CELL_WIDE_SPACER), ctx);
                 }
-                if (k->flags & AER_CELL_WIDE_SPACER) {
-                    HCHECK(x > 0 && (r[x - 1].flags & AER_CELL_WIDE) && k->cp == 0, ctx);
+                if (aer_cell_flags(k) & AER_CELL_WIDE_SPACER) {
+                    HCHECK(x > 0 && (aer_cell_flags(&r[x - 1]) & AER_CELL_WIDE) && aer_cell_cp(k) == 0, ctx);
                 }
-                HCHECK(k->cp < 0x110000 && !(k->cp >= 0xd800 && k->cp <= 0xdfff), ctx);
-                HCHECK(AER_CELL_MARK_ID(k) <= t->marks.n, ctx);
+                HCHECK(aer_cell_cp(k) < 0x110000 && !(aer_cell_cp(k) >= 0xd800 && aer_cell_cp(k) <= 0xdfff), ctx);
+                HCHECK(aer_cell_mark_id(k) <= t->marks.n, ctx);
             }
         }
     }
@@ -276,9 +276,9 @@ static void h_test_interruptions(void)
     bool ch;
     /* CAN / SUB abort a CSI: the final byte is then plain text, not a command */
     h_feed(t, "\x1b[3\x18" "1mA");
-    CHECK(cp(t, 0, 0) == '1' && cp(t, 1, 0) == 'm' && cp(t, 2, 0) == 'A' && at(t, 2, 0)->fg == 0);
+    CHECK(cp(t, 0, 0) == '1' && cp(t, 1, 0) == 'm' && cp(t, 2, 0) == 'A' && aer_cell_fg(at(t, 2, 0)) == 0);
     h_feed(t, "\x1b[3\x1a" "1mB");
-    CHECK(cp(t, 3, 0) == '1' && cp(t, 5, 0) == 'B' && at(t, 5, 0)->fg == 0);
+    CHECK(cp(t, 3, 0) == '1' && cp(t, 5, 0) == 'B' && aer_cell_fg(at(t, 5, 0)) == 0);
     /* ESC aborts the CSI and starts a new one */
     h_feed(t, "\x1b[1;2\x1b[3;5Hx");
     CHECK(cp(t, 4, 2) == 'x');
@@ -306,9 +306,9 @@ static void h_test_interruptions(void)
     /* 8-bit C1 introducers are not honoured: ground UTF-8 only */
     h_feed(t, "\x1b[1;1H\x1b[2J\x9b" "31mX");
     CHECK(cp(t, 0, 0) == 0xfffd && cp(t, 1, 0) == '3' && cp(t, 2, 0) == '1' && cp(t, 3, 0) == 'm');
-    CHECK(at(t, 4, 0)->fg == 0);
+    CHECK(aer_cell_fg(at(t, 4, 0)) == 0);
     h_feed(t, "\x1b[2J\x1b[1;1H\xc2\x9b" "31mX"); /* U+009B in UTF-8 */
-    CHECK(cp(t, 0, 0) == '3' && cp(t, 1, 0) == '1' && cp(t, 2, 0) == 'm' && at(t, 3, 0)->fg == 0);
+    CHECK(cp(t, 0, 0) == '3' && cp(t, 1, 0) == '1' && cp(t, 2, 0) == 'm' && aer_cell_fg(at(t, 3, 0)) == 0);
     h_feed(t, "\x1b[2J\x1b[1;1H\x9d" "0;pwn\x9c");
     CHECK(strcmp(aer_term_title(t, &ch), "first") == 0);
     /* ESC inside an OSC ends it; the following sequence runs normally */
@@ -474,7 +474,7 @@ static void h_test_wide_edges(void)
     /* 2 columns: wide at last column wraps (autowrap) or is dropped (no autowrap) */
     aer_term *u = h_mk(2, 3, 4096);
     h_feed(u, "a\xe6\x97\xa5");
-    CHECK(cp(u, 0, 0) == 'a' && cp(u, 1, 0) == 0 && cp(u, 0, 1) == 0x65e5 && (at(u, 1, 1)->flags & AER_CELL_WIDE_SPACER));
+    CHECK(cp(u, 0, 0) == 'a' && cp(u, 1, 0) == 0 && cp(u, 0, 1) == 0x65e5 && (aer_cell_flags(at(u, 1, 1)) & AER_CELL_WIDE_SPACER));
     h_inv(u, "2col wrap");
     aer_term_free(u);
     u = h_mk(2, 3, 4096);
@@ -490,7 +490,7 @@ static void h_test_wide_edges(void)
     h_inv(u, "overwrite spacer");
     h_feed(u, "\x1b[1;3Hy");
     h_inv(u, "overwrite lead");
-    CHECK(cp(u, 2, 0) == 'y' && (at(u, 3, 0)->flags & AER_CELL_WIDE_SPACER) == 0);
+    CHECK(cp(u, 2, 0) == 'y' && (aer_cell_flags(at(u, 3, 0)) & AER_CELL_WIDE_SPACER) == 0);
     aer_term_free(u);
     /* ICH/DCH/ECH/EL/ED slicing through a wide pair at every column */
     static const char *const ops[] = {"\x1b[@", "\x1b[3@", "\x1b[P", "\x1b[3P", "\x1b[X", "\x1b[2X", "\x1b[K",
