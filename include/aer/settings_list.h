@@ -90,5 +90,7 @@
     X(KEY_MENU, "keybindings", "context-menu", AER_CFG_KEYS, 0, 256, NULL, "Menu shift+F10", AER_APPLY_LIVE, \
       "Context menu", "Open the focused pane's menu at the cursor (arrows, Return and Escape operate it).") \
     X(KEY_SETTINGS, "keybindings", "settings", AER_CFG_KEYS, 0, 256, NULL, "ctrl+comma", AER_APPLY_LIVE, \
-      "Settings", "Open the Settings tab, or leave it.")
+      "Settings", "Open the Settings tab, or leave it.") \
+    X(KEY_FOCUS_MODE, "keybindings", "focus-mode", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+Return", AER_APPLY_LIVE, \
+      "Focus mode", "Hide the title bar and sidebar so only the terminal remains; again to restore.")
 #endif

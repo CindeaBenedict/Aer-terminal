@@ -32,7 +32,12 @@
 - **Test-environment note:** Mutter throttles frame callbacks for test windows that are not
   visible, so screenshots of long scripted runs can show an earlier frame. Verify long runs
   through the config file or exit state instead.
-- **Next:** B4, focus mode (hide the title bar and sidebar) and auto-hiding chrome.
+- **B4:** focus mode: `ctrl+shift+Return`, a sidebar item or the pane menu hides the title bar and
+  sidebar; the same key restores them, and the sidebar key or opening Settings also leaves it.
+  Fixed: with server decorations, a Settings tab next to one terminal tab now shows the strip.
+  Gate 13/13 × 6 builds, 0 warnings; ASan/UBSan replay clean (fontconfig baseline only).
+- **Next:** B5, a final review pass (independent reviewer) and reinstall. Then resume the E19b
+  agent (ascii history).
 
 ## Phase A7 (menu sidebar, splits, tiling) — DONE 2026-12-06 (owner request)
 - **Sidebar:**

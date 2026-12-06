@@ -122,7 +122,8 @@ reduced motion, and must not run a render loop while idle.
 | System appearance (follow the desktop's dark/light) | not built: needs the XDG desktop portal over D-Bus; no D-Bus client yet |
 | Import/Export of settings | not built: no native file chooser without the portal; "Open config file" covers manual copy |
 | Profiles, workspaces, plugins, agents, local models, remote devices | not in Settings until each subsystem exists (no fake controls) |
-| Focus mode | B4 |
+| Focus mode: title bar and sidebar hidden (ctrl+shift+Return, sidebar, pane menu) | implemented (B4) |
+| Tab strip with server decorations: shown only with 2+ tabs (Settings counts) | implemented (A3/B4) |
 | Agent workspace | design below; **not built**. Needs the external-agent orchestrator (nt-orchestrator) |
 | Compute: hosts, SSH, cloud workstations, QR pairing | design below; **not built**. Needs the remote protocol (nt-remote); cloud is out of scope |
 

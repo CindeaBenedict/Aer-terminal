@@ -103,6 +103,7 @@ struct gui {
     /* geometry in device pixels */
     int dev_w, dev_h, bar_h, pad, edge, gap;
     bool configured, focused, ssd, csd;
+    bool focus_mode;        /* title bar and sidebar hidden: only the terminal is shown */
     bool side_open;         /* menu sidebar shown (docked left of the panes) */
     int side_w;             /* its width in device px, 0 when closed */
     unsigned char *icon_px; /* app icon scaled to icon_sz device px (premultiplied BGRA), cached */
@@ -361,12 +362,13 @@ static void layout(gui *g)
     g->dev_h = (int)lround(st->h * st->scale);
     g->ssd = g->wst.ssd;
     g->csd = !g->ssd && !st->fullscreen;
-    /* With server decorations the tab strip appears only when there is more than one tab. */
-    g->bar_h = g->csd || g->ntabs > 1 ? scaled(g, TITLEBAR_LOGICAL) : 0;
+    /* With server decorations the tab strip appears only when there is more than one tab (the
+     * Settings tab counts). Focus mode hides it, and the sidebar, entirely. */
+    g->bar_h = !g->focus_mode && (g->csd || strip_n(g) > 1) ? scaled(g, TITLEBAR_LOGICAL) : 0;
     g->pad = scaled(g, (int)aer_cfg_i(&g->cfg, AER_SET_PADDING));
     g->gap = scaled(g, 1) > 0 ? scaled(g, 1) : 1;
     g->edge = (g->csd && !st->maximized && !st->tiled) ? EDGE_LOGICAL : 0;
-    g->side_w = g->side_open ? scaled(g, SIDEBAR_LOGICAL) : 0;
+    g->side_w = g->side_open && !g->focus_mode ? scaled(g, SIDEBAR_LOGICAL) : 0;
     if (g->side_w > g->dev_w / 2) g->side_w = g->dev_w / 2; /* never squeeze the panes away */
     place_tab(g);
     mark_title(g);
@@ -725,7 +727,7 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
 
 /* One table drives both drawing and hit-testing, so they cannot disagree. Rows are laid out from
  * the top of the content area; rows below the window are not shown. */
-enum side_act { SA_HEADER, SA_TAB, SA_NEW_TAB, SA_SETTINGS, SA_SPLIT_RIGHT, SA_SPLIT_DOWN, SA_SPLIT_AUTO, SA_ZOOM,
+enum side_act { SA_HEADER, SA_TAB, SA_NEW_TAB, SA_SETTINGS, SA_FOCUS_MODE, SA_SPLIT_RIGHT, SA_SPLIT_DOWN, SA_SPLIT_AUTO, SA_ZOOM,
                 SA_CLOSE_PANE, SA_COLUMNS, SA_ROWS, SA_GRID, SA_MAIN, SA_BALANCE };
 typedef struct side_item { int act, arg, y, h; const char *label; int key; } side_item;
 #define SIDE_MAX (MAX_TABS + 24)
@@ -746,6 +748,7 @@ static int side_items(gui *g, side_item *it)
     SIDE_ITEM(SA_SPLIT_AUTO, 0, "Split (auto-tile)", AER_SET_KEY_SPLIT_AUTO);
     SIDE_ITEM(SA_ZOOM, 0, cur_tab(g)->lay.zoomed >= 0 ? "Unzoom pane" : "Zoom pane", AER_SET_KEY_ZOOM);
     SIDE_ITEM(SA_CLOSE_PANE, 0, "Close pane", AER_SET_KEY_CLOSE);
+    SIDE_ITEM(SA_FOCUS_MODE, 0, "Focus mode", AER_SET_KEY_FOCUS_MODE);
     SIDE_HEAD("Tiling");
     SIDE_ITEM(SA_COLUMNS, AER_ARRANGE_COLUMNS, "Columns", -1);
     SIDE_ITEM(SA_ROWS, AER_ARRANGE_ROWS, "Rows", -1);
@@ -1465,6 +1468,7 @@ static void search_toggle(gui *g, pane *p)
 }
 
 static void side_toggle(gui *g);
+static void focus_mode_toggle(gui *g);
 static void arrange(gui *g, int mode);
 
 static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned mods)
@@ -1520,6 +1524,7 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     case AER_SET_KEY_NEXT_LAYOUT: arrange(g, t->arrange); return;
     case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
     case AER_SET_KEY_SETTINGS: settings_show(g); return;
+    case AER_SET_KEY_FOCUS_MODE: focus_mode_toggle(g); return;
     case AER_SET_KEY_MOVE_TAB_LEFT: move_tab(g, g->cur - 1); return;
     case AER_SET_KEY_MENU: { /* at the cursor cell of the focused pane */
         const aer_metrics *m = aer_font_metrics(g->font);
@@ -1641,8 +1646,18 @@ static void close_tab(gui *g, int i)
     if (i < g->ntabs) pane_remove(g, g->panes[aer_layout_focused(&g->tabs[i].lay)]);
 }
 
+static void focus_mode_toggle(gui *g)
+{
+    g->focus_mode = !g->focus_mode;
+    g->hover = HIT_NONE;
+    layout(g);
+    mark_bg(g);
+    if (g->set_active) mark_set(g);
+}
+
 static void side_toggle(gui *g)
 {
+    if (g->focus_mode) { g->focus_mode = false; g->side_open = false; } /* the sidebar brings the chrome back */
     g->side_open = !g->side_open;
     g->hover = HIT_NONE;
     layout(g); /* panes reflow beside (or over the old place of) the sidebar */
@@ -1670,6 +1685,7 @@ static void side_action(gui *g, int i)
     case SA_TAB: switch_tab(g, it[i].arg); break;
     case SA_NEW_TAB: new_tab(g); break;
     case SA_SETTINGS: settings_show(g); break;
+    case SA_FOCUS_MODE: g->side_open = false; focus_mode_toggle(g); break;
     case SA_SPLIT_RIGHT: split(g, p, AER_SPLIT_H); break;
     case SA_SPLIT_DOWN: split(g, p, AER_SPLIT_V); break;
     case SA_SPLIT_AUTO: split(g, p, -1); break;
@@ -1730,6 +1746,7 @@ static void settings_show(gui *g)
     if (!g->set && !(g->set = sui_new())) return;
     if (g->set_active) return;
     g->set_active = true;
+    g->focus_mode = false; /* its tab must be visible */
     g->menu.open = false;
     g->ptr_pane = NULL;
     g->drag_node = -1;
@@ -1779,6 +1796,7 @@ static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsi
     case AER_SET_KEY_NEXT_TAB: switch_tab(g, 0); return; /* Settings is the last tab of the strip */
     case AER_SET_KEY_PREV_TAB: switch_tab(g, g->ntabs - 1); return;
     case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
+    case AER_SET_KEY_FOCUS_MODE: focus_mode_toggle(g); return;
     case AER_SET_KEY_SETTINGS: switch_tab(g, g->cur); return;
     case AER_SET_KEY_CLOSE: settings_close(g); return;
     case AER_SET_KEY_PASTE: aer_win_request_paste(g->win); return;
@@ -1793,7 +1811,7 @@ static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsi
 
 /* ---- context menu ---- */
 enum menu_act { MA_NEW_TAB = 1, MA_MOVE_LEFT, MA_MOVE_RIGHT, MA_CLOSE_OTHERS, MA_CLOSE_TAB, MA_COPY, MA_PASTE,
-                MA_SPLIT_RIGHT, MA_SPLIT_DOWN, MA_SPLIT_AUTO, MA_ZOOM, MA_CLOSE_PANE };
+                MA_SPLIT_RIGHT, MA_SPLIT_DOWN, MA_SPLIT_AUTO, MA_ZOOM, MA_FOCUS_MODE, MA_CLOSE_PANE };
 
 static void menu_add(gui *g, int act, int key, const char *label)
 {
@@ -1868,6 +1886,7 @@ static void menu_open_pane(gui *g, int x, int y)
     menu_add(g, MA_SPLIT_AUTO, AER_SET_KEY_SPLIT_AUTO, "Split (auto-tile)");
     if (aer_layout_count(&cur_tab(g)->lay) > 1)
         menu_add(g, MA_ZOOM, AER_SET_KEY_ZOOM, cur_tab(g)->lay.zoomed >= 0 ? "Unzoom pane" : "Zoom pane");
+    menu_add(g, MA_FOCUS_MODE, AER_SET_KEY_FOCUS_MODE, g->focus_mode ? "Leave focus mode" : "Focus mode");
     menu_add(g, MA_CLOSE_PANE, AER_SET_KEY_CLOSE, "Close pane");
     menu_show(g, x, y);
 }
@@ -1894,6 +1913,7 @@ static void menu_run(gui *g, int i)
     case MA_SPLIT_DOWN: if (p) split(g, p, AER_SPLIT_V); break;
     case MA_SPLIT_AUTO: if (p) split(g, p, -1); break;
     case MA_ZOOM: aer_layout_toggle_zoom(&t->lay); place_tab(g); break;
+    case MA_FOCUS_MODE: focus_mode_toggle(g); break;
     case MA_CLOSE_PANE: if (p) pane_remove(g, p); break;
     default: break;
     }
