@@ -13,6 +13,16 @@ static size_t put(char *out, size_t cap, const char *s, size_t n)
     return n;
 }
 
+/* ESC prefix (Alt) + s, all or nothing. */
+static size_t put_alt(char *out, size_t cap, bool alt, const char *s, size_t n)
+{
+    size_t a = alt ? 1 : 0;
+    if (n > cap || a > cap - n) return 0;
+    if (a) out[0] = '\x1b';
+    memcpy(out + a, s, n);
+    return a + n;
+}
+
 /* xterm modifier parameter: 1 + shift(1) + alt(2) + ctrl(4). */
 static unsigned modparam(unsigned mods)
 {
@@ -71,16 +81,10 @@ size_t nt_key_encode(uint32_t ks, const char *text, size_t tlen, unsigned mods,
         return (mods & NT_MOD_ALT) ? put(out, cap, "\x1b\t", 2) : put(out, cap, "\t", 1);
     case XKB_KEY_Return: case XKB_KEY_KP_Enter: {
         bool lnm = modes & NT_MODE_LNM;
-        size_t n = 0;
-        if (mods & NT_MOD_ALT) n += put(out + n, cap - n, "\x1b", 1);
-        n += put(out + n, cap - n, lnm ? "\r\n" : "\r", lnm ? 2 : 1);
-        return n;
+        return put_alt(out, cap, mods & NT_MOD_ALT, lnm ? "\r\n" : "\r", lnm ? 2 : 1);
     }
     case XKB_KEY_BackSpace: {
-        size_t n = 0;
-        if (mods & NT_MOD_ALT) n += put(out + n, cap - n, "\x1b", 1);
-        n += put(out + n, cap - n, (mods & NT_MOD_CTRL) ? "\x08" : "\x7f", 1);
-        return n;
+        return put_alt(out, cap, mods & NT_MOD_ALT, (mods & NT_MOD_CTRL) ? "\x08" : "\x7f", 1);
     }
     case XKB_KEY_Escape: return put(out, cap, "\x1b", 1);
     default: break;
@@ -88,10 +92,7 @@ size_t nt_key_encode(uint32_t ks, const char *text, size_t tlen, unsigned mods,
     if ((mods & NT_MOD_CTRL) && (ks == XKB_KEY_space || ks == XKB_KEY_2 || ks == XKB_KEY_at))
         return put(out, cap, "\0", 1);
     if (!tlen) return 0;
-    size_t n = 0;
-    if (mods & NT_MOD_ALT) n += put(out, cap, "\x1b", 1);
-    n += put(out + n, cap - n, text, tlen);
-    return n;
+    return put_alt(out, cap, mods & NT_MOD_ALT, text, tlen);
 }
 
 /* Length of the well-formed UTF-8 sequence at p (1..4), 0 if malformed (overlong, surrogate,
@@ -131,6 +132,7 @@ size_t nt_paste_encode(const char *text, size_t len, uint32_t modes, char *out, 
          * read as CSI etc.) and malformed UTF-8 bytes are dropped too. Output never grows. */
         if (k == 0) { i++; continue; }
         if (k == 1) {
+            if (c == '\n' && i > 0 && u[i - 1] == '\r') { i++; continue; } /* CRLF -> CR */
             if (!(c == 0x1b || (c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7f))
                 out[n++] = c == '\n' ? '\r' : (char)c;
         } else if (!(c == 0xc2 && u[i + 1] < 0xa0)) {

@@ -1,7 +1,7 @@
 /* Independent negative/regression tests for the nt_core untrusted-input paths (M1.4 QA review).
  * Included by test_core.c (shares CHECK, g_fail, internal.h). Everything here is prefixed h_.
  *
- * Entries marked "KNOWN DEFECT" assert the CORRECT behaviour and currently FAIL; they document a
+ * Entries marked "REGRESSION Kn" assert behaviour for defects found and fixed in M1.4; they document a
  * real defect found in review (see the review report) and must not be weakened. */
 
 static int h_prints;
@@ -70,15 +70,13 @@ static bool h_is_bidi(uint32_t c)
            (c >= 0x2066 && c <= 0x2069);
 }
 
-/* Structural invariants that must hold after ANY input. h_wrap_inv is cleared only by the random
- * resize test, which would otherwise keep re-reporting KNOWN DEFECT K2 (tested explicitly below). */
-static bool h_wrap_inv = true;
+/* Structural invariants that must hold after ANY input. */
 static void h_inv(nt_term *t, const char *ctx)
 {
     uint16_t cols = nt_term_cols(t), rows = nt_term_rows(t);
     nt_cursor c = nt_term_get_cursor(t);
     HCHECK(c.x < cols && c.y < rows, ctx);
-    HCHECK(!h_wrap_inv || !t->pending_wrap || t->cx == cols - 1, ctx);
+    HCHECK(!t->pending_wrap || t->cx == cols - 1, ctx);
     HCHECK(t->top <= t->bot && t->bot < rows, ctx);
     HCHECK(t->resp_len <= NT_RESP_MAX && t->resp_head < NT_RESP_MAX, ctx);
     HCHECK(strlen(t->title) <= NT_TITLE_MAX && h_utf8_ok(t->title), ctx);
@@ -385,14 +383,14 @@ static void h_test_osc_bounds_and_title(void)
     nt_term_free(t);
 }
 
-/* KNOWN DEFECT K1 (low): U+061C ARABIC LETTER MARK is a bidirectional control but is not in
+/* REGRESSION K1 (fixed in M1.4; was low): U+061C ARABIC LETTER MARK is a bidirectional control but is not in
  * title_forbidden() (src/core/dispatch.c). All other bidi controls are stripped. */
-static void h_test_title_bidi_known_defect(void)
+static void h_test_title_bidi_k2(void)
 {
     nt_term *t = h_mk(20, 3, 0);
     bool ch;
     h_feed(t, "\x1b]0;a\xd8\x9c" "b\x07");
-    CHECK(!h_title_has(nt_term_title(t, &ch), h_is_bidi)); /* KNOWN DEFECT K1: currently fails */
+    CHECK(!h_title_has(nt_term_title(t, &ch), h_is_bidi)); /* regression K1 (fixed M1.4) */
     nt_term_free(t);
 }
 
@@ -738,7 +736,6 @@ static void h_test_random_with_resize(void)
 {
     static uint8_t in[512];
     h_rng_state = 0x1234567887654321ull;
-    h_wrap_inv = false;
     for (int round = 0; round < 40; round++) {
         nt_term *t = h_mk((uint16_t)(1 + h_rnd() % 12), (uint16_t)(1 + h_rnd() % 8), (h_rnd() % 4) * 700);
         for (int step = 0; step < 150; step++) {
@@ -761,17 +758,17 @@ static void h_test_random_with_resize(void)
     }
 }
 
-/* KNOWN DEFECT K2 (low): DECRC / CSI u / 1049l restore the saved pending_wrap flag unconditionally
+/* REGRESSION K2 (fixed in M1.4; was low): DECRC / CSI u / 1049l restore the saved pending_wrap flag unconditionally
  * (src/core/dispatch.c cursor_restore). If the terminal was widened after the save, the cursor is
  * restored at the old column (< cols-1) with pending_wrap set, violating the invariant
  * "pending_wrap implies cx == cols-1": the next glyph wraps in the middle of the row. */
-static void h_test_restore_wrap_known_defect(void)
+static void h_test_restore_wrap_k2(void)
 {
     nt_term *t = h_mk(8, 3, 0);
     h_feed(t, "12345678\x1b" "7"); /* DECSC with a pending wrap at the last column */
     nt_term_resize(t, 20, 3);
     h_feed(t, "\x1b" "8");
-    CHECK(!t->pending_wrap || t->cx == t->cols - 1); /* KNOWN DEFECT K2: currently fails */
+    CHECK(!t->pending_wrap || t->cx == t->cols - 1); /* regression K2 (fixed M1.4) */
     nt_term_free(t);
 }
 
@@ -780,7 +777,7 @@ static void test_hostile(void)
     h_test_param_bounds();
     h_test_interruptions();
     h_test_osc_bounds_and_title();
-    h_test_title_bidi_known_defect();
+    h_test_title_bidi_k2();
     h_test_scroll_region_edges();
     h_test_wide_edges();
     h_test_alt_screen_resize();
@@ -788,7 +785,6 @@ static void test_hostile(void)
     h_test_responses();
     h_test_split_differential();
     h_test_random_with_resize();
-    h_wrap_inv = true;
-    h_test_restore_wrap_known_defect();
+    h_test_restore_wrap_k2();
     h_test_csi_sweep();
 }

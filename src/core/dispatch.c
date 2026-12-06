@@ -76,7 +76,8 @@ static void cursor_restore(nt_term *t, int slot)
     t->pen_fg = s->fg;
     t->pen_bg = s->bg;
     t->pen_attrs = s->attrs;
-    t->pending_wrap = s->wrap;
+    /* A pending wrap is only meaningful at the right margin (the width may have changed). */
+    t->pending_wrap = s->wrap && t->cx == t->cols - 1;
     if (s->origin) t->modes |= NT_MODE_ORIGIN;
     else t->modes &= ~(uint32_t)NT_MODE_ORIGIN;
     t->g[0] = s->g[0];
@@ -590,7 +591,9 @@ static uint32_t utf8_next(const uint8_t *s, size_t n, size_t *pos)
 static bool title_forbidden(uint32_t cp)
 {
     return cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0x200b && cp <= 0x200f) ||
-           (cp >= 0x2028 && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0xfeff;
+           (cp >= 0x2028 && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0xfeff ||
+           cp == 0x061c || cp == 0x180e || (cp >= 0x2060 && cp <= 0x2064) || /* ALM, MVS, WJ.. */
+           (cp >= 0xfff9 && cp <= 0xfffb) || cp == 0xe0001; /* interlinear annotations, LANGUAGE TAG */
 }
 
 static size_t utf8_put(char *o, uint32_t cp)

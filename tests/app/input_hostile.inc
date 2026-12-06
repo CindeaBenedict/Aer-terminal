@@ -1,5 +1,5 @@
 /* Negative / property tests for key and paste encoding (M1.4 QA review). Included by test_input.c.
- * KNOWN DEFECT entries assert correct behaviour and currently FAIL; do not weaken them. */
+ * REGRESSION entries cover defects found and fixed in M1.4; do not weaken them. */
 
 #define HFAIL(...) do { fprintf(stderr, "%s:%d: ", __FILE__, __LINE__); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); failures++; } while (0)
 
@@ -42,16 +42,31 @@ static void h_paste_property(void)
                 if (buf[i] < 0x20 && buf[i] != '\t' && buf[i] != '\r') { HFAIL("C0 %#x in paste body", buf[i]); break; }
                 if (buf[i] == 0x7f) { HFAIL("DEL in paste body"); break; }
             }
-            /* every non-control input byte is preserved in order (nothing else is dropped) */
-            size_t k = 0;
+            /* Contract (M1.4 F7): the body is strict UTF-8 without C1 (U+0080..U+009F); every
+             * allowed ASCII input byte survives in order (LF -> CR, CRLF -> CR); malformed bytes
+             * are dropped, so the body never exceeds the input. */
+            if (b1 - b0 > len) HFAIL("paste body grew iter %d", iter);
+            for (size_t i = b0; i < b1;) {
+                unsigned char c = buf[i];
+                size_t q = c < 0x80 ? 1 : c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
+                bool ok = q && i + q <= b1;
+                for (size_t j = 1; ok && j < q; j++) ok = (buf[i + j] & 0xc0) == 0x80;
+                if (ok && q == 2 && c == 0xc2 && buf[i + 1] < 0xa0) ok = false; /* C1 */
+                if (!ok) { HFAIL("paste body not strict UTF-8 / has C1 at %zu iter %d", i, iter); break; }
+                i += q;
+            }
+            size_t k = b0;
             for (size_t i = 0; i < len; i++) {
                 unsigned char c = in[i];
-                if (c == 0x1b || c == 0x7f || (c < 0x20 && c != '\t' && c != '\n' && c != '\r')) continue;
+                if (c >= 0x80 || c == 0x1b || c == 0x7f || (c < 0x20 && c != '\t' && c != '\n' && c != '\r')) continue;
+                if (c == '\n' && i > 0 && in[i - 1] == '\r') continue;
                 unsigned char want = c == '\n' ? '\r' : c;
-                if (b0 + k >= b1 || buf[b0 + k] != want) { HFAIL("paste byte mismatch iter %d", iter); break; }
+                while (k < b1 && buf[k] >= 0x80) k++;
+                if (k >= b1 || buf[k] != want) { HFAIL("paste ASCII mismatch iter %d", iter); break; }
                 k++;
             }
-            if (b0 + k != b1) HFAIL("paste length mismatch iter %d", iter);
+            while (k < b1 && buf[k] >= 0x80) k++;
+            if (k != b1) HFAIL("paste has extra ASCII iter %d", iter);
             /* too-small buffer is refused, never overrun */
             if (nt_paste_encode((const char *)in, len, br ? NT_MODE_BRACKETED_PASTE : 0, (char *)buf, len + 11) != 0)
                 HFAIL("paste accepted cap len+11");
@@ -94,7 +109,7 @@ static void h_key_bounds(void)
             }
     }
     /* multi-byte text is passed through with Alt prefix, but long text with a small cap is the
-     * KNOWN DEFECT K3 below */
+     * regression K3 below */
     char o[32];
     size_t n = nt_key_encode(XKB_KEY_eacute, "\xc3\xa9", 2, NT_MOD_ALT, 0, o, sizeof o);
     if (n != 3 || memcmp(o, "\x1b\xc3\xa9", 3)) HFAIL("alt+e-acute");
@@ -106,22 +121,22 @@ static void h_key_bounds(void)
     if (nt_key_encode(XKB_KEY_a, "a", 1, 0, 0, o, 0) != 0) HFAIL("cap 0 text");
 }
 
-/* KNOWN DEFECT K3 (low, not reachable with the GUI's 64-byte buffer and xkb's short text): with
+/* REGRESSION K3 (fixed in M1.4; was low, not reachable with the GUI's 64-byte buffer and xkb's short text): with
  * Alt held and text longer than cap-1, nt_key_encode emits the lone ESC prefix and returns 1
  * instead of 0 (src/app/input.c: n += put(ESC) is not rolled back when put(text) fails; same for
  * Alt+Return/BackSpace with cap == 1). The result must be all-or-nothing. */
-static void h_key_alltornothing_known_defect(void)
+static void h_key_alltornothing_k3(void)
 {
     char o[8];
     size_t n = nt_key_encode(XKB_KEY_a, "abcdefgh", 8, NT_MOD_ALT, 0, o, 4);
-    if (n != 0) HFAIL("KNOWN DEFECT K3: Alt+overlong text with cap 4 returned %zu bytes (want 0)", n);
+    if (n != 0) HFAIL("K3: Alt+overlong text with cap 4 returned %zu bytes (want 0)", n);
     n = nt_key_encode(XKB_KEY_Return, "\r", 1, NT_MOD_ALT, 0, o, 1);
-    if (n != 0) HFAIL("KNOWN DEFECT K3: Alt+Return with cap 1 returned %zu bytes (want 0)", n);
+    if (n != 0) HFAIL("K3: Alt+Return with cap 1 returned %zu bytes (want 0)", n);
 }
 
 static void input_hostile(void)
 {
     h_paste_property();
     h_key_bounds();
-    h_key_alltornothing_known_defect();
+    h_key_alltornothing_k3();
 }

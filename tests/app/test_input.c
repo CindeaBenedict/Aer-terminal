@@ -53,6 +53,27 @@ int main(void)
     if (n != 3 || memcmp(o, "a\rb", 3)) { fprintf(stderr, "paste plain\n"); failures++; }
     if (nt_paste_encode("abc", 3, 0, o, 10) != 0) { fprintf(stderr, "paste cap\n"); failures++; }
 
+    /* M1.4 F7: strict UTF-8, C1 dropped, CRLF -> CR (exact outputs) */
+    static const struct { const char *in; size_t n; const char *want; size_t wn; } pc[] = {
+        { "ab\ncd", 5, "ab\rcd", 5 },
+        { "a\r\nb", 4, "a\rb", 3 },
+        { "a\x9b" "201~b", 7, "a201~b", 6 },
+        { "a\xc2\x9b" "201~", 7, "a201~", 5 },
+        { "\xc2\xa0", 2, "\xc2\xa0", 2 },
+        { "\xe2\x82\xac", 3, "\xe2\x82\xac", 3 },
+        { "\xf0\x9f\x98\x80", 4, "\xf0\x9f\x98\x80", 4 },
+        { "\xc0\xaf" "x", 3, "x", 1 },
+        { "\xe0\x80\xaf", 3, "", 0 },
+        { "\xed\xa0\x80" "y", 4, "y", 1 },
+        { "\xf4\x90\x80\x80", 4, "", 0 },
+        { "z\xe2\x82", 3, "z", 1 },
+        { "\x1b[201~", 6, "[201~", 5 },
+        { "a\x7f\x01\tb", 5, "a\tb", 3 },
+    };
+    for (size_t i = 0; i < sizeof pc / sizeof *pc; i++) {
+        n = nt_paste_encode(pc[i].in, pc[i].n, 0, o, sizeof o);
+        if (n != pc[i].wn || memcmp(o, pc[i].want, n)) { fprintf(stderr, "paste case %zu: got %zu\n", i, n); failures++; }
+    }
     input_hostile();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("input: all tests passed");
