@@ -120,6 +120,7 @@ struct gui {
     pane *ptr_pane;         /* pane a pointer press started in (selection, mouse reports) */
     int drag_node;          /* layout node whose divider is being dragged, or -1 */
     bool tab_drag;          /* the current tab is being dragged along the strip */
+    int swallow_btn;        /* button whose press dismissed a menu: its release is dropped */
     sui *set;               /* Settings tab state while that tab exists, else NULL */
     bool set_active;        /* the Settings tab is shown instead of the current terminal tab */
     uint64_t set_mod;       /* frame that last changed the Settings page */
@@ -879,6 +880,7 @@ static void menu_open_pane(gui *g, int x, int y);
 static void settings_show(gui *g);
 static void settings_close(gui *g);
 static sui_env settings_env(gui *g);
+static void about_lines(gui *g, sui_env *e);
 static void settings_do(gui *g, int cmd);
 static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsigned mods);
 enum { SYNC_MAX_MS = 150 }; /* an application cannot freeze the display longer than this */
@@ -1010,6 +1012,7 @@ static void render_frame(gui *g)
         if (last == 0 || g->set_mod > last || g->bg_mod > last) {
             aer_rect a = content_area(g);
             sui_env e = settings_env(g);
+            if (sui_current_page(g->set) == SUI_ABOUT) about_lines(g, &e); /* read only when drawn */
             sui_draw(g->set, &e, cv, a);
             aer_win_damage(g->win, a.x, a.y, a.w, a.h);
         }
@@ -1737,7 +1740,6 @@ static sui_env settings_env(gui *g)
 {
     sui_env e = { .font = g->font, .pal = &g->pal, .scale = g->wst.scale > 0 ? g->wst.scale : 1.0, .cfg = &g->cfg,
                   .cfg_path = g->cfg_path };
-    if (g->set && sui_current_page(g->set) == SUI_ABOUT) about_lines(g, &e);
     return e;
 }
 
@@ -1863,6 +1865,7 @@ static void menu_close(gui *g)
 
 static void menu_open_tab(gui *g, int i)
 {
+    g->tab_drag = false;
     switch_tab(g, i);
     g->menu.n = 0;
     menu_add(g, MA_NEW_TAB, AER_SET_KEY_NEW_TAB, "New tab");
@@ -1876,6 +1879,7 @@ static void menu_open_tab(gui *g, int i)
 
 static void menu_open_pane(gui *g, int x, int y)
 {
+    g->tab_drag = false;
     pane *p = focused(g);
     if (!p) return;
     g->menu.n = 0;
@@ -1934,7 +1938,7 @@ static void menu_pointer(gui *g, enum aer_ptr_ev ev, double x, double y, int but
     if (i != g->menu.sel && ev != AER_PTR_PRESS) { g->menu.sel = i; mark_title(g); }
     if (ev == AER_PTR_MOTION || ev == AER_PTR_ENTER) aer_win_set_pointer(g->win, AER_PTR_DEFAULT);
     if (ev == AER_PTR_PRESS) {
-        if (i < 0) { menu_close(g); return; }
+        if (i < 0) { menu_close(g); g->swallow_btn = button; return; } /* the release must not act */
         g->menu.armed = true;
     } else if (ev == AER_PTR_RELEASE && g->menu.armed && i >= 0 && button != AER_BTN_MIDDLE) {
         menu_run(g, i);
@@ -2007,6 +2011,7 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
 {
     gui *g = ud;
     if (!g->font || !g->ntabs) return;
+    if (ev == AER_PTR_RELEASE && g->swallow_btn && button == g->swallow_btn) { g->swallow_btn = 0; return; }
     if (g->menu.open) { menu_pointer(g, ev, x, y, button); return; }
     unsigned edge = edge_at(g, x, y);
     bool in_bar = !edge && y * g->wst.scale < g->bar_h;

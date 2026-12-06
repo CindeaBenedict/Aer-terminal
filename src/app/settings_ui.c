@@ -303,6 +303,8 @@ static void begin_edit(sui *s, const sui_env *e, size_t idx)
     set_status(s, false, "");
 }
 
+/* Write the field. On a validation error the field stays open (with the message) so nothing typed
+ * is lost silently. */
 static int commit_edit(sui *s, const sui_env *e)
 {
     int idx = s->edit;
@@ -312,7 +314,9 @@ static int commit_edit(sui *s, const sui_env *e)
     char cur[EMAX];
     aer_config_format(e->cfg, (size_t)idx, cur, sizeof cur);
     if (!strcmp(cur, s->ebuf)) return SUI_REDRAW;
-    return write_setting(s, e, (size_t)idx, s->ebuf);
+    int r = write_setting(s, e, (size_t)idx, s->ebuf);
+    if (r != SUI_CHANGED && s->status_err) s->edit = idx;
+    return r;
 }
 
 /* ---- hit testing ---- */
@@ -464,12 +468,16 @@ int sui_pointer(sui *s, const sui_env *e, aer_rect a, int ev, int x, int y, int 
         bool same = !memcmp(&t, &s->press, sizeof t);
         s->press = (target){ T_NONE, 0, 0 };
         if (!same || t.kind == T_NONE) return r;
-        if (s->edit >= 0 && !(t.kind == T_CTRL || t.kind == T_ROW)) { /* leaving a field commits it */
-            int c = commit_edit(s, e);
-            if (c == SUI_CHANGED && t.kind != T_NAV) return c;
+        bool changed = false;
+        bool same_field = (t.kind == T_CTRL || t.kind == T_ROW) && t.a >= 0 && t.a < s->nrows &&
+                          s->rows[t.a].kind == R_SET && s->rows[t.a].idx == s->edit;
+        if (s->edit >= 0 && !same_field) { /* leaving a field commits it; an invalid value keeps it open */
+            if (commit_edit(s, e) == SUI_CHANGED) changed = true;
+            else if (s->edit >= 0) return SUI_REDRAW;
         }
         if (t.kind != T_RESET_ALL) s->confirm_reset = false;
         int c = activate(s, e, t);
+        if (changed && (c == SUI_NONE || c == SUI_REDRAW)) c = SUI_CHANGED; /* the commit still needs a reload */
         return c ? c : SUI_REDRAW;
     }
     return r;
@@ -485,10 +493,37 @@ int sui_scroll(sui *s, const sui_env *e, aer_rect a, double lines)
     return old != s->scroll ? SUI_REDRAW : SUI_NONE;
 }
 
+/* Length of the valid UTF-8 sequence at p (n bytes available) that is not a control character
+ * (C0, DEL, C1), or 0. Rejects overlong forms, surrogates and code points above U+10FFFF. */
+static size_t utf8_ok(const unsigned char *p, size_t n)
+{
+    unsigned c = p[0];
+    if (c < 0x80) return c >= 0x20 && c != 0x7f;
+    size_t k = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc2 ? 2 : 0;
+    if (!k || c > 0xf4 || k > n) return 0;
+    uint32_t cp = c & (0x7fu >> k);
+    for (size_t i = 1; i < k; i++) {
+        if ((p[i] & 0xc0) != 0x80) return 0;
+        cp = cp << 6 | (p[i] & 0x3fu);
+    }
+    if ((k == 3 && cp < 0x800) || (k == 4 && (cp < 0x10000 || cp > 0x10ffff)) || (cp >= 0xd800 && cp <= 0xdfff) ||
+        (cp >= 0x80 && cp <= 0x9f))
+        return 0;
+    return k;
+}
+
+/* Append t, dropping invalid UTF-8 and control characters; never splits a sequence at the cap. */
 static void text_insert(char *buf, size_t *len, size_t cap, const char *t, size_t n)
 {
-    for (size_t i = 0; i < n && *len + 1 < cap; i++)
-        if ((unsigned char)t[i] >= 0x20 && t[i] != 0x7f) buf[(*len)++] = t[i]; /* no control bytes */
+    const unsigned char *p = (const unsigned char *)t;
+    for (size_t i = 0; i < n;) {
+        size_t k = utf8_ok(p + i, n - i);
+        if (!k) { i++; continue; }
+        if (*len + k + 1 > cap) break;
+        memcpy(buf + *len, p + i, k);
+        *len += k;
+        i += k;
+    }
     buf[*len] = 0;
 }
 

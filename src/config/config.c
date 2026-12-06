@@ -403,10 +403,19 @@ int aer_config_save(const aer_config *c, const char *path)
     free(written);
     if (o.oom) { free(o.p); return -1; }
 
+    /* A symlinked config (dotfile managers) is written through: save to its target, keeping the
+     * link. The existing file's permissions are kept; a new file is private (0600). */
+    char real[4096];
+    struct stat st;
+    mode_t mode = 0600;
+    if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode) && realpath(path, real)) path = real;
+    if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) mode = st.st_mode & 07777;
     char tmp[4200];
     int r = -1;
     if (snprintf(tmp, sizeof tmp, "%s.tmp", path) < (int)sizeof tmp && mkdir_parent(path) == 0) {
-        int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        unlink(tmp); /* a stale one from an interrupted save; never follow a link planted there */
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0 && fchmod(fd, mode) != 0) { close(fd); unlink(tmp); fd = -1; }
         if (fd >= 0) {
             size_t done = 0;
             while (done < o.len) {

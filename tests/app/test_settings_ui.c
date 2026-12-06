@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -135,8 +136,10 @@ int main(void)
     CHECK(key(s, XKB_KEY_Return, "\r") == SUI_REDRAW);
     CHECK(sui_status(s)[0] != 0);
     CHECK(!strcmp(aer_cfg_s(&cfg, AER_SET_TERM), "xterm-256color"));
-    /* Control bytes never enter a field. */
+    CHECK(key(s, XKB_KEY_Escape, "") == SUI_REDRAW);                /* the field stayed open: cancel it */
+    /* Control bytes (C0, C1) and invalid UTF-8 never enter a field. */
     key(s, XKB_KEY_Return, "\r");
+    CHECK(run(sui_paste(s, &env, "\xc2\x85\xff\xfe\xc3", 5)) == SUI_REDRAW);
     CHECK(run(sui_paste(s, &env, "a\x1b[31mb\n", 9)) == SUI_REDRAW);
     CHECK(key(s, XKB_KEY_Return, "\r") == SUI_CHANGED);
     CHECK(!strcmp(aer_cfg_s(&cfg, AER_SET_TERM), "xterm-256colora[31mb"));
@@ -170,8 +173,30 @@ int main(void)
     CHECK(aer_cfg_e(&cfg, AER_SET_CLIPBOARD_WRITE) == 1);
     CHECK(key(s, XKB_KEY_Escape, "") == SUI_REDRAW);
 
-    /* Pointer: nav to About (geometry without a font: 8x16 cells at scale 1). */
+    /* Pointer: leaving a text field for another page commits it (and asks for a reload); an invalid
+     * value keeps the field open with its message. Geometry without a font: 8x16 cells at scale 1. */
     aer_rect area = { 0, 0, 1600, 1000 };
+    int gy = 20 + 16 + 16 + 16 + SUI_GENERAL * (16 + 14) + 5, ay = 20 + 16 + 16 + 16 + SUI_APPEARANCE * (16 + 14) + 5;
+    run(sui_pointer(s, &env, area, 1, 20, gy, 1));
+    run(sui_pointer(s, &env, area, 2, 20, gy, 1));
+    key(s, XKB_KEY_Down, "");
+    key(s, XKB_KEY_Return, "\r");
+    run(sui_key(s, &env, XKB_KEY_u, "", 0, AER_MOD_CTRL));
+    type(s, "/bin/bash");
+    run(sui_pointer(s, &env, area, 1, 20, ay, 1));
+    CHECK(run(sui_pointer(s, &env, area, 2, 20, ay, 1)) == SUI_CHANGED);
+    CHECK(!strcmp(aer_cfg_s(&cfg, AER_SET_SHELL), "/bin/bash") && sui_current_page(s) == SUI_APPEARANCE);
+    run(sui_pointer(s, &env, area, 1, 20, gy, 1));
+    run(sui_pointer(s, &env, area, 2, 20, gy, 1));
+    key(s, XKB_KEY_Down, "");
+    key(s, XKB_KEY_Down, "");
+    key(s, XKB_KEY_Return, "\r");
+    type(s, "0123456789012345678901234567890123456789012345678901234567890123456789");
+    run(sui_pointer(s, &env, area, 1, 20, ay, 1));
+    CHECK(run(sui_pointer(s, &env, area, 2, 20, ay, 1)) == SUI_REDRAW);
+    CHECK(sui_current_page(s) == SUI_GENERAL && sui_status(s)[0] != 0);
+    key(s, XKB_KEY_Escape, "");
+
     int ny = 20 + 16 + 16 + 16 + SUI_ABOUT * (16 + 14) + 5;
     run(sui_pointer(s, &env, area, 1, 20, ny, 1));
     CHECK(run(sui_pointer(s, &env, area, 2, 20, ny, 1)) == SUI_REDRAW);
@@ -187,8 +212,25 @@ int main(void)
     for (size_t i = 0; i < aer_settings_count; i++) CHECK(!cfg.set[i]);
     CHECK(strstr(slurp(), "# my comment") != NULL);
 
+    /* A symlinked config is written through to its target; the link and the mode are kept. */
+    char target[300];
+    snprintf(target, sizeof target, "%s/real.conf", dir);
+    rename(path, target);
+    chmod(target, 0644);
+    CHECK(symlink("real.conf", path) == 0);
+    reload();
+    key(s, XKB_KEY_Page_Up, ""); /* General */
+    while (sui_current_page(s) != SUI_PRIVACY) key(s, XKB_KEY_Page_Down, "");
+    key(s, XKB_KEY_Down, "");
+    CHECK(key(s, XKB_KEY_Right, "") == SUI_CHANGED);
+    struct stat st;
+    CHECK(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
+    CHECK(stat(target, &st) == 0 && (st.st_mode & 0777) == 0644);
+    CHECK(strstr(slurp(), "clipboard-write") != NULL);
+
     sui_free(s);
     aer_config_free(&cfg);
+    unlink(target);
     unlink(path);
     rmdir(dir);
     if (failures) fprintf(stderr, "%d failure(s)\n", failures);

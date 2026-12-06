@@ -36,8 +36,31 @@
   sidebar; the same key restores them, and the sidebar key or opening Settings also leaves it.
   Fixed: with server decorations, a Settings tab next to one terminal tab now shows the strip.
   Gate 13/13 × 6 builds, 0 warnings; ASan/UBSan replay clean (fontconfig baseline only).
-- **Next:** B5, a final review pass (independent reviewer) and reinstall. Then resume the E19b
-  agent (ascii history).
+- **B5 review (nt-qa, read-only):** no memory-safety defects (ASan/UBSan builds, 400k-operation
+  random-event fuzz of the Settings model with and without a font, icon scaling n=1..144).
+  Fixed:
+  - **M1:** the release of a click that dismissed a menu fired the control underneath (it could
+    close a tab or quit). That release is now dropped. Verified in the GUI: the window's Close
+    button dismisses an open menu without quitting, and a second click quits.
+  - **M2:** clicking away from a text field being edited lost the reload, or the validation error.
+    The commit now forces a reload; an invalid value keeps the field open with its message.
+  - **M3:** saving replaced a symlinked config with a regular file and forced mode 0600. It now
+    writes through to the link's target and keeps the file's mode. The temporary file is created
+    `O_EXCL|O_NOFOLLOW`.
+  - **L1:** text fields accepted invalid UTF-8 and C1 controls; both are now dropped, and a
+    sequence is never split at the cap.
+  - **L2:** a tab drag stayed armed after a menu opened.
+  - **Nit:** the About data (`/proc` read) is now read only when the page is drawn.
+
+  Accepted as designed:
+  - a layout change (pane exit, reload) closes an open menu;
+  - global chords still work while editing a field;
+  - ctrl+comma, Menu and shift+F10 are taken from applications (all rebindable, or set to "none").
+
+  Tests added: commit-on-leave, invalid-keeps-open, C1/invalid-UTF-8 paste, symlink and mode
+  preservation. Gate 13/13 × 6 builds, 0 warnings; ASan/UBSan GUI replay clean.
+- **Next:** resume the E19b agent (ascii history) after the rate-limit reset. Later: B6, a
+  proportional interface font (measure first); system appearance (portal client).
 
 ## Phase A7 (menu sidebar, splits, tiling) — DONE 2026-12-06 (owner request)
 - **Sidebar:**
