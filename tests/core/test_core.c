@@ -873,7 +873,7 @@ static void test_robustness(void)
     CHECK(ROW_IS(t, 0, "abcd                "));
     /* too many intermediates / unknown ESC recorded, no state change */
     uint64_t before = t->unsup.count;
-    feed(t, "\x1b(0\x1b#8\x1b[?9999h\x1b[?1000h\x1b[>5u\x1b[42p");
+    feed(t, "\x1b(0\x1b#8\x1b[?9999h\x1b[?1005h\x1b[>5u\x1b[42p");
     CHECK(t->unsup.count >= before + 5);
     CHECK(ROW_IS(t, 0, "abcd                "));
     /* unsupported sequences never respond */
@@ -1020,6 +1020,34 @@ static void test_dec_graphics(void)
 
 #include "hostile.inc"
 
+/* A3: mouse/focus/sync/alt-scroll modes: exclusivity, DECRQM, defaults, RIS. */
+static void test_mouse_modes(void)
+{
+    aer_term *t = mk(20, 5);
+    char b[256];
+    uint32_t m = aer_term_modes(t);
+    CHECK((m & AER_MODE_MOUSE_TRACKING) == 0 && (m & AER_MODE_ALT_SCROLL));
+    feed(t, "\x1b[?1000h\x1b[?1003h");
+    m = aer_term_modes(t);
+    CHECK((m & AER_MODE_MOUSE_TRACKING) == AER_MODE_MOUSE_MOTION); /* one tracking mode at a time */
+    feed(t, "\x1b[?1000l"); /* resetting a mode that is not active changes nothing */
+    CHECK((aer_term_modes(t) & AER_MODE_MOUSE_TRACKING) == AER_MODE_MOUSE_MOTION);
+    feed(t, "\x1b[?1003l");
+    CHECK((aer_term_modes(t) & AER_MODE_MOUSE_TRACKING) == 0);
+    feed(t, "\x1b[?1006h\x1b[?1016h");
+    m = aer_term_modes(t);
+    CHECK((m & AER_MODE_MOUSE_SGR_PIXELS) && !(m & AER_MODE_MOUSE_SGR));
+    feed(t, "\x1b[?1002h\x1b[?1004h\x1b[?2026h\x1b[?1007l");
+    feed(t, "\x1b[?1002$p\x1b[?1000$p\x1b[?1016$p\x1b[?1006$p\x1b[?1004$p\x1b[?2026$p\x1b[?1007$p\x1b[?9$p");
+    resp(t, b, sizeof b);
+    CHECK(strcmp(b, "\x1b[?1002;1$y\x1b[?1000;2$y\x1b[?1016;1$y\x1b[?1006;2$y\x1b[?1004;1$y\x1b[?2026;1$y\x1b[?1007;2$y\x1b[?9;2$y") == 0);
+    feed(t, "\x1b" "c"); /* RIS */
+    m = aer_term_modes(t);
+    CHECK((m & (AER_MODE_MOUSE_TRACKING | AER_MODE_MOUSE_SGR_PIXELS | AER_MODE_FOCUS_EVENTS | AER_MODE_SYNC_OUTPUT)) == 0);
+    CHECK(m & AER_MODE_ALT_SCROLL);
+    aer_term_free(t);
+}
+
 int main(void)
 {
     test_dec_graphics();
@@ -1048,6 +1076,7 @@ int main(void)
     test_split_equivalence();
     test_split_exact_utf8_and_osc();
     test_hostile();
+    test_mouse_modes();
     printf("%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

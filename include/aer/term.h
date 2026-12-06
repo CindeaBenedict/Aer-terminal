@@ -49,6 +49,17 @@ enum aer_mode {
     AER_MODE_ORIGIN = 1u << 6,          /* DECOM */
     AER_MODE_INSERT = 1u << 7,          /* IRM */
     AER_MODE_LNM = 1u << 8,             /* LF also does CR */
+    /* Mouse tracking: at most one of these four is set (xterm semantics). */
+    AER_MODE_MOUSE_X10 = 1u << 9,       /* 9: presses only, no modifiers */
+    AER_MODE_MOUSE_PRESS = 1u << 10,    /* 1000: press and release */
+    AER_MODE_MOUSE_DRAG = 1u << 11,     /* 1002: plus motion while a button is held */
+    AER_MODE_MOUSE_MOTION = 1u << 12,   /* 1003: plus all motion */
+    /* Mouse coordinate encoding: at most one; neither = legacy X10 bytes. */
+    AER_MODE_MOUSE_SGR = 1u << 13,      /* 1006 */
+    AER_MODE_MOUSE_SGR_PIXELS = 1u << 14, /* 1016 */
+    AER_MODE_FOCUS_EVENTS = 1u << 15,   /* 1004: CSI I / CSI O on focus change */
+    AER_MODE_SYNC_OUTPUT = 1u << 16,    /* 2026: hold presentation until reset */
+    AER_MODE_ALT_SCROLL = 1u << 17,     /* 1007: wheel sends arrows on the alt screen (default on) */
 };
 
 enum aer_cursor_style { AER_CURSOR_BLOCK = 0, AER_CURSOR_UNDERLINE = 1, AER_CURSOR_BAR = 2 };
@@ -78,6 +89,7 @@ uint16_t aer_term_rows(const aer_term *t);
 const aer_cell *aer_term_row(const aer_term *t, uint16_t y); /* visible row, cols cells */
 aer_cursor aer_term_get_cursor(const aer_term *t);
 uint32_t aer_term_modes(const aer_term *t); /* enum aer_mode bitmask */
+#define AER_MODE_MOUSE_TRACKING (AER_MODE_MOUSE_X10 | AER_MODE_MOUSE_PRESS | AER_MODE_MOUSE_DRAG | AER_MODE_MOUSE_MOTION)
 
 /* Damage: true if row y changed since last aer_term_clear_damage. */
 bool aer_term_row_dirty(const aer_term *t, uint16_t y);

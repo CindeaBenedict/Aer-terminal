@@ -118,7 +118,7 @@ void aer_reset_state(aer_term *t)
     t->cur = 0;
     t->pen_fg = t->pen_bg = 0;
     t->pen_attrs = 0;
-    t->modes = AER_MODE_AUTOWRAP | AER_MODE_CURSOR_VISIBLE;
+    t->modes = AER_MODE_AUTOWRAP | AER_MODE_CURSOR_VISIBLE | AER_MODE_ALT_SCROLL;
     t->cursor_style = AER_CURSOR_BLOCK;
     t->cursor_blink = false;
     t->g[0] = t->g[1] = t->gl = 0;
@@ -191,24 +191,38 @@ void aer_do_esc(aer_term *t, uint8_t inter0, uint8_t ninter, uint8_t final)
 
 /* ---- modes ---- */
 
+/* DEC private mode id -> mode bit (0 = not a plain flag). */
+static uint32_t priv_bit(unsigned id)
+{
+    switch (id) {
+    case 1: return AER_MODE_CURSOR_KEYS_APP;
+    case 6: return AER_MODE_ORIGIN;
+    case 7: return AER_MODE_AUTOWRAP;
+    case 9: return AER_MODE_MOUSE_X10;
+    case 25: return AER_MODE_CURSOR_VISIBLE;
+    case 1000: return AER_MODE_MOUSE_PRESS;
+    case 1002: return AER_MODE_MOUSE_DRAG;
+    case 1003: return AER_MODE_MOUSE_MOTION;
+    case 1004: return AER_MODE_FOCUS_EVENTS;
+    case 1006: return AER_MODE_MOUSE_SGR;
+    case 1007: return AER_MODE_ALT_SCROLL;
+    case 1016: return AER_MODE_MOUSE_SGR_PIXELS;
+    case 2004: return AER_MODE_BRACKETED_PASTE;
+    case 2026: return AER_MODE_SYNC_OUTPUT;
+    default: return 0;
+    }
+}
+
 static int mode_state(const aer_term *t, bool priv, unsigned id)
 {
     uint32_t bit = 0;
     if (!priv) {
         if (id == 4) bit = AER_MODE_INSERT;
         else if (id == 20) bit = AER_MODE_LNM;
+    } else if (id == 47 || id == 1047 || id == 1049) {
+        bit = AER_MODE_ALT_SCREEN;
     } else {
-        switch (id) {
-        case 1: bit = AER_MODE_CURSOR_KEYS_APP; break;
-        case 6: bit = AER_MODE_ORIGIN; break;
-        case 7: bit = AER_MODE_AUTOWRAP; break;
-        case 25: bit = AER_MODE_CURSOR_VISIBLE; break;
-        case 47:
-        case 1047:
-        case 1049: bit = AER_MODE_ALT_SCREEN; break;
-        case 2004: bit = AER_MODE_BRACKETED_PASTE; break;
-        default: break;
-        }
+        bit = priv_bit(id);
     }
     if (!bit) return 0;
     return (t->modes & bit) ? 1 : 2;
@@ -235,14 +249,12 @@ static void mode_set(aer_term *t, bool priv, unsigned id, bool on)
         if (id == 4) bit = AER_MODE_INSERT;
         else if (id == 20) bit = AER_MODE_LNM;
     } else {
+        bit = priv_bit(id);
+        /* Tracking modes and encodings are each one setting with several names. */
+        if (on && (bit & AER_MODE_MOUSE_TRACKING)) t->modes &= ~(uint32_t)AER_MODE_MOUSE_TRACKING;
+        if (on && (bit & (AER_MODE_MOUSE_SGR | AER_MODE_MOUSE_SGR_PIXELS)))
+            t->modes &= ~(uint32_t)(AER_MODE_MOUSE_SGR | AER_MODE_MOUSE_SGR_PIXELS);
         switch (id) {
-        case 1: bit = AER_MODE_CURSOR_KEYS_APP; break;
-        case 6:
-            bit = AER_MODE_ORIGIN;
-            break;
-        case 7: bit = AER_MODE_AUTOWRAP; break;
-        case 25: bit = AER_MODE_CURSOR_VISIBLE; break;
-        case 2004: bit = AER_MODE_BRACKETED_PASTE; break;
         case 47:
             switch_screen(t, on ? 1 : 0, false);
             return;

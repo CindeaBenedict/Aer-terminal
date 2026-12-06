@@ -81,6 +81,12 @@ typedef struct gui {
     aer_cell *tmp_row;      /* history row expansion */
     const char *const *cmd; /* -e command, or NULL for the configured shell */
     bool font_reopen;       /* next open_font must re-match the family */
+    /* mouse reporting */
+    unsigned mouse_held;        /* bitmask of buttons down that were reported (1<<button) */
+    uint32_t mouse_last_x, mouse_last_y; /* last reported motion position (cells or pixels) */
+    /* synchronized output (mode 2026): presentation is held at most SYNC_MAX_MS */
+    int sync_fd;                /* one-shot timer, created on first use */
+    bool sync_armed, sync_expired;
 } gui;
 
 static double now_ms(void)
@@ -414,9 +420,39 @@ static size_t term_marks(void *ctx, const aer_cell *c, uint32_t *out, size_t cap
 }
 
 static void render_frame(gui *g);
+enum { SYNC_MAX_MS = 150 }; /* an application cannot freeze the display longer than this */
+
+static void on_sync_timer(void *ctx, int fd, uint32_t ev);
+
+/* Mode 2026: while set, frames are not presented (the app is mid-update), bounded in time. */
+static bool sync_hold(gui *g)
+{
+    bool on = aer_term_modes(g->s.term) & AER_MODE_SYNC_OUTPUT;
+    if (!on) {
+        if (g->sync_armed) {
+            struct itimerspec off = { 0 };
+            timerfd_settime(g->sync_fd, 0, &off, NULL);
+        }
+        g->sync_armed = g->sync_expired = false;
+        return false;
+    }
+    if (g->sync_expired) return false;
+    if (!g->sync_armed) {
+        if (g->sync_fd < 0) {
+            g->sync_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+            if (g->sync_fd < 0 || aer_loop_add(&g->loop, g->sync_fd, EPOLLIN, on_sync_timer, g) < 0) return false;
+        }
+        struct itimerspec its = { .it_value = { 0, SYNC_MAX_MS * 1000000L } };
+        timerfd_settime(g->sync_fd, 0, &its, NULL);
+        g->sync_armed = true;
+    }
+    return true;
+}
+
 static void render(gui *g)
 {
     if (!g->configured || !g->font || !g->session_started || aer_win_frame_pending(g->win)) return;
+    if (sync_hold(g)) return; /* want_draw stays set */
     if (trace_on <= 0) { render_frame(g); return; }
     double t = now_ms();
     render_frame(g);
@@ -608,10 +644,14 @@ static void on_configure(void *ud, const aer_win_state *st)
 
 static void on_close(void *ud) { ((gui *)ud)->quit = true; }
 
+static void send_bytes(gui *g, const char *b, size_t n);
+
 static void on_focus(void *ud, bool in)
 {
     gui *g = ud;
     g->focused = in;
+    if (g->session_started && (aer_term_modes(g->s.term) & AER_MODE_FOCUS_EVENTS))
+        send_bytes(g, in ? "\x1b[I" : "\x1b[O", 3);
     g->chrome_mod = g->frame + 1;
     mark_row(g, g->last_cur.y);
     activity(g);
@@ -699,10 +739,48 @@ static int button_at(gui *g, double lx, double ly)
     return lx < st->w && i <= 2 ? 3 - i : 0;
 }
 
+/* Report a pointer event to the application if it enabled mouse tracking. Shift keeps local
+ * selection available (xterm convention). Returns true if the event was consumed. */
+static bool mouse_report(gui *g, enum aer_ptr_ev ev, double lx, double ly, int button, unsigned mods, bool chrome)
+{
+    uint32_t modes = aer_term_modes(g->s.term);
+    if (!(modes & AER_MODE_MOUSE_TRACKING) || (mods & AER_MOD_SHIFT) || g->view_off) return false;
+    if (chrome && !(ev == AER_PTR_RELEASE && g->mouse_held)) return false;
+    const aer_metrics *m = aer_font_metrics(g->font);
+    double s = g->wst.scale;
+    double px = lx * s - g->pad, py = ly * s - g->title_h - g->pad;
+    if (px < 0) px = 0;
+    if (py < 0) py = 0;
+    uint32_t col = (uint32_t)(px / m->cw), row = (uint32_t)(py / m->ch);
+    if (col >= g->cols) col = (uint32_t)g->cols - 1;
+    if (row >= g->rows) row = (uint32_t)g->rows - 1;
+    enum aer_mouse_kind k;
+    int b = button;
+    if (ev == AER_PTR_PRESS) { k = AER_MOUSE_PRESS; g->mouse_held |= 1u << b; }
+    else if (ev == AER_PTR_RELEASE) {
+        if (!(g->mouse_held & (1u << b))) return false; /* press was not reported (e.g. Shift) */
+        k = AER_MOUSE_RELEASE;
+        g->mouse_held &= ~(1u << b);
+    } else {
+        /* Report motion only when the reported position changes. */
+        bool pix = modes & AER_MODE_MOUSE_SGR_PIXELS;
+        uint32_t ux = pix ? (uint32_t)px : col, uy = pix ? (uint32_t)py : row;
+        if (ux == g->mouse_last_x && uy == g->mouse_last_y) return true;
+        g->mouse_last_x = ux;
+        g->mouse_last_y = uy;
+        k = AER_MOUSE_MOTION;
+        b = 0;
+        for (int i = 1; i <= 3; i++) if (g->mouse_held & (1u << i)) { b = i; break; }
+    }
+    char out[64];
+    size_t n = aer_mouse_encode(k, b, g->mouse_held != 0, mods, col, row, (uint32_t)px, (uint32_t)py, modes, out, sizeof out);
+    if (n) send_bytes(g, out, n);
+    return true;
+}
+
 static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int button, unsigned mods)
 {
     gui *g = ud;
-    (void)mods;
     if (!g->font) return;
     unsigned edge = edge_at(g, x, y);
     int btn = button_at(g, x, y);
@@ -718,12 +796,14 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
             [AER_EDGE_BOTTOM | AER_EDGE_LEFT] = AER_PTR_RESIZE_SW, [AER_EDGE_BOTTOM | AER_EDGE_RIGHT] = AER_PTR_RESIZE_SE,
         };
         aer_win_set_pointer(g->win, edge ? shapes[edge] : in_title ? AER_PTR_DEFAULT : AER_PTR_TEXT);
+        if (ev == AER_PTR_MOTION && mouse_report(g, ev, x, y, 0, mods, edge || in_title)) return;
         if (g->selecting && ev == AER_PTR_MOTION) {
             sel_pt p = cell_at(g, x, y);
             if (p.x != g->sel_b.x || p.line != g->sel_b.line) { g->sel_b = p; g->has_sel = true; mark_all(g); }
         }
         return;
     }
+    if (mouse_report(g, ev, x, y, button, mods, edge || in_title)) return;
     if (ev == AER_PTR_PRESS && button == AER_BTN_LEFT) {
         if (edge) { aer_win_begin_resize(g->win, edge); return; }
         if (in_title) {
@@ -765,12 +845,18 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
 static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
 {
     gui *g = ud;
-    (void)x; (void)y; (void)mods;
     g->scroll_acc += lines;
     int n = (int)g->scroll_acc;
     if (!n) return;
     g->scroll_acc -= n;
-    if (aer_term_modes(g->s.term) & AER_MODE_ALT_SCREEN) {
+    uint32_t modes = aer_term_modes(g->s.term);
+    if ((modes & AER_MODE_MOUSE_TRACKING) && !(mods & AER_MOD_SHIFT) && !g->view_off) {
+        /* Wheel as buttons 4 (up) / 5 (down), one report per line. */
+        for (int i = 0; i < abs(n); i++) mouse_report(g, AER_PTR_PRESS, x, y, n < 0 ? 4 : 5, mods, false);
+        g->mouse_held &= ~(1u << 4 | 1u << 5); /* wheel buttons have no release */
+        return;
+    }
+    if ((modes & (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL)) == (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL)) {
         /* Alternate-scroll: wheel becomes arrow keys in full-screen apps (less, vim). */
         char out[16];
         uint32_t ks = n < 0 ? XKB_KEY_Up : XKB_KEY_Down;
@@ -797,6 +883,17 @@ static void on_watch(void *ud, int fd, unsigned events)
     if (!events) { aer_loop_del(&g->loop, fd); return; }
     uint32_t ev = ((events & AER_WATCH_IN) ? EPOLLIN : 0u) | ((events & AER_WATCH_OUT) ? EPOLLOUT : 0u);
     if (aer_loop_mod(&g->loop, fd, ev) < 0) aer_loop_add(&g->loop, fd, ev, on_watched, g);
+}
+
+static void on_sync_timer(void *ctx, int fd, uint32_t ev)
+{
+    gui *g = ctx;
+    (void)ev;
+    uint64_t n;
+    if (read(fd, &n, sizeof n) != (ssize_t)sizeof n) return;
+    g->sync_armed = false;
+    g->sync_expired = true; /* present now; stays expired until the app resets 2026 */
+    g->want_draw = true;
 }
 
 static void on_blink(void *ctx, int fd, uint32_t ev)
@@ -864,7 +961,7 @@ int aer_gui_main(const char *const *cmd)
 {
     static gui G;
     gui *g = &G;
-    g->sfd = g->ino = g->blink_fd = -1;
+    g->sfd = g->ino = g->blink_fd = g->sync_fd = -1;
     g->blink_on = true;
     g->cmd = cmd;
     snprintf(g->title, sizeof g->title, "aer");
@@ -942,6 +1039,7 @@ int aer_gui_main(const char *const *cmd)
     if (g->ino >= 0) close(g->ino);
     close(g->sfd);
     close(g->blink_fd);
+    if (g->sync_fd >= 0) close(g->sync_fd);
     aer_loop_fini(&g->loop);
     free(g->row_mod);
     free(g->tmp_row);

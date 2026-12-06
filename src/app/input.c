@@ -144,3 +144,43 @@ size_t aer_paste_encode(const char *text, size_t len, uint32_t modes, char *out,
     if (br) { memcpy(out + n, "\x1b[201~", 6); n += 6; }
     return n;
 }
+
+size_t aer_mouse_encode(enum aer_mouse_kind kind, int button, bool held, unsigned mods, uint32_t col,
+                        uint32_t row, uint32_t px, uint32_t py, uint32_t modes, char *out, size_t cap)
+{
+    uint32_t track = modes & AER_MODE_MOUSE_TRACKING;
+    if (!track || button < 0 || button > 7) return 0;
+    bool wheel = button >= 4;
+    if (track == AER_MODE_MOUSE_X10 && kind != AER_MOUSE_PRESS) return 0;
+    if (kind == AER_MOUSE_MOTION) {
+        if (track == AER_MODE_MOUSE_PRESS || wheel) return 0;
+        if (track == AER_MODE_MOUSE_DRAG && !held) return 0;
+    }
+    if (wheel && kind == AER_MOUSE_RELEASE) return 0; /* wheel "buttons" have no release */
+    bool sgr = modes & (AER_MODE_MOUSE_SGR | AER_MODE_MOUSE_SGR_PIXELS);
+    unsigned cb;
+    if (wheel) cb = 64u + (unsigned)(button - 4);
+    else if (button == 0) cb = 3; /* motion with no button */
+    else cb = (unsigned)(button - 1);
+    if (kind == AER_MOUSE_RELEASE && !sgr) cb = 3; /* legacy release does not say which */
+    if (kind == AER_MOUSE_MOTION) cb += 32;
+    if (track != AER_MODE_MOUSE_X10) {
+        if (mods & AER_MOD_SHIFT) cb += 4;
+        if (mods & AER_MOD_ALT) cb += 8;
+        if (mods & AER_MOD_CTRL) cb += 16;
+    }
+    int n;
+    if (sgr) {
+        bool pix = modes & AER_MODE_MOUSE_SGR_PIXELS;
+        uint32_t x = (pix ? px : col) + 1, y = (pix ? py : row) + 1;
+        n = snprintf(out, cap, "\x1b[<%u;%u;%u%c", cb, (unsigned)x, (unsigned)y, kind == AER_MOUSE_RELEASE ? 'm' : 'M');
+    } else {
+        if (col > 222 || row > 222) return 0; /* not representable in one byte */
+        if (cap < 6) return 0;
+        out[0] = '\x1b'; out[1] = '['; out[2] = 'M';
+        out[3] = (char)(32 + cb); out[4] = (char)(33 + col); out[5] = (char)(33 + row);
+        return 6;
+    }
+    return n > 0 && (size_t)n < cap ? (size_t)n : 0;
+}
+

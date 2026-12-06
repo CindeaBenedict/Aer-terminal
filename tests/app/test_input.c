@@ -15,6 +15,50 @@ static int failures;
 
 #include "input_hostile.inc"
 
+/* A3: mouse reports, exact bytes per tracking mode and encoding. */
+#define MOUSE(kind, btn, held, mods, col, row, px, py, modes, want) do { \
+        char mo[64]; size_t mn = aer_mouse_encode(kind, btn, held, mods, col, row, px, py, modes, mo, sizeof mo); \
+        if (mn != sizeof(want) - 1 || memcmp(mo, want, mn)) { \
+            fprintf(stderr, "%s:%d: mouse got %zu bytes\n", __FILE__, __LINE__, mn); failures++; } } while (0)
+
+static void test_mouse(void)
+{
+    const uint32_t X10 = AER_MODE_MOUSE_X10, P = AER_MODE_MOUSE_PRESS, D = AER_MODE_MOUSE_DRAG,
+                   M = AER_MODE_MOUSE_MOTION, S = AER_MODE_MOUSE_SGR, PX = AER_MODE_MOUSE_SGR_PIXELS;
+    MOUSE(AER_MOUSE_PRESS, 1, false, 0, 0, 0, 0, 0, 0, "");                    /* tracking off */
+    MOUSE(AER_MOUSE_PRESS, 1, false, AER_MOD_SHIFT, 0, 0, 0, 0, X10, "\x1b[M !!"); /* X10: no mods */
+    MOUSE(AER_MOUSE_RELEASE, 1, false, 0, 0, 0, 0, 0, X10, "");                /* X10: no release */
+    MOUSE(AER_MOUSE_PRESS, 3, false, 0, 9, 4, 0, 0, P, "\x1b[M\"*%");
+    MOUSE(AER_MOUSE_RELEASE, 3, false, 0, 9, 4, 0, 0, P, "\x1b[M#*%");          /* legacy release = 3 */
+    MOUSE(AER_MOUSE_MOTION, 1, true, 0, 9, 4, 0, 0, P, "");                    /* 1000: no motion */
+    MOUSE(AER_MOUSE_PRESS, 1, false, AER_MOD_CTRL, 0, 0, 0, 0, P | S, "\x1b[<16;1;1M");
+    MOUSE(AER_MOUSE_RELEASE, 1, false, 0, 0, 0, 0, 0, P | S, "\x1b[<0;1;1m");
+    MOUSE(AER_MOUSE_PRESS, 2, false, AER_MOD_ALT | AER_MOD_SHIFT, 0, 0, 0, 0, P | S, "\x1b[<13;1;1M");
+    MOUSE(AER_MOUSE_MOTION, 1, true, 0, 4, 2, 0, 0, D | S, "\x1b[<32;5;3M");
+    MOUSE(AER_MOUSE_MOTION, 0, false, 0, 4, 2, 0, 0, D | S, "");               /* 1002: needs a button */
+    MOUSE(AER_MOUSE_MOTION, 0, false, 0, 0, 0, 0, 0, M | S, "\x1b[<35;1;1M");
+    MOUSE(AER_MOUSE_PRESS, 4, false, 0, 0, 0, 0, 0, P | S, "\x1b[<64;1;1M");    /* wheel up */
+    MOUSE(AER_MOUSE_PRESS, 5, false, AER_MOD_SHIFT, 0, 0, 0, 0, P | S, "\x1b[<69;1;1M");
+    MOUSE(AER_MOUSE_RELEASE, 4, false, 0, 0, 0, 0, 0, P | S, "");              /* no wheel release */
+    MOUSE(AER_MOUSE_PRESS, 1, false, 0, 223, 0, 0, 0, P, "");                  /* legacy limit */
+    MOUSE(AER_MOUSE_PRESS, 1, false, 0, 222, 222, 0, 0, P, "\x1b[M \xff\xff");
+    MOUSE(AER_MOUSE_PRESS, 1, false, 0, 500, 300, 0, 0, P | S, "\x1b[<0;501;301M"); /* SGR: no limit */
+    MOUSE(AER_MOUSE_PRESS, 1, false, 0, 3, 3, 99, 49, P | PX, "\x1b[<0;100;50M"); /* 1016 pixels */
+    /* Never writes past cap or returns a partial report, over all inputs. */
+    const uint32_t tracks[] = { 0, X10, P, D, M }, encs[] = { 0, S, PX };
+    for (size_t a = 0; a < 5; a++) for (size_t e = 0; e < 3; e++) for (int k = 0; k < 3; k++)
+    for (int btn = -1; btn <= 8; btn++) for (unsigned mods = 0; mods < 16; mods++)
+    for (size_t cap = 0; cap <= 24; cap++) {
+        char buf[32];
+        memset(buf, 0x5a, sizeof buf);
+        size_t n = aer_mouse_encode((enum aer_mouse_kind)k, btn, btn > 0, mods, 4095, 4095, 65535, 65535,
+                                    tracks[a] | encs[e], buf, cap);
+        bool guard = true;
+        for (size_t i = cap; i < sizeof buf; i++) guard &= buf[i] == 0x5a;
+        if (n > cap || !guard || (n && buf[0] != '\x1b')) { fprintf(stderr, "mouse bound cap %zu n %zu\n", cap, n); failures++; }
+    }
+}
+
 int main(void)
 {
     EXPECT(XKB_KEY_a, "a", 0, 0, "a");
@@ -75,6 +119,7 @@ int main(void)
         if (n != pc[i].wn || memcmp(o, pc[i].want, n)) { fprintf(stderr, "paste case %zu: got %zu\n", i, n); failures++; }
     }
     input_hostile();
+    test_mouse();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("input: all tests passed");
     return 0;
