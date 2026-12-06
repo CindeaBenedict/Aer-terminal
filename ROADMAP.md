@@ -18,15 +18,15 @@ Status is maintained in docs/engineering/STATUS.md; nothing here is assumed impl
 ## Out of scope for Linux v1
 Native macOS/Windows builds, full modal editor, full Android/iOS apps, cloud control plane, VM billing, custom agent reasoning, model training, custom inference engine. Keep protocol boundaries documented to accommodate those projects later. Internal window manager means app windows, tabs, splits and workspaces, not a Linux desktop compositor.
 
-## Owner goal 2026-12-06 ("air"): execution order
-The product is renamed **air** (config compatibility with `nt` kept). Terminal and UI foundations are completed before M5+.
+## Owner goal 2026-12-06 ("aer"): execution order
+The product is renamed **aer** (config compatibility with `nt` kept). Terminal and UI foundations are completed before M5+.
 Each phase is benchmarked before and after against the regression baselines: idle PSS 4.7 MiB, stripped binary 183 KB, command start 11.6 ms, first frame 23.1 ms.
 
 | Phase | Scope | Gate |
 |---|---|---|
-| A1 | Rename nt → air: binary, app_id, config path with `nt` fallback, env vars with `NT_*` aliases, icon, palette from the supplied logos | All suites green; old config still loads; baselines not regressed |
+| A1 | Rename nt → aer: binary, app_id, config path with `nt` fallback, env vars with `NT_*` aliases, icon, palette from the supplied logos | All suites green; old config still loads; baselines not regressed |
 | A2 | Carry-over fixes: async clipboard send, paste timeout, exec after fork with threads (prebuilt envp + execve), descriptor inheritance fallback | Negative tests and review |
-| A3 | Terminal protocols: mouse 1000/1002/1003/1006/1016, OSC 8/52 (write-only, policy-gated)/7/133, mode 2026, reflow, scrollback search API, air terminfo | Unit and conformance tests, vttest where installed, fuzzing, threat review (OSC 52) |
+| A3 | Terminal protocols: mouse 1000/1002/1003/1006/1016, OSC 8/52 (write-only, policy-gated)/7/133, mode 2026, reflow, scrollback search API, aer terminfo | Unit and conformance tests, vttest where installed, fuzzing, threat review (OSC 52) |
 | A4 | Configurable keybindings (schema), pane-tree integration, tabs, workspaces | Layout and lifecycle tests, screenshots |
 | A5 | Integrated frame: icon, tabs, new-tab, profile menu, settings button, window controls, drag/resize/maximise, SSD fallback, keyboard access | Screenshots in both themes, ASan GUI run |
 | A6 | Settings tab (lazy): General, Appearance, Colors, Typography, Profiles, Workspaces, Keybindings, Performance, Privacy, About; config actions | Every control is functional and round-trips through the schema; no fake controls |

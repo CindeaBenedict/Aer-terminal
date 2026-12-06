@@ -1,8 +1,8 @@
-# terminfo entry for air. Install: tic -x data/terminfo/air.terminfo (per user: ~/.terminfo).
-# Based on xterm-256color, minus what air does not implement, plus what it adds. Every string
-# capability of the compiled entry is fed to the air core by tests/terminfo/check.sh, which fails
+# terminfo entry for aer. Install: tic -x data/terminfo/aer.terminfo (per user: ~/.terminfo).
+# Based on xterm-256color, minus what aer does not implement, plus what it adds. Every string
+# capability of the compiled entry is fed to the aer core by tests/terminfo/check.sh, which fails
 # if any of them is unsupported.
-air|air terminal emulator,
+aer|aer terminal emulator,
 	Tc, Sync=\E[?2026%?%p1%{1}%-%tl%eh%;,
 	setrgbf=\E[38;2;%p1%d;%p2%d;%p3%dm, setrgbb=\E[48;2;%p1%d;%p2%d;%p3%dm,
 	XM=\E[?1006;1000%?%p1%{1}%=%th%el%;,

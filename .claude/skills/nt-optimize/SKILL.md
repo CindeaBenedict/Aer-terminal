@@ -7,12 +7,12 @@ Loop (one change per iteration; log each in `docs/performance/EXPERIMENTS.md` as
 2. Find the largest measured cost. Without perf access (`perf_event_paranoid` > 2), use
    `valgrind --tool=callgrind [--cache-sim=yes] --callgrind-out-file=$SCRATCH/cg.out BIN ARGS` then
    `callgrind_annotate --auto=yes $SCRATCH/cg.out | grep -E "^ *[0-9][0-9,]{7,} " | sort -rn | head -30` (line level).
-   For the GUI, use `AIR_TRACE_STARTUP=1` phase/stat output before profiling.
+   For the GUI, use `AER_TRACE_STARTUP=1` phase/stat output before profiling.
    With perf: `perf stat -e cycles,instructions,branch-misses,cache-misses` and `perf record -g`.
 3. State the cost model: instructions per byte/line, allocations, memory traffic, and the hypothesis with its expected gain.
 4. Implement the smallest change. Prefer removing work, then allocation and layout changes, before SIMD (SSE2 needs no dispatch on x86-64; anything newer needs runtime dispatch plus a scalar fallback). Never `-march=native` in a shipped build.
 5. Verify equivalence: exhaustive over the input domain where it is small (see the wcwidth test), otherwise a differential test against the old code or a model-based invariant test. Mutation-test new invariant tests (seed one bug and confirm it fails).
-6. Gates: `for cc in gcc clang; do for m in debug sanitize; do CC=$cc tools/air-check.sh $m; done; done`; core/parser changes also get `build/fuzz/src/core/fuzz_term -max_total_time=60 $SCRATCH/corpus` (configure with `-DAIR_FUZZ=ON`, clang). Threaded code: a TSan build (`-fsanitize=thread`) exercising the path.
+6. Gates: `for cc in gcc clang; do for m in debug sanitize; do CC=$cc tools/aer-check.sh $m; done; done`; core/parser changes also get `build/fuzz/src/core/fuzz_term -max_total_time=60 $SCRATCH/corpus` (configure with `-DAER_FUZZ=ON`, clang). Threaded code: a TSan build (`-fsanitize=thread`) exercising the path.
 7. A/B with the nt-benchmark skill. Accept only under the SUITE.md rule; otherwise revert with `git checkout -- <files>` (only files this experiment changed) and log REJECTED with the data and your interpretation.
 8. Commit only the experiment's files plus raw data in `docs/benchmarks/m3/` and the log entry; update STATUS.
 9. Re-profile and pick the next bottleneck. If two consecutive experiments on the same bottleneck are rejected, stop micro-tuning it and write down an alternative design (layout, algorithm, architecture) before trying again.

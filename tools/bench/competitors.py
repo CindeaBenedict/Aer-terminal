@@ -2,7 +2,7 @@
 """Interleaved competitor startup + idle-memory benchmark.
 Usage: python3 -I tools/bench/competitors.py OUT.json ROUNDS NAME=CMDPREFIX...
   CMDPREFIX is a shell-quoted argv prefix that runs the command appended after it, e.g.
-  air='build/air-release-clang/src/app/air -e'  zt='/path/zt -e'
+  aer='build/aer-release-clang/src/app/aer -e'  zt='/path/zt -e'
   kitty='kitty --detach=no -o confirm_os_window_close=0'
 Per round, in random order, each terminal is launched through launch_ns and runs stamp_ns:
   cmd_ms : launch (immediately before execve) -> command start inside the terminal.

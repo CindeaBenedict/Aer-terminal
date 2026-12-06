@@ -23,14 +23,14 @@ byte-budget semantics, now exact including allocator overhead; retention is capp
 lines. Invariants: docs/verification/RESOURCE_MODEL.md.
 
 ## Amendment (owner-approved 2026-12-06): 12-byte cell, private layout
-**Decision.** `air_cell` becomes three `uint32_t` words (`_Static_assert(sizeof(air_cell) == 12)`),
-built and read only through static inline accessors (`air_cell_cp/flags/attrs/fg/bg/mark_id`
-in `include/air/term.h`; constructors in `src/core/internal.h`). The field layout is private:
+**Decision.** `aer_cell` becomes three `uint32_t` words (`_Static_assert(sizeof(aer_cell) == 12)`),
+built and read only through static inline accessors (`aer_cell_cp/flags/attrs/fg/bg/mark_id`
+in `include/aer/term.h`; constructors in `src/core/internal.h`). The field layout is private:
 plugins, the session daemon and remote clients must use the accessors, and any serialisation
 defines its own wire format (cells are never dumped raw). Layout, shifts and masks only (no C
 bitfields: implementation-defined layout):
 - w0: bits 0–20 code point (0 = empty) · 21 WIDE · 22 WIDE_SPACER · 23 WRAPPED · 24–31 attrs.
-- w1: bits 0–25 fg colour (unchanged `AIR_COLOR_*` encoding, kind ≤ 2) · 26–31 mark id bits 0–5.
+- w1: bits 0–25 fg colour (unchanged `AER_COLOR_*` encoding, kind ≤ 2) · 26–31 mark id bits 0–5.
 - w2: bits 0–25 bg colour · 26–31 mark id bits 6–11.
 An all-default blank cell stays all-zero bytes (memset fast paths and word-OR trim stay valid).
 

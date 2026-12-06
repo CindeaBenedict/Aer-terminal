@@ -1,7 +1,7 @@
 /* Scrollback search: logical lines across soft wraps, wide chars, smart case, direction,
  * counts, bounds. Rows come from a fake source built from strings. */
 #include "search.h"
-#include "../../src/core/internal.h" /* air_cell_make: test-only construction */
+#include "../../src/core/internal.h" /* aer_cell_make: test-only construction */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,11 +11,11 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 enum { COLS = 10, MAXL = 64 };
-static air_cell rows[MAXL][COLS];
+static aer_cell rows[MAXL][COLS];
 static uint16_t lens[MAXL];
 static long nrows;
 
-static const air_cell *row_fn(void *ctx, long line, uint16_t *len)
+static const aer_cell *row_fn(void *ctx, long line, uint16_t *len)
 {
     (void)ctx;
     if (line < 0 || line >= nrows) return NULL;
@@ -32,43 +32,43 @@ static void put(const char *s)
     nrows = 1;
     int x = 0, fold;
     static uint32_t cps[4096];
-    size_t n = air_search_prepare(s, strlen(s), cps, 4096, &fold);
+    size_t n = aer_search_prepare(s, strlen(s), cps, 4096, &fold);
     for (size_t i = 0; i < n; i++) {
         uint32_t c = cps[i] == '#' ? 0x4e00 : cps[i];
         if (c == '\n') { nrows++; x = 0; continue; }
-        int w = air_wcwidth(c) == 2 ? 2 : 1;
-        if (x + w > COLS) { air_cell_set_flags(&rows[nrows - 1][COLS - 1], AIR_CELL_WRAPPED); lens[nrows - 1] = COLS; nrows++; x = 0; }
-        air_cell *cl = &rows[nrows - 1][x];
-        *cl = air_cell_make(c, w == 2 ? AIR_CELL_WIDE : 0, 0, 0, 0);
-        if (w == 2) rows[nrows - 1][x + 1] = air_cell_make(0, AIR_CELL_WIDE_SPACER, 0, 0, 0);
+        int w = aer_wcwidth(c) == 2 ? 2 : 1;
+        if (x + w > COLS) { aer_cell_set_flags(&rows[nrows - 1][COLS - 1], AER_CELL_WRAPPED); lens[nrows - 1] = COLS; nrows++; x = 0; }
+        aer_cell *cl = &rows[nrows - 1][x];
+        *cl = aer_cell_make(c, w == 2 ? AER_CELL_WIDE : 0, 0, 0, 0);
+        if (w == 2) rows[nrows - 1][x + 1] = aer_cell_make(0, AER_CELL_WIDE_SPACER, 0, 0, 0);
         x += w;
         if (x > lens[nrows - 1]) lens[nrows - 1] = (uint16_t)x;
     }
 }
 
-static air_search_src src(void) { return (air_search_src){ row_fn, NULL, 0, nrows - 1, COLS }; }
+static aer_search_src src(void) { return (aer_search_src){ row_fn, NULL, 0, nrows - 1, COLS }; }
 
-static int find(const char *q, long line, int x, int dir, air_match *m)
+static int find(const char *q, long line, int x, int dir, aer_match *m)
 {
-    uint32_t cps[AIR_SEARCH_QUERY_MAX];
+    uint32_t cps[AER_SEARCH_QUERY_MAX];
     int fold;
-    size_t n = air_search_prepare(q, strlen(q), cps, AIR_SEARCH_QUERY_MAX, &fold);
-    air_search_src s = src();
-    return air_search_find(&s, cps, n, fold, line, x, dir, m);
+    size_t n = aer_search_prepare(q, strlen(q), cps, AER_SEARCH_QUERY_MAX, &fold);
+    aer_search_src s = src();
+    return aer_search_find(&s, cps, n, fold, line, x, dir, m);
 }
 
 static size_t count(const char *q, long line, int x, size_t *before)
 {
-    uint32_t cps[AIR_SEARCH_QUERY_MAX];
+    uint32_t cps[AER_SEARCH_QUERY_MAX];
     int fold;
-    size_t n = air_search_prepare(q, strlen(q), cps, AIR_SEARCH_QUERY_MAX, &fold);
-    air_search_src s = src();
-    return air_search_count(&s, cps, n, fold, line, x, before);
+    size_t n = aer_search_prepare(q, strlen(q), cps, AER_SEARCH_QUERY_MAX, &fold);
+    aer_search_src s = src();
+    return aer_search_count(&s, cps, n, fold, line, x, before);
 }
 
 int main(void)
 {
-    air_match m;
+    aer_match m;
     put("hello\nabcdefghijKLMNOP\nfoo bar foo\n");
     /* lines: 0 "hello", 1 "abcdefghij"(wrapped), 2 "KLMNOP", 3 "foo bar fo"(wrapped) 4 "o", 5 "" */
     CHECK(nrows == 6);
@@ -112,9 +112,9 @@ int main(void)
     CHECK(count("zz", 99, 0, NULL) == 598);
     /* empty source */
     nrows = 0;
-    air_search_src s0 = { row_fn, NULL, 0, -1, COLS };
+    aer_search_src s0 = { row_fn, NULL, 0, -1, COLS };
     uint32_t q1 = 'a';
-    CHECK(air_search_find(&s0, &q1, 1, 1, 0, 0, -1, &m) == 0 && air_search_count(&s0, &q1, 1, 1, 0, 0, NULL) == 0);
+    CHECK(aer_search_find(&s0, &q1, 1, 1, 0, 0, -1, &m) == 0 && aer_search_count(&s0, &q1, 1, 1, 0, 0, NULL) == 0);
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("search: all tests passed");
     return 0;

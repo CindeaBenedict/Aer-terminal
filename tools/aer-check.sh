@@ -7,11 +7,11 @@ case "$mode" in
  debug) type=Debug; flags=;;
  release) type=Release; flags=;;
  sanitize) type=Debug; flags='-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer';;
- *) echo 'Usage: tools/air-check.sh [debug|release|sanitize]' >&2; exit 2;;
+ *) echo 'Usage: tools/aer-check.sh [debug|release|sanitize]' >&2; exit 2;;
 esac
 # Use a dedicated build dir per compiler and mode. Never clean user files.
 cc_tag="$(printf '%s' "${CC:-cc}" | tr -c '[:alnum:]_-' '_')"
-build="build/air-${mode}-${cc_tag}"
+build="build/aer-${mode}-${cc_tag}"
 cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE="$type" \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON "-DCMAKE_C_FLAGS=$flags"
 cmake --build "$build"

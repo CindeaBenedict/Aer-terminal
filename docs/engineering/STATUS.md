@@ -4,6 +4,14 @@
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
 
+## Phase A6b (rename back to aer) — DONE 2026-12-06 (owner request)
+- **A6 reverted.** The product name is **aer** again: binary `aer`, `aer_`/`AER_`, `include/aer/`, `dev.aer.terminal`, `tools/aer-check.sh`, `AER_*` debug env.
+- **Code:** identical to d70e31b (pre-A6) except the config fallback, which is now `aer/aer.conf`, else `air/air.conf`, else `nt/nt.conf` (tested).
+- **Gate:** gcc/clang × 3 modes, 12/12, 0 warnings.
+- **Install:** the `air` binary, launcher entry, icons and Desktop shortcut were removed. Installed `~/.local/bin/aer`, `dev.aer.terminal.desktop` (absolute Exec), icons and a trusted `~/Desktop/aer.desktop`. Launch verified with a screenshot.
+- **Logs:** EXPERIMENTS entries E17/E18 and probes P1–P6 were written during A6 and use `air_*` identifiers; they stay as recorded. They correspond to the `aer_*` functions.
+- **Logos:** the wordmark `logos/aer.png` matches the name again.
+
 ## Phase A6 (rename aer to air) — DONE 2026-12-06 (owner request)
 - **Renamed:**
   - binary `air`; C prefixes `air_`/`AIR_`; `include/air/`; app_id/icon `dev.air.terminal`;

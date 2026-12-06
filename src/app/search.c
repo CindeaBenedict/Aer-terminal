@@ -14,7 +14,7 @@ static uint32_t fold_cp(uint32_t c)
     return c;
 }
 
-size_t air_search_prepare(const char *utf8, size_t len, uint32_t *q, size_t cap, int *fold)
+size_t aer_search_prepare(const char *utf8, size_t len, uint32_t *q, size_t cap, int *fold)
 {
     const unsigned char *s = (const unsigned char *)utf8;
     size_t n = 0, i = 0;
@@ -39,18 +39,18 @@ size_t air_search_prepare(const char *utf8, size_t len, uint32_t *q, size_t cap,
     return n;
 }
 
-static bool row_wrapped(const air_search_src *s, long line)
+static bool row_wrapped(const aer_search_src *s, long line)
 {
     uint16_t len = 0;
-    const air_cell *r = s->row(s->ctx, line, &len);
-    return r && len == s->cols && len > 0 && (air_cell_flags(&r[len - 1]) & AIR_CELL_WRAPPED);
+    const aer_cell *r = s->row(s->ctx, line, &len);
+    return r && len == s->cols && len > 0 && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
 }
 
 /* First line of the logical line (chunk) containing `line`. */
-static long logical_start(const air_search_src *s, long line)
+static long logical_start(const aer_search_src *s, long line)
 {
     long l = line;
-    while (l > s->first && line - l < (long)AIR_SEARCH_LINE_ROWS - 1 && row_wrapped(s, l - 1)) l--;
+    while (l > s->first && line - l < (long)AER_SEARCH_LINE_ROWS - 1 && row_wrapped(s, l - 1)) l--;
     return l;
 }
 
@@ -62,24 +62,24 @@ typedef struct lbuf {
 } lbuf;
 
 /* Collect the logical line starting at l0 into b; returns the line after it. */
-static long collect(const air_search_src *s, long l0, lbuf *b, int fold)
+static long collect(const aer_search_src *s, long l0, lbuf *b, int fold)
 {
     b->n = 0;
     long l = l0;
-    for (unsigned k = 0; k < AIR_SEARCH_LINE_ROWS && l <= s->last; k++, l++) {
+    for (unsigned k = 0; k < AER_SEARCH_LINE_ROWS && l <= s->last; k++, l++) {
         uint16_t len = 0;
-        const air_cell *r = s->row(s->ctx, l, &len);
+        const aer_cell *r = s->row(s->ctx, l, &len);
         int w = r ? (len < s->cols ? len : s->cols) : 0;
         bool wrapped = row_wrapped(s, l);
-        if (wrapped && w > 0 && air_cell_cp(&r[w - 1]) == 0 && !(air_cell_flags(&r[w - 1]) & AIR_CELL_WIDE_SPACER)) {
+        if (wrapped && w > 0 && aer_cell_cp(&r[w - 1]) == 0 && !(aer_cell_flags(&r[w - 1]) & AER_CELL_WIDE_SPACER)) {
             /* Padding left when a wide char did not fit at the end: not part of the text. */
             uint16_t nl = 0;
-            const air_cell *nr = l < s->last ? s->row(s->ctx, l + 1, &nl) : NULL;
-            if (nr && nl > 0 && (air_cell_flags(&nr[0]) & AIR_CELL_WIDE)) w--;
+            const aer_cell *nr = l < s->last ? s->row(s->ctx, l + 1, &nl) : NULL;
+            if (nr && nl > 0 && (aer_cell_flags(&nr[0]) & AER_CELL_WIDE)) w--;
         }
         for (int x = 0; x < w && b->n < b->cap; x++) {
-            if (air_cell_flags(&r[x]) & AIR_CELL_WIDE_SPACER) continue;
-            uint32_t c = air_cell_cp(&r[x]) ? air_cell_cp(&r[x]) : ' ';
+            if (aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) continue;
+            uint32_t c = aer_cell_cp(&r[x]) ? aer_cell_cp(&r[x]) : ' ';
             b->cp[b->n] = fold ? fold_cp(c) : c;
             b->line[b->n] = l;
             b->x[b->n] = x;
@@ -92,7 +92,7 @@ static long collect(const air_search_src *s, long l0, lbuf *b, int fold)
 
 static bool lbuf_init(lbuf *b, int cols)
 {
-    b->cap = (size_t)AIR_SEARCH_LINE_ROWS * (size_t)(cols > 0 ? cols : 1);
+    b->cap = (size_t)AER_SEARCH_LINE_ROWS * (size_t)(cols > 0 ? cols : 1);
     b->cp = malloc(b->cap * sizeof *b->cp);
     b->line = malloc(b->cap * sizeof *b->line);
     b->x = malloc(b->cap * sizeof *b->x);
@@ -111,15 +111,15 @@ static bool at(const lbuf *b, size_t i, const uint32_t *q, size_t qn)
     return true;
 }
 
-static void fill(const air_search_src *s, const lbuf *b, size_t i, size_t qn, air_match *m)
+static void fill(const aer_search_src *s, const lbuf *b, size_t i, size_t qn, aer_match *m)
 {
     size_t e = i + qn - 1;
     m->line0 = b->line[i];
     m->x0 = b->x[i];
     m->line1 = b->line[e];
     uint16_t len = 0;
-    const air_cell *r = s->row(s->ctx, b->line[e], &len);
-    int w = r && b->x[e] < len && (air_cell_flags(&r[b->x[e]]) & AIR_CELL_WIDE) ? 2 : 1;
+    const aer_cell *r = s->row(s->ctx, b->line[e], &len);
+    int w = r && b->x[e] < len && (aer_cell_flags(&r[b->x[e]]) & AER_CELL_WIDE) ? 2 : 1;
     m->x1 = b->x[e] + w;
 }
 
@@ -130,11 +130,11 @@ static void fold_query(const uint32_t *q, size_t qn, int fold, uint32_t *out)
     for (size_t k = 0; k < qn; k++) out[k] = fold ? fold_cp(q[k]) : q[k];
 }
 
-int air_search_find(const air_search_src *s, const uint32_t *q, size_t qn, int fold, long line, int x,
-                    int dir, air_match *m)
+int aer_search_find(const aer_search_src *s, const uint32_t *q, size_t qn, int fold, long line, int x,
+                    int dir, aer_match *m)
 {
-    if (qn == 0 || qn > AIR_SEARCH_QUERY_MAX || s->first > s->last) return 0;
-    uint32_t fq[AIR_SEARCH_QUERY_MAX];
+    if (qn == 0 || qn > AER_SEARCH_QUERY_MAX || s->first > s->last) return 0;
+    uint32_t fq[AER_SEARCH_QUERY_MAX];
     fold_query(q, qn, fold, fq);
     lbuf b;
     if (!lbuf_init(&b, s->cols)) return 0;
@@ -163,19 +163,19 @@ int air_search_find(const air_search_src *s, const uint32_t *q, size_t qn, int f
     return found;
 }
 
-size_t air_search_count(const air_search_src *s, const uint32_t *q, size_t qn, int fold, long line, int x,
+size_t aer_search_count(const aer_search_src *s, const uint32_t *q, size_t qn, int fold, long line, int x,
                         size_t *nbefore)
 {
     if (nbefore) *nbefore = 0;
-    if (qn == 0 || qn > AIR_SEARCH_QUERY_MAX || s->first > s->last) return 0;
-    uint32_t fq[AIR_SEARCH_QUERY_MAX];
+    if (qn == 0 || qn > AER_SEARCH_QUERY_MAX || s->first > s->last) return 0;
+    uint32_t fq[AER_SEARCH_QUERY_MAX];
     fold_query(q, qn, fold, fq);
     lbuf b;
     if (!lbuf_init(&b, s->cols)) return 0;
     size_t n = 0;
-    for (long l0 = s->first; l0 <= s->last && n < AIR_SEARCH_COUNT_MAX;) {
+    for (long l0 = s->first; l0 <= s->last && n < AER_SEARCH_COUNT_MAX;) {
         long next = collect(s, l0, &b, fold);
-        for (size_t i = 0; i + qn <= b.n && n < AIR_SEARCH_COUNT_MAX; i++) {
+        for (size_t i = 0; i + qn <= b.n && n < AER_SEARCH_COUNT_MAX; i++) {
             if (!at(&b, i, fq, qn)) continue;
             if (nbefore && before(b.line[i], b.x[i], line, x)) (*nbefore)++;
             n++; /* overlapping, like navigation */

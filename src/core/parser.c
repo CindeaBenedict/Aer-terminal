@@ -13,7 +13,7 @@
 
 #include "internal.h"
 
-static void csi_clear(air_parser *p)
+static void csi_clear(aer_parser *p)
 {
     p->priv = 0;
     p->ninter = 0;
@@ -24,9 +24,9 @@ static void csi_clear(air_parser *p)
     p->sub_mask = 0;
 }
 
-static void param_push(air_parser *p)
+static void param_push(aer_parser *p)
 {
-    if (p->nparams >= AIR_MAX_PARAMS) {
+    if (p->nparams >= AER_MAX_PARAMS) {
         p->overflow = true;
     } else {
         p->params[p->nparams] = (uint16_t)p->cur;
@@ -37,9 +37,9 @@ static void param_push(air_parser *p)
     p->have_cur = false;
 }
 
-static void utf8_start(air_term *t, uint8_t c)
+static void utf8_start(aer_term *t, uint8_t c)
 {
-    air_parser *p = &t->p;
+    aer_parser *p = &t->p;
     p->u_lo = 0x80;
     p->u_hi = 0xbf;
     if (c >= 0xc2 && c <= 0xdf) {
@@ -56,20 +56,20 @@ static void utf8_start(air_term *t, uint8_t c)
         if (c == 0xf0) p->u_lo = 0x90;
         if (c == 0xf4) p->u_hi = 0x8f;
     } else {
-        air_grid_print(t, 0xfffd); /* 0x80..0xC1, 0xF5..0xFF */
+        aer_grid_print(t, 0xfffd); /* 0x80..0xC1, 0xF5..0xFF */
     }
 }
 
-static void esc_enter(air_parser *p)
+static void esc_enter(aer_parser *p)
 {
     csi_clear(p);
     p->state = PS_ESC;
 }
 
 /* C0 handling common to all non-string states. Returns true if consumed. */
-static bool c0(air_term *t, uint8_t c)
+static bool c0(aer_term *t, uint8_t c)
 {
-    air_parser *p = &t->p;
+    aer_parser *p = &t->p;
     if (c == 0x1b) {
         esc_enter(p);
         return true;
@@ -78,26 +78,26 @@ static bool c0(air_term *t, uint8_t c)
         p->state = PS_GROUND;
         return true;
     }
-    air_do_execute(t, c);
+    aer_do_execute(t, c);
     return true;
 }
 
-/* OSC 52 (clipboard) payloads are the one OSC allowed to exceed AIR_OSC_MAX: they move to a heap
- * buffer that grows geometrically up to AIR_OSC52_MAX and is freed when the sequence ends. */
-static void osc_ext_put(air_parser *p, uint8_t c)
+/* OSC 52 (clipboard) payloads are the one OSC allowed to exceed AER_OSC_MAX: they move to a heap
+ * buffer that grows geometrically up to AER_OSC52_MAX and is freed when the sequence ends. */
+static void osc_ext_put(aer_parser *p, uint8_t c)
 {
     if (!p->osc_ext) {
         if (memcmp(p->osc, "52;", 3) != 0) { p->osc_overflow = true; return; }
-        size_t cap = (size_t)AIR_OSC_MAX * 4;
+        size_t cap = (size_t)AER_OSC_MAX * 4;
         p->osc_ext = malloc(cap);
         if (!p->osc_ext) { p->osc_overflow = true; return; }
-        memcpy(p->osc_ext, p->osc, AIR_OSC_MAX);
-        p->osc_ext_len = AIR_OSC_MAX;
+        memcpy(p->osc_ext, p->osc, AER_OSC_MAX);
+        p->osc_ext_len = AER_OSC_MAX;
         p->osc_ext_cap = cap;
     }
     if (p->osc_ext_len == p->osc_ext_cap) {
-        if (p->osc_ext_cap >= AIR_OSC52_MAX) { p->osc_overflow = true; return; }
-        size_t cap = p->osc_ext_cap * 2 > AIR_OSC52_MAX ? AIR_OSC52_MAX : p->osc_ext_cap * 2;
+        if (p->osc_ext_cap >= AER_OSC52_MAX) { p->osc_overflow = true; return; }
+        size_t cap = p->osc_ext_cap * 2 > AER_OSC52_MAX ? AER_OSC52_MAX : p->osc_ext_cap * 2;
         uint8_t *nb = realloc(p->osc_ext, cap);
         if (!nb) { p->osc_overflow = true; return; }
         p->osc_ext = nb;
@@ -106,16 +106,16 @@ static void osc_ext_put(air_parser *p, uint8_t c)
     p->osc_ext[p->osc_ext_len++] = c;
 }
 
-void air_osc_end(air_parser *p)
+void aer_osc_end(aer_parser *p)
 {
     free(p->osc_ext);
     p->osc_ext = NULL;
     p->osc_ext_len = p->osc_ext_cap = 0;
 }
 
-void air_parser_feed(air_term *t, const uint8_t *s, size_t n)
+void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
 {
-    air_parser *p = &t->p;
+    aer_parser *p = &t->p;
     size_t i = 0;
     while (i < n) {
         uint8_t c = s[i];
@@ -126,11 +126,11 @@ void air_parser_feed(air_term *t, const uint8_t *s, size_t n)
                     p->u_cp = (p->u_cp << 6) | (c & 0x3fu);
                     p->u_lo = 0x80;
                     p->u_hi = 0xbf;
-                    if (--p->u_need == 0) air_grid_print(t, p->u_cp);
+                    if (--p->u_need == 0) aer_grid_print(t, p->u_cp);
                     i++;
                 } else {
                     p->u_need = 0;
-                    air_grid_print(t, 0xfffd);
+                    aer_grid_print(t, 0xfffd);
                     /* reprocess c */
                 }
                 break;
@@ -138,10 +138,10 @@ void air_parser_feed(air_term *t, const uint8_t *s, size_t n)
             if (c >= 0x20 && c < 0x7f) {
                 size_t j = i + 1;
                 while (j < n && s[j] >= 0x20 && s[j] < 0x7f) j++;
-                air_grid_print_ascii(t, s + i, j - i);
+                aer_grid_print_ascii(t, s + i, j - i);
                 i = j;
             } else if (c >= 0x80) {
-                size_t k = air_grid_print_text(t, s + i, n - i);
+                size_t k = aer_grid_print_text(t, s + i, n - i);
                 if (k) { i += k; break; }
                 utf8_start(t, c); /* invalid, incomplete at the end of s, or fast path off */
                 i++;
@@ -172,7 +172,7 @@ void air_parser_feed(air_term *t, const uint8_t *s, size_t n)
                 } else if (p->state == PS_ESC && (c == 'P' || c == 'X' || c == '^' || c == '_')) {
                     p->state = PS_STR_IGNORE;
                 } else {
-                    if (p->ninter <= 2) air_do_esc(t, p->inter[0], p->ninter, c);
+                    if (p->ninter <= 2) aer_do_esc(t, p->inter[0], p->ninter, c);
                     p->state = PS_GROUND;
                 }
                 i++;
@@ -225,8 +225,8 @@ void air_parser_feed(air_term *t, const uint8_t *s, size_t n)
             } else if (c >= 0x40) { /* final */
                 if (p->state != PS_CSI_IGNORE) {
                     if (p->have_cur || p->nparams > 0 || p->cur_sub) param_push(p);
-                    if (p->overflow) air_note_unsupported(t, 'C', p->priv, p->inter[0], c, 0);
-                    else air_do_csi(t, c);
+                    if (p->overflow) aer_note_unsupported(t, 'C', p->priv, p->inter[0], c, 0);
+                    else aer_do_csi(t, c);
                 }
                 p->state = PS_GROUND;
                 i++;
@@ -270,19 +270,19 @@ void air_parser_feed(air_term *t, const uint8_t *s, size_t n)
 
         case PS_OSC:
             if (c == 0x07 || c == 0x1b) {
-                if (!p->osc_overflow) air_do_osc(t);
-                else air_note_unsupported(t, 'O', 0, 0, 0, 0);
-                air_osc_end(p);
+                if (!p->osc_overflow) aer_do_osc(t);
+                else aer_note_unsupported(t, 'O', 0, 0, 0, 0);
+                aer_osc_end(p);
                 if (c == 0x1b) esc_enter(p); /* following '\' is a no-op ESC dispatch */
                 else p->state = PS_GROUND;
                 i++;
             } else if (c == 0x18 || c == 0x1a) {
-                air_osc_end(p);
+                aer_osc_end(p);
                 p->state = PS_GROUND;
                 i++;
             } else {
                 if (c >= 0x20 && c != 0x7f) {
-                    if (p->osc_len < AIR_OSC_MAX) p->osc[p->osc_len++] = c;
+                    if (p->osc_len < AER_OSC_MAX) p->osc[p->osc_len++] = c;
                     else if (!p->osc_overflow) osc_ext_put(p, c);
                 }
                 i++;

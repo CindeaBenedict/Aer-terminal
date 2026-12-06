@@ -1,4 +1,4 @@
-/* air_session input path (A2/F11): input larger than the PTY write queue is streamed, never
+/* aer_session input path (A2/F11): input larger than the PTY write queue is streamed, never
  * dropped; later input (typed keys, terminal replies) stays strictly behind it; bounded. */
 #include "../../src/app/session.h"
 
@@ -13,24 +13,24 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK(%s) failed\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 /* Drive the session until the child exits (bounded). */
-static void drive(air_session *s, int timeout_ms)
+static void drive(aer_session *s, int timeout_ms)
 {
     for (int waited = 0; waited < timeout_ms;) {
-        struct pollfd p = { s->pty.master, (short)(POLLIN | (air_session_want_write(s) ? POLLOUT : 0)), 0 };
+        struct pollfd p = { s->pty.master, (short)(POLLIN | (aer_session_want_write(s) ? POLLOUT : 0)), 0 };
         int r = poll(&p, 1, 20);
         if (r == 0) waited += 20;
-        if (r > 0 && (p.revents & POLLOUT)) air_session_flush(s);
+        if (r > 0 && (p.revents & POLLOUT)) aer_session_flush(s);
         if (r > 0 && (p.revents & (POLLIN | POLLHUP | POLLERR))) {
             bool more;
-            air_session_pump(s, &more);
+            aer_session_pump(s, &more);
         }
-        if (air_pty_reap(&s->pty) == 1) { s->exited = true; break; }
+        if (aer_pty_reap(&s->pty) == 1) { s->exited = true; break; }
     }
 }
 
 static void test_large_input_ordered(void)
 {
-    char path[] = "/tmp/air-session-XXXXXX";
+    char path[] = "/tmp/aer-session-XXXXXX";
     int fd = mkstemp(path);
     CHECK(fd >= 0);
     close(fd);
@@ -41,14 +41,14 @@ static void test_large_input_ordered(void)
      * write queue fills and the session must hold the rest. */
     snprintf(cmd, sizeof cmd, "stty raw -echo; sleep 0.3; head -c %u > %s", (unsigned)(BIG + sizeof tail - 1), path);
     const char *argv[] = { "/bin/sh", "-c", cmd, NULL };
-    air_session s;
-    CHECK(air_session_start(&s, argv, NULL, 80, 24, 0) == 0);
+    aer_session s;
+    CHECK(aer_session_start(&s, argv, NULL, 80, 24, 0) == 0);
     usleep(100000); /* let stty run before data arrives */
     char *big = malloc(BIG);
     for (size_t i = 0; i < BIG; i++) big[i] = (char)('a' + i % 26);
-    CHECK(air_session_send(&s, big, BIG) == 0);
+    CHECK(aer_session_send(&s, big, BIG) == 0);
     CHECK(s.in_pend != NULL); /* larger than the queue: held, not dropped */
-    CHECK(air_session_send(&s, tail, sizeof tail - 1) == 0);
+    CHECK(aer_session_send(&s, tail, sizeof tail - 1) == 0);
     drive(&s, 10000);
     CHECK(s.exited && WIFEXITED(s.pty.exit_status) && WEXITSTATUS(s.pty.exit_status) == 0);
     FILE *f = fopen(path, "rb");
@@ -61,27 +61,27 @@ static void test_large_input_ordered(void)
     free(big);
     free(got);
     unlink(path);
-    air_session_stop(&s);
+    aer_session_stop(&s);
 }
 
 static void test_bound(void)
 {
     const char *argv[] = { "/bin/sh", "-c", "sleep 2", NULL };
-    air_session s;
-    CHECK(air_session_start(&s, argv, NULL, 80, 24, 0) == 0);
+    aer_session s;
+    CHECK(aer_session_start(&s, argv, NULL, 80, 24, 0) == 0);
     size_t chunk = 4u << 20;
     char *b = calloc(1, chunk);
     int accepted = 0, refused = 0;
     for (int i = 0; i < 12; i++) {
-        if (air_session_send(&s, b, chunk) == 0) accepted++;
+        if (aer_session_send(&s, b, chunk) == 0) accepted++;
         else refused++;
     }
     CHECK(accepted >= 8 && accepted <= 9); /* 32 MiB pending bound (+ the 256 KiB queue) */
     CHECK(refused >= 3);
-    CHECK(s.in_len - s.in_off <= AIR_SESSION_INPUT_MAX);
+    CHECK(s.in_len - s.in_off <= AER_SESSION_INPUT_MAX);
     free(b);
-    air_session_stop(&s);
-    for (int i = 0; i < 200 && air_pty_reap(&s.pty) == 0; i++) usleep(10000);
+    aer_session_stop(&s);
+    for (int i = 0; i < 200 && aer_pty_reap(&s.pty) == 0; i++) usleep(10000);
 }
 
 int main(void)
