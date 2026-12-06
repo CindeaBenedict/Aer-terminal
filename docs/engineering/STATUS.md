@@ -4,10 +4,24 @@
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
 
+## Phase A1 (rename nt to aer) — DONE 2026-12-06
+- **Renamed:** binary `aer`; C prefixes `aer_`/`AER_`; `include/aer/`; app_id `dev.aer.terminal`; `tools/aer-check.sh` and `tools/aer-env.sh`; build dirs `build/aer-*`; debug env `AER_SCREENSHOT`, `AER_TRACE_STARTUP`, `AER_BENCH_NOWAIT`.
+- **Not renamed:** project agent and skill names (`nt-*`), because CLAUDE.md references them. Historical evidence (benchmarks, reviews, EXPERIMENTS) keeps its recorded names.
+- **Config compatibility:** `$XDG_CONFIG_HOME/aer/aer.conf`; if it does not exist, an existing `nt/nt.conf` is used and edited in place. Covered by `test_legacy_path`.
+- **Brand:** palette derived from `logos/`. Dark theme: graphite surfaces, silver/frosted-white text. Light theme: frosted-white surfaces, graphite ink. Swiss red is the accent only.
+  - Tests enforce AA text contrast, plus 3:1 for the accent and focus ring.
+  - Icons: hicolor 16–512 px. Desktop entry `data/dev.aer.terminal.desktop`. Install rules added; staged install is 624 KB, mostly icons.
+- **Gate:** gcc/clang × debug/sanitize/release, 7/7 suites, 0 warnings. fuzz_term 30 s/162 k runs and fuzz_config 20 s/5.4 M runs clean (new `build/aer-fuzz`).
+- **Baselines** (same session, 10 runs each):
+  - First frame p50 19.3 ms (baseline 23.1).
+  - Command start p50 11.9 ms (baseline 11.6; within spread).
+  - Stripped binary 183,000 B (unchanged).
+  - **Idle PSS:** today about 5.10 MiB for aer, but the baseline commit 706f6d2 measures 5.16 MiB on today's desktop. So 4.7 MiB was environment-dependent, not a code regression. **USS (private memory, environment-independent) is now tracked: aer 2,640 kB vs 706f6d2 2,636 kB.** PSS is reported against same-session builds only.
+
 ## Task M1.4/independent-review (2026-12-06) — DONE except owner interactive check
 - Objective: independent review of untrusted-input paths for the M1 gate: PTY lifecycle (`src/pty`), VT parser/dispatch/grid (`src/core`), clipboard + paste + key input (`src/wl/wayland.c`, `src/app/gui.c`, `src/app/input*`).
 - Base: a49b7e7. Reviewers: nt-security (read-only, threat/security review → `docs/security/REVIEW-M1.md` written by lead from its report); nt-qa (writer, worktree, new negative/regression tests only under `tests/` + `fuzz/`; no `src/` edits; findings reported, fixes done by lead).
-- Acceptance: findings with severity/file:line/evidence; nt-qa tests pass or fail with documented defects under gcc/clang debug + ASan/UBSan (`tools/nt-check.sh`, `CC=clang tools/nt-check.sh sanitize`); no unexecuted test reported as passed.
+- Acceptance: findings with severity/file:line/evidence; nt-qa tests pass or fail with documented defects under gcc/clang debug + ASan/UBSan (`tools/aer-check.sh`, `CC=clang tools/aer-check.sh sanitize`); no unexecuted test reported as passed.
 - Stop: any change needing `src/`, root CMake or public header edits is returned as a proposal.
 - Results:
   - **Security** (nt-security): no Critical or High findings; 1 Medium (F1), 7 Low, 4 Info. `docs/security/REVIEW-M1.md`.
@@ -30,7 +44,7 @@
 | M1.3 GUI | Wayland window (xdg-shell, wl_shm, fractional scale, SSD/CSD, xkb compose/repeat, cursor-shape, clipboard), fontconfig/FreeType glyph cache w/ fallback + colour emoji, damage-driven rendering, scrollback view, selection/copy/paste, live config reload | screenshot `docs/screenshots/m1-default-dark.png` (frame dump, GNOME 50 @1.25); GUI run under ASan/UBSan clean; `test_input` key encoding |
 | Layout | Pane tree: split, close, directional focus/swap, resize, zoom, balance, text serialization | `test_layout` |
 
-Gate (`tools/nt-check.sh`, all 6 suites): gcc 15.2 debug ✔, clang 21.1 debug ✔, gcc ASan/UBSan ✔, clang ASan/UBSan ✔, release gcc/clang build ✔; zero warnings with project warning set.
+Gate (`tools/aer-check.sh`, all 6 suites): gcc 15.2 debug ✔, clang 21.1 debug ✔, gcc ASan/UBSan ✔, clang ASan/UBSan ✔, release gcc/clang build ✔; zero warnings with project warning set.
 
 ## Benchmarks (governor powersave; raw files in docs/benchmarks/)
 - Core parse throughput (Release, 120×40, 8 MiB scrollback, 64 MiB workload): gcc 188–199 MiB/s, clang 202–207 MiB/s — `m1/core-throughput.txt`
@@ -63,7 +77,7 @@ started: tools absent (blocker 5).
 
 ## Open blockers
 1. GUI deps installed by owner 2026-12-05 (resolved). Later (M2 X11/shaping): `libharfbuzz-dev libxcb1-dev libxkbcommon-x11-dev libxcb-shm0-dev`. Optional: `lua5.4 liblua5.4-dev` (plugins), `libqrencode-dev` (QR; or we implement QR encoding ourselves), `foot alacritty xterm vttest` (comparisons/conformance).
-   No input-injection tool (ydotool/wtype) or compositor screenshot API usable on GNOME: interactive checks need the owner; visual checks use NT_SCREENSHOT frame dumps.
+   No input-injection tool (ydotool/wtype) or compositor screenshot API usable on GNOME: interactive checks need the owner; visual checks use AER_SCREENSHOT frame dumps.
 2. `kernel.perf_event_paranoid=4` blocks `perf`; owner may set `sudo sysctl kernel.perf_event_paranoid=1` for M3 profiling.
 3. `~/.local/bin/ollama` is not a working binary (prints "Not: not found"; likely a failed download). Local-AI verification (M7) needs a working Ollama or llama.cpp install by the owner. Not touched.
 4. Agent CLIs: only Claude Code 2.1.337 installed; OpenCode/Codex/Gemini CLI absent (adapters can be built, verified only against Claude Code + fixtures).

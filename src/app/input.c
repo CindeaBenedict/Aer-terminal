@@ -4,7 +4,7 @@
 #include <string.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
-#include "nt/term.h"
+#include "aer/term.h"
 
 static size_t put(char *out, size_t cap, const char *s, size_t n)
 {
@@ -26,8 +26,8 @@ static size_t put_alt(char *out, size_t cap, bool alt, const char *s, size_t n)
 /* xterm modifier parameter: 1 + shift(1) + alt(2) + ctrl(4). */
 static unsigned modparam(unsigned mods)
 {
-    return 1u + ((mods & NT_MOD_SHIFT) ? 1u : 0u) + ((mods & NT_MOD_ALT) ? 2u : 0u) +
-           ((mods & NT_MOD_CTRL) ? 4u : 0u);
+    return 1u + ((mods & AER_MOD_SHIFT) ? 1u : 0u) + ((mods & AER_MOD_ALT) ? 2u : 0u) +
+           ((mods & AER_MOD_CTRL) ? 4u : 0u);
 }
 
 /* CSI/SS3 letter keys: arrows, Home/End, F1-F4. */
@@ -48,10 +48,10 @@ static size_t tilde_key(unsigned code, unsigned mods, char *out, size_t cap)
     return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }
 
-size_t nt_key_encode(uint32_t ks, const char *text, size_t tlen, unsigned mods,
+size_t aer_key_encode(uint32_t ks, const char *text, size_t tlen, unsigned mods,
                      uint32_t modes, char *out, size_t cap)
 {
-    bool app = modes & NT_MODE_CURSOR_KEYS_APP;
+    bool app = modes & AER_MODE_CURSOR_KEYS_APP;
     switch (ks) {
     case XKB_KEY_Up: return letter_key('A', app, mods, out, cap);
     case XKB_KEY_Down: return letter_key('B', app, mods, out, cap);
@@ -77,22 +77,22 @@ size_t nt_key_encode(uint32_t ks, const char *text, size_t tlen, unsigned mods,
     case XKB_KEY_F12: return tilde_key(24, mods, out, cap);
     case XKB_KEY_ISO_Left_Tab: return put(out, cap, "\x1b[Z", 3);
     case XKB_KEY_Tab:
-        if (mods & NT_MOD_SHIFT) return put(out, cap, "\x1b[Z", 3);
-        return (mods & NT_MOD_ALT) ? put(out, cap, "\x1b\t", 2) : put(out, cap, "\t", 1);
+        if (mods & AER_MOD_SHIFT) return put(out, cap, "\x1b[Z", 3);
+        return (mods & AER_MOD_ALT) ? put(out, cap, "\x1b\t", 2) : put(out, cap, "\t", 1);
     case XKB_KEY_Return: case XKB_KEY_KP_Enter: {
-        bool lnm = modes & NT_MODE_LNM;
-        return put_alt(out, cap, mods & NT_MOD_ALT, lnm ? "\r\n" : "\r", lnm ? 2 : 1);
+        bool lnm = modes & AER_MODE_LNM;
+        return put_alt(out, cap, mods & AER_MOD_ALT, lnm ? "\r\n" : "\r", lnm ? 2 : 1);
     }
     case XKB_KEY_BackSpace: {
-        return put_alt(out, cap, mods & NT_MOD_ALT, (mods & NT_MOD_CTRL) ? "\x08" : "\x7f", 1);
+        return put_alt(out, cap, mods & AER_MOD_ALT, (mods & AER_MOD_CTRL) ? "\x08" : "\x7f", 1);
     }
     case XKB_KEY_Escape: return put(out, cap, "\x1b", 1);
     default: break;
     }
-    if ((mods & NT_MOD_CTRL) && (ks == XKB_KEY_space || ks == XKB_KEY_2 || ks == XKB_KEY_at))
+    if ((mods & AER_MOD_CTRL) && (ks == XKB_KEY_space || ks == XKB_KEY_2 || ks == XKB_KEY_at))
         return put(out, cap, "\0", 1);
     if (!tlen) return 0;
-    return put_alt(out, cap, mods & NT_MOD_ALT, text, tlen);
+    return put_alt(out, cap, mods & AER_MOD_ALT, text, tlen);
 }
 
 /* Length of the well-formed UTF-8 sequence at p (1..4), 0 if malformed (overlong, surrogate,
@@ -117,9 +117,9 @@ static size_t utf8_len(const unsigned char *p, size_t n)
     return k;
 }
 
-size_t nt_paste_encode(const char *text, size_t len, uint32_t modes, char *out, size_t cap)
+size_t aer_paste_encode(const char *text, size_t len, uint32_t modes, char *out, size_t cap)
 {
-    bool br = modes & NT_MODE_BRACKETED_PASTE;
+    bool br = modes & AER_MODE_BRACKETED_PASTE;
     size_t n = 0;
     if (len > SIZE_MAX - 12 || cap < len + 12) return 0;
     if (br) { memcpy(out, "\x1b[200~", 6); n = 6; }

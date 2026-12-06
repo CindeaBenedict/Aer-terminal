@@ -12,7 +12,7 @@
 
 #include "internal.h"
 
-static void csi_clear(nt_parser *p)
+static void csi_clear(aer_parser *p)
 {
     p->priv = 0;
     p->ninter = 0;
@@ -23,9 +23,9 @@ static void csi_clear(nt_parser *p)
     p->sub_mask = 0;
 }
 
-static void param_push(nt_parser *p)
+static void param_push(aer_parser *p)
 {
-    if (p->nparams >= NT_MAX_PARAMS) {
+    if (p->nparams >= AER_MAX_PARAMS) {
         p->overflow = true;
     } else {
         p->params[p->nparams] = (uint16_t)p->cur;
@@ -36,9 +36,9 @@ static void param_push(nt_parser *p)
     p->have_cur = false;
 }
 
-static void utf8_start(nt_term *t, uint8_t c)
+static void utf8_start(aer_term *t, uint8_t c)
 {
-    nt_parser *p = &t->p;
+    aer_parser *p = &t->p;
     p->u_lo = 0x80;
     p->u_hi = 0xbf;
     if (c >= 0xc2 && c <= 0xdf) {
@@ -55,20 +55,20 @@ static void utf8_start(nt_term *t, uint8_t c)
         if (c == 0xf0) p->u_lo = 0x90;
         if (c == 0xf4) p->u_hi = 0x8f;
     } else {
-        nt_grid_print(t, 0xfffd); /* 0x80..0xC1, 0xF5..0xFF */
+        aer_grid_print(t, 0xfffd); /* 0x80..0xC1, 0xF5..0xFF */
     }
 }
 
-static void esc_enter(nt_parser *p)
+static void esc_enter(aer_parser *p)
 {
     csi_clear(p);
     p->state = PS_ESC;
 }
 
 /* C0 handling common to all non-string states. Returns true if consumed. */
-static bool c0(nt_term *t, uint8_t c)
+static bool c0(aer_term *t, uint8_t c)
 {
-    nt_parser *p = &t->p;
+    aer_parser *p = &t->p;
     if (c == 0x1b) {
         esc_enter(p);
         return true;
@@ -77,13 +77,13 @@ static bool c0(nt_term *t, uint8_t c)
         p->state = PS_GROUND;
         return true;
     }
-    nt_do_execute(t, c);
+    aer_do_execute(t, c);
     return true;
 }
 
-void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
+void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
 {
-    nt_parser *p = &t->p;
+    aer_parser *p = &t->p;
     size_t i = 0;
     while (i < n) {
         uint8_t c = s[i];
@@ -94,11 +94,11 @@ void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
                     p->u_cp = (p->u_cp << 6) | (c & 0x3fu);
                     p->u_lo = 0x80;
                     p->u_hi = 0xbf;
-                    if (--p->u_need == 0) nt_grid_print(t, p->u_cp);
+                    if (--p->u_need == 0) aer_grid_print(t, p->u_cp);
                     i++;
                 } else {
                     p->u_need = 0;
-                    nt_grid_print(t, 0xfffd);
+                    aer_grid_print(t, 0xfffd);
                     /* reprocess c */
                 }
                 break;
@@ -106,7 +106,7 @@ void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
             if (c >= 0x20 && c < 0x7f) {
                 size_t j = i + 1;
                 while (j < n && s[j] >= 0x20 && s[j] < 0x7f) j++;
-                nt_grid_print_ascii(t, s + i, j - i);
+                aer_grid_print_ascii(t, s + i, j - i);
                 i = j;
             } else if (c >= 0x80) {
                 utf8_start(t, c);
@@ -138,7 +138,7 @@ void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
                 } else if (p->state == PS_ESC && (c == 'P' || c == 'X' || c == '^' || c == '_')) {
                     p->state = PS_STR_IGNORE;
                 } else {
-                    if (p->ninter <= 2) nt_do_esc(t, p->inter[0], p->ninter, c);
+                    if (p->ninter <= 2) aer_do_esc(t, p->inter[0], p->ninter, c);
                     p->state = PS_GROUND;
                 }
                 i++;
@@ -191,8 +191,8 @@ void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
             } else if (c >= 0x40) { /* final */
                 if (p->state != PS_CSI_IGNORE) {
                     if (p->have_cur || p->nparams > 0 || p->cur_sub) param_push(p);
-                    if (p->overflow) nt_note_unsupported(t, 'C', p->priv, p->inter[0], c, 0);
-                    else nt_do_csi(t, c);
+                    if (p->overflow) aer_note_unsupported(t, 'C', p->priv, p->inter[0], c, 0);
+                    else aer_do_csi(t, c);
                 }
                 p->state = PS_GROUND;
                 i++;
@@ -236,8 +236,8 @@ void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
 
         case PS_OSC:
             if (c == 0x07 || c == 0x1b) {
-                if (!p->osc_overflow) nt_do_osc(t);
-                else nt_note_unsupported(t, 'O', 0, 0, 0, 0);
+                if (!p->osc_overflow) aer_do_osc(t);
+                else aer_note_unsupported(t, 'O', 0, 0, 0, 0);
                 if (c == 0x1b) esc_enter(p); /* following '\' is a no-op ESC dispatch */
                 else p->state = PS_GROUND;
                 i++;
@@ -246,7 +246,7 @@ void nt_parser_feed(nt_term *t, const uint8_t *s, size_t n)
                 i++;
             } else {
                 if (c >= 0x20 && c != 0x7f) {
-                    if (p->osc_len < NT_OSC_MAX) p->osc[p->osc_len++] = c;
+                    if (p->osc_len < AER_OSC_MAX) p->osc[p->osc_len++] = c;
                     else p->osc_overflow = true;
                 }
                 i++;

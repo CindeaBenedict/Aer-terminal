@@ -7,7 +7,7 @@
 
 static void usage(void)
 {
-    fputs("usage: nt [--headless] [--size COLSxROWS] [-e CMD [ARGS...] | -- CMD [ARGS...]]\n", stderr);
+    fputs("usage: aer [--headless] [--size COLSxROWS] [-e CMD [ARGS...] | -- CMD [ARGS...]]\n", stderr);
 }
 
 int main(int argc, char **argv)
@@ -24,6 +24,6 @@ int main(int argc, char **argv)
         else { usage(); return 2; }
     }
     const char *const *cmd = i < argc ? (const char *const *)&argv[i] : NULL;
-    if (!headless) return nt_gui_main(cmd);
-    return nt_headless_main(cmd, (uint16_t)cols, (uint16_t)rows);
+    if (!headless) return aer_gui_main(cmd);
+    return aer_headless_main(cmd, (uint16_t)cols, (uint16_t)rows);
 }

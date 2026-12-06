@@ -1,9 +1,9 @@
-/* bench_core FILE [COLS ROWS]: feed FILE through nt_term_feed in 64 KiB chunks, print MiB/s. */
+/* bench_core FILE [COLS ROWS]: feed FILE through aer_term_feed in 64 KiB chunks, print MiB/s. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 
-#include "nt/term.h"
+#include "aer/term.h"
 
 int main(int argc, char **argv)
 {
@@ -26,19 +26,19 @@ int main(int argc, char **argv)
         return 1;
     }
     fclose(f);
-    nt_term *t = nt_term_new((uint16_t)cols, (uint16_t)rows, 8u << 20);
+    aer_term *t = aer_term_new((uint16_t)cols, (uint16_t)rows, 8u << 20);
     if (!t) return 1;
     struct timespec a, b;
     clock_gettime(CLOCK_MONOTONIC, &a);
     for (size_t off = 0; off < (size_t)sz; off += 65536) {
         size_t n = (size_t)sz - off < 65536 ? (size_t)sz - off : 65536;
-        nt_term_feed(t, data + off, n);
+        aer_term_feed(t, data + off, n);
     }
     clock_gettime(CLOCK_MONOTONIC, &b);
     double s = (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9;
     printf("bytes=%ld seconds=%.4f MiB/s=%.1f history_lines=%zu\n", sz, s, (double)sz / 1048576.0 / s,
-           nt_term_history_lines(t));
-    nt_term_free(t);
+           aer_term_history_lines(t));
+    aer_term_free(t);
     free(data);
     return 0;
 }

@@ -1,22 +1,22 @@
-#include "nt/layout.h"
+#include "aer/layout.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static int16_t alloc_node(nt_layout *l)
+static int16_t alloc_node(aer_layout *l)
 {
-    for (int i = 0; i < NT_LAYOUT_MAX_NODES; i++)
+    for (int i = 0; i < AER_LAYOUT_MAX_NODES; i++)
         if (!l->n[i].used) {
-            l->n[i] = (nt_lnode){ .parent = -1, .a = -1, .b = -1, .used = true, .ratio = 0.5f };
+            l->n[i] = (aer_lnode){ .parent = -1, .a = -1, .b = -1, .used = true, .ratio = 0.5f };
             return (int16_t)i;
         }
     return -1;
 }
 
-static bool is_leaf(const nt_layout *l, int i) { return l->n[i].a < 0; }
+static bool is_leaf(const aer_layout *l, int i) { return l->n[i].a < 0; }
 
-void nt_layout_init(nt_layout *l, uint32_t first_pane)
+void aer_layout_init(aer_layout *l, uint32_t first_pane)
 {
     memset(l, 0, sizeof *l);
     l->root = alloc_node(l);
@@ -25,23 +25,23 @@ void nt_layout_init(nt_layout *l, uint32_t first_pane)
     l->zoomed = -1;
 }
 
-size_t nt_layout_count(const nt_layout *l)
+size_t aer_layout_count(const aer_layout *l)
 {
     size_t c = 0;
-    for (int i = 0; i < NT_LAYOUT_MAX_NODES; i++) c += l->n[i].used && is_leaf(l, i);
+    for (int i = 0; i < AER_LAYOUT_MAX_NODES; i++) c += l->n[i].used && is_leaf(l, i);
     return c;
 }
 
-uint32_t nt_layout_focused(const nt_layout *l) { return l->n[l->focus].pane; }
+uint32_t aer_layout_focused(const aer_layout *l) { return l->n[l->focus].pane; }
 
-static int find_leaf(const nt_layout *l, uint32_t pane)
+static int find_leaf(const aer_layout *l, uint32_t pane)
 {
-    for (int i = 0; i < NT_LAYOUT_MAX_NODES; i++)
+    for (int i = 0; i < AER_LAYOUT_MAX_NODES; i++)
         if (l->n[i].used && is_leaf(l, i) && l->n[i].pane == pane) return i;
     return -1;
 }
 
-bool nt_layout_focus_pane(nt_layout *l, uint32_t pane)
+bool aer_layout_focus_pane(aer_layout *l, uint32_t pane)
 {
     int i = find_leaf(l, pane);
     if (i < 0) return false;
@@ -49,15 +49,15 @@ bool nt_layout_focus_pane(nt_layout *l, uint32_t pane)
     return true;
 }
 
-int nt_layout_split(nt_layout *l, enum nt_split s, uint32_t new_pane)
+int aer_layout_split(aer_layout *l, enum aer_split s, uint32_t new_pane)
 {
-    if (nt_layout_count(l) >= NT_LAYOUT_MAX_PANES) return -1;
+    if (aer_layout_count(l) >= AER_LAYOUT_MAX_PANES) return -1;
     int16_t f = l->focus;
     int16_t inner = alloc_node(l);
     if (inner < 0) return -1;
     int16_t leaf = alloc_node(l);
     if (leaf < 0) { l->n[inner].used = false; return -1; }
-    nt_lnode *in = &l->n[inner];
+    aer_lnode *in = &l->n[inner];
     in->split = (uint8_t)s;
     in->parent = l->n[f].parent;
     in->a = f;
@@ -73,13 +73,13 @@ int nt_layout_split(nt_layout *l, enum nt_split s, uint32_t new_pane)
     return 0;
 }
 
-static int16_t first_leaf(const nt_layout *l, int16_t i)
+static int16_t first_leaf(const aer_layout *l, int16_t i)
 {
     while (!is_leaf(l, i)) i = l->n[i].a;
     return i;
 }
 
-static int remove_leaf(nt_layout *l, int16_t leaf)
+static int remove_leaf(aer_layout *l, int16_t leaf)
 {
     int16_t p = l->n[leaf].parent;
     if (p < 0) return -1; /* last pane */
@@ -95,30 +95,30 @@ static int remove_leaf(nt_layout *l, int16_t leaf)
     return 0;
 }
 
-int nt_layout_close_focused(nt_layout *l) { return remove_leaf(l, l->focus); }
+int aer_layout_close_focused(aer_layout *l) { return remove_leaf(l, l->focus); }
 
-int nt_layout_remove(nt_layout *l, uint32_t pane)
+int aer_layout_remove(aer_layout *l, uint32_t pane)
 {
     int i = find_leaf(l, pane);
     return i < 0 ? -1 : remove_leaf(l, (int16_t)i);
 }
 
-void nt_layout_toggle_zoom(nt_layout *l)
+void aer_layout_toggle_zoom(aer_layout *l)
 {
-    l->zoomed = l->zoomed >= 0 ? -1 : (nt_layout_count(l) > 1 ? l->focus : -1);
+    l->zoomed = l->zoomed >= 0 ? -1 : (aer_layout_count(l) > 1 ? l->focus : -1);
 }
 
-static void rects_rec(const nt_layout *l, int16_t i, nt_rect r, int gap, nt_pane_rect *out,
+static void rects_rec(const aer_layout *l, int16_t i, aer_rect r, int gap, aer_pane_rect *out,
                       size_t cap, size_t *n)
 {
-    const nt_lnode *nd = &l->n[i];
+    const aer_lnode *nd = &l->n[i];
     if (is_leaf(l, i)) {
-        if (*n < cap) out[*n] = (nt_pane_rect){ nd->pane, r };
+        if (*n < cap) out[*n] = (aer_pane_rect){ nd->pane, r };
         (*n)++;
         return;
     }
-    nt_rect ra = r, rb = r;
-    if (nd->split == NT_SPLIT_H) {
+    aer_rect ra = r, rb = r;
+    if (nd->split == AER_SPLIT_H) {
         int avail = r.w - gap > 0 ? r.w - gap : 0;
         ra.w = (int)((float)avail * nd->ratio + 0.5f);
         rb.x = r.x + ra.w + gap;
@@ -133,11 +133,11 @@ static void rects_rec(const nt_layout *l, int16_t i, nt_rect r, int gap, nt_pane
     rects_rec(l, nd->b, rb, gap, out, cap, n);
 }
 
-size_t nt_layout_rects(const nt_layout *l, nt_rect area, int gap, nt_pane_rect *out, size_t cap)
+size_t aer_layout_rects(const aer_layout *l, aer_rect area, int gap, aer_pane_rect *out, size_t cap)
 {
     size_t n = 0;
     if (l->zoomed >= 0) {
-        if (cap) out[0] = (nt_pane_rect){ l->n[l->zoomed].pane, area };
+        if (cap) out[0] = (aer_pane_rect){ l->n[l->zoomed].pane, area };
         return 1;
     }
     rects_rec(l, l->root, area, gap, out, cap, &n);
@@ -146,27 +146,27 @@ size_t nt_layout_rects(const nt_layout *l, nt_rect area, int gap, nt_pane_rect *
 
 /* Find the neighbour leaf in direction d: the pane whose edge is adjacent and whose span
  * overlaps most with the focused pane (ties: nearest to the focused pane's centre). */
-static int neighbour(const nt_layout *l, nt_rect area, int gap, enum nt_dir d)
+static int neighbour(const aer_layout *l, aer_rect area, int gap, enum aer_dir d)
 {
-    nt_pane_rect rs[NT_LAYOUT_MAX_PANES];
-    size_t n = nt_layout_rects(l, area, gap, rs, NT_LAYOUT_MAX_PANES);
+    aer_pane_rect rs[AER_LAYOUT_MAX_PANES];
+    size_t n = aer_layout_rects(l, area, gap, rs, AER_LAYOUT_MAX_PANES);
     if (l->zoomed >= 0) return -1;
-    nt_rect f = { 0 };
-    uint32_t fp = nt_layout_focused(l);
+    aer_rect f = { 0 };
+    uint32_t fp = aer_layout_focused(l);
     for (size_t i = 0; i < n; i++) if (rs[i].pane == fp) f = rs[i].r;
     int best = -1;
     long best_score = -1;
     for (size_t i = 0; i < n; i++) {
         if (rs[i].pane == fp) continue;
-        nt_rect r = rs[i].r;
+        aer_rect r = rs[i].r;
         bool adj;
         long overlap;
-        if (d == NT_DIR_LEFT || d == NT_DIR_RIGHT) {
-            adj = d == NT_DIR_LEFT ? r.x + r.w + gap == f.x : f.x + f.w + gap == r.x;
+        if (d == AER_DIR_LEFT || d == AER_DIR_RIGHT) {
+            adj = d == AER_DIR_LEFT ? r.x + r.w + gap == f.x : f.x + f.w + gap == r.x;
             int lo = r.y > f.y ? r.y : f.y, hi = r.y + r.h < f.y + f.h ? r.y + r.h : f.y + f.h;
             overlap = hi - lo;
         } else {
-            adj = d == NT_DIR_UP ? r.y + r.h + gap == f.y : f.y + f.h + gap == r.y;
+            adj = d == AER_DIR_UP ? r.y + r.h + gap == f.y : f.y + f.h + gap == r.y;
             int lo = r.x > f.x ? r.x : f.x, hi = r.x + r.w < f.x + f.w ? r.x + r.w : f.x + f.w;
             overlap = hi - lo;
         }
@@ -175,7 +175,7 @@ static int neighbour(const nt_layout *l, nt_rect area, int gap, enum nt_dir d)
     return best_score > 0 ? best : -1;
 }
 
-bool nt_layout_focus_dir(nt_layout *l, nt_rect area, int gap, enum nt_dir d)
+bool aer_layout_focus_dir(aer_layout *l, aer_rect area, int gap, enum aer_dir d)
 {
     int i = neighbour(l, area, gap, d);
     if (i < 0) return false;
@@ -183,7 +183,7 @@ bool nt_layout_focus_dir(nt_layout *l, nt_rect area, int gap, enum nt_dir d)
     return true;
 }
 
-bool nt_layout_swap_dir(nt_layout *l, nt_rect area, int gap, enum nt_dir d)
+bool aer_layout_swap_dir(aer_layout *l, aer_rect area, int gap, enum aer_dir d)
 {
     int i = neighbour(l, area, gap, d);
     if (i < 0) return false;
@@ -194,14 +194,14 @@ bool nt_layout_swap_dir(nt_layout *l, nt_rect area, int gap, enum nt_dir d)
     return true;
 }
 
-bool nt_layout_resize(nt_layout *l, enum nt_dir d, float delta)
+bool aer_layout_resize(aer_layout *l, enum aer_dir d, float delta)
 {
-    enum nt_split want = (d == NT_DIR_LEFT || d == NT_DIR_RIGHT) ? NT_SPLIT_H : NT_SPLIT_V;
+    enum aer_split want = (d == AER_DIR_LEFT || d == AER_DIR_RIGHT) ? AER_SPLIT_H : AER_SPLIT_V;
     /* Nearest ancestor split in the right orientation; moving its divider in direction d. */
     for (int16_t c = l->focus, p = l->n[c].parent; p >= 0; c = p, p = l->n[p].parent) {
-        nt_lnode *pn = &l->n[p];
+        aer_lnode *pn = &l->n[p];
         if (pn->split != want) continue;
-        float sign = (d == NT_DIR_RIGHT || d == NT_DIR_DOWN) ? 1.0f : -1.0f;
+        float sign = (d == AER_DIR_RIGHT || d == AER_DIR_DOWN) ? 1.0f : -1.0f;
         float r = pn->ratio + sign * delta;
         if (r < 0.05f) r = 0.05f;
         if (r > 0.95f) r = 0.95f;
@@ -214,16 +214,16 @@ bool nt_layout_resize(nt_layout *l, enum nt_dir d, float delta)
 }
 
 /* Panes along axis o: same-orientation splits add up, perpendicular splits take the max. */
-static int span(const nt_layout *l, int16_t i, uint8_t o)
+static int span(const aer_layout *l, int16_t i, uint8_t o)
 {
     if (is_leaf(l, i)) return 1;
     int a = span(l, l->n[i].a, o), b = span(l, l->n[i].b, o);
     return l->n[i].split == o ? a + b : (a > b ? a : b);
 }
 
-void nt_layout_balance(nt_layout *l)
+void aer_layout_balance(aer_layout *l)
 {
-    for (int i = 0; i < NT_LAYOUT_MAX_NODES; i++) {
+    for (int i = 0; i < AER_LAYOUT_MAX_NODES; i++) {
         if (!l->n[i].used || is_leaf(l, i)) continue;
         /* Weight by panes along this axis so 3 side-by-side panes get 1/3 each. */
         int a = span(l, l->n[i].a, l->n[i].split), b = span(l, l->n[i].b, l->n[i].split);
@@ -233,12 +233,12 @@ void nt_layout_balance(nt_layout *l)
 
 /* ---- text form ---- */
 
-static bool save_rec(const nt_layout *l, int16_t i, char *out, size_t cap, size_t *len)
+static bool save_rec(const aer_layout *l, int16_t i, char *out, size_t cap, size_t *len)
 {
-    const nt_lnode *nd = &l->n[i];
+    const aer_lnode *nd = &l->n[i];
     int w;
     if (is_leaf(l, i)) w = snprintf(out + *len, cap - *len, "p%u", (unsigned)nd->pane);
-    else w = snprintf(out + *len, cap - *len, "%c(%.3f,", nd->split == NT_SPLIT_H ? 'h' : 'v',
+    else w = snprintf(out + *len, cap - *len, "%c(%.3f,", nd->split == AER_SPLIT_H ? 'h' : 'v',
                       (double)nd->ratio);
     if (w < 0 || (size_t)w >= cap - *len) return false;
     *len += (size_t)w;
@@ -253,16 +253,16 @@ static bool save_rec(const nt_layout *l, int16_t i, char *out, size_t cap, size_
     return true;
 }
 
-size_t nt_layout_save(const nt_layout *l, char *out, size_t cap)
+size_t aer_layout_save(const aer_layout *l, char *out, size_t cap)
 {
     size_t len = 0;
     if (!cap || !save_rec(l, l->root, out, cap, &len)) return 0;
     return len;
 }
 
-static int16_t parse_rec(nt_layout *l, const char **s, int16_t parent, int depth)
+static int16_t parse_rec(aer_layout *l, const char **s, int16_t parent, int depth)
 {
-    if (depth > NT_LAYOUT_MAX_PANES) return -1;
+    if (depth > AER_LAYOUT_MAX_PANES) return -1;
     const char *p = *s;
     int16_t i = alloc_node(l);
     if (i < 0) return -1;
@@ -276,7 +276,7 @@ static int16_t parse_rec(nt_layout *l, const char **s, int16_t parent, int depth
         return i;
     }
     if ((*p != 'h' && *p != 'v') || p[1] != '(') return -1;
-    l->n[i].split = *p == 'h' ? NT_SPLIT_H : NT_SPLIT_V;
+    l->n[i].split = *p == 'h' ? AER_SPLIT_H : AER_SPLIT_V;
     char *end;
     float r = strtof(p + 2, &end);
     if (end == p + 2 || *end != ',' || !(r >= 0.05f && r <= 0.95f)) return -1;
@@ -293,16 +293,16 @@ static int16_t parse_rec(nt_layout *l, const char **s, int16_t parent, int depth
     return i;
 }
 
-int nt_layout_load(nt_layout *l, const char *text)
+int aer_layout_load(aer_layout *l, const char *text)
 {
-    nt_layout t;
+    aer_layout t;
     memset(&t, 0, sizeof t);
     const char *s = text;
     int16_t root = parse_rec(&t, &s, -1, 0);
     if (root < 0 || *s) return -1;
     /* Pane ids must be unique. */
-    for (int i = 0; i < NT_LAYOUT_MAX_NODES; i++)
-        for (int j = i + 1; j < NT_LAYOUT_MAX_NODES; j++)
+    for (int i = 0; i < AER_LAYOUT_MAX_NODES; i++)
+        for (int j = i + 1; j < AER_LAYOUT_MAX_NODES; j++)
             if (t.n[i].used && t.n[j].used && is_leaf(&t, i) && is_leaf(&t, j) &&
                 t.n[i].pane == t.n[j].pane) return -1;
     t.root = root;

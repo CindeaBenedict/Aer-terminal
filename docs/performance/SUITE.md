@@ -25,7 +25,7 @@ Configuration: 120×40, 8 MiB scrollback budget, Release, 64 KiB feed chunks.
 - **Accept** a change only if, for at least one primary workload, it is Holm-significant and the
   CI lower bound exceeds 1.05 (minimum meaningful effect 5 %), and no workload is a significant
   regression (CI upper bound < 1). Otherwise revert and log it in EXPERIMENTS.md.
-- Machine state is recorded with every run (`tools/nt-env.sh`). The governor is `powersave` and
+- Machine state is recorded with every run (`tools/aer-env.sh`). The governor is `powersave` and
   cannot be changed without sudo; absolute numbers are therefore conservative and noisy, and
   only interleaved A/B ratios are used for decisions.
 

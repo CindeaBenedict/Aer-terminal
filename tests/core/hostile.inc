@@ -1,4 +1,4 @@
-/* Independent negative/regression tests for the nt_core untrusted-input paths (M1.4 QA review).
+/* Independent negative/regression tests for the aer_core untrusted-input paths (M1.4 QA review).
  * Included by test_core.c (shares CHECK, g_fail, internal.h). Everything here is prefixed h_.
  *
  * Entries marked "REGRESSION Kn" assert behaviour for defects found and fixed in M1.4; they document a
@@ -14,12 +14,12 @@ static int h_prints;
         }                                                                                   \
     } while (0)
 
-static void h_feed(nt_term *t, const char *s) { nt_term_feed(t, (const uint8_t *)s, strlen(s)); }
-static void h_feedn(nt_term *t, const void *s, size_t n) { nt_term_feed(t, (const uint8_t *)s, n); }
+static void h_feed(aer_term *t, const char *s) { aer_term_feed(t, (const uint8_t *)s, strlen(s)); }
+static void h_feedn(aer_term *t, const void *s, size_t n) { aer_term_feed(t, (const uint8_t *)s, n); }
 
-static nt_term *h_mk(uint16_t c, uint16_t r, size_t sb)
+static aer_term *h_mk(uint16_t c, uint16_t r, size_t sb)
 {
-    nt_term *t = nt_term_new(c, r, sb);
+    aer_term *t = aer_term_new(c, r, sb);
     if (!t) abort();
     return t;
 }
@@ -71,39 +71,39 @@ static bool h_is_bidi(uint32_t c)
 }
 
 /* Structural invariants that must hold after ANY input. */
-static void h_inv(nt_term *t, const char *ctx)
+static void h_inv(aer_term *t, const char *ctx)
 {
-    uint16_t cols = nt_term_cols(t), rows = nt_term_rows(t);
-    nt_cursor c = nt_term_get_cursor(t);
+    uint16_t cols = aer_term_cols(t), rows = aer_term_rows(t);
+    aer_cursor c = aer_term_get_cursor(t);
     HCHECK(c.x < cols && c.y < rows, ctx);
     HCHECK(!t->pending_wrap || t->cx == cols - 1, ctx);
     HCHECK(t->top <= t->bot && t->bot < rows, ctx);
-    HCHECK(t->resp_len <= NT_RESP_MAX && t->resp_head < NT_RESP_MAX, ctx);
-    HCHECK(strlen(t->title) <= NT_TITLE_MAX && h_utf8_ok(t->title), ctx);
+    HCHECK(t->resp_len <= AER_RESP_MAX && t->resp_head < AER_RESP_MAX, ctx);
+    HCHECK(strlen(t->title) <= AER_TITLE_MAX && h_utf8_ok(t->title), ctx);
     HCHECK(!h_title_has(t->title, h_is_control), ctx);
     for (int s = 0; s < 2; s++) {
         for (uint16_t y = 0; y < rows; y++) {
-            const nt_cell *r = t->grid[s].rows[y];
+            const aer_cell *r = t->grid[s].rows[y];
             for (uint16_t x = 0; x < cols; x++) {
-                const nt_cell *k = &r[x];
-                if (k->flags & NT_CELL_WIDE) {
-                    HCHECK(x + 1 < cols && (r[x + 1].flags & NT_CELL_WIDE_SPACER), ctx);
+                const aer_cell *k = &r[x];
+                if (k->flags & AER_CELL_WIDE) {
+                    HCHECK(x + 1 < cols && (r[x + 1].flags & AER_CELL_WIDE_SPACER), ctx);
                 }
-                if (k->flags & NT_CELL_WIDE_SPACER) {
-                    HCHECK(x > 0 && (r[x - 1].flags & NT_CELL_WIDE) && k->cp == 0, ctx);
+                if (k->flags & AER_CELL_WIDE_SPACER) {
+                    HCHECK(x > 0 && (r[x - 1].flags & AER_CELL_WIDE) && k->cp == 0, ctx);
                 }
                 HCHECK(k->cp < 0x110000 && !(k->cp >= 0xd800 && k->cp <= 0xdfff), ctx);
-                HCHECK(NT_CELL_MARK_ID(k) <= t->marks.n, ctx);
+                HCHECK(AER_CELL_MARK_ID(k) <= t->marks.n, ctx);
             }
         }
     }
-    size_t hl = nt_term_history_lines(t);
+    size_t hl = aer_term_history_lines(t);
     for (size_t i = 0; i < hl; i += 1 + hl / 8) {
         uint16_t len;
-        const nt_cell *r = nt_term_history_row(t, i, &len);
+        const aer_cell *r = aer_term_history_row(t, i, &len);
         HCHECK(r || len == 0, ctx);
     }
-    HCHECK(nt_term_history_row(t, hl, NULL) == NULL, ctx);
+    HCHECK(aer_term_history_row(t, hl, NULL) == NULL, ctx);
 }
 
 /* ---- state digest for differential (split-equivalence) checks ---- */
@@ -113,13 +113,13 @@ static uint64_t h_fnv(uint64_t h, const void *p, size_t n)
     for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
     return h;
 }
-static uint64_t h_digest(nt_term *t)
+static uint64_t h_digest(aer_term *t)
 {
     uint64_t h = 1469598103934665603ull;
-    uint16_t cols = nt_term_cols(t), rows = nt_term_rows(t);
+    uint16_t cols = aer_term_cols(t), rows = aer_term_rows(t);
     for (int s = 0; s < 2; s++)
-        for (uint16_t y = 0; y < rows; y++) h = h_fnv(h, t->grid[s].rows[y], (size_t)cols * sizeof(nt_cell));
-    nt_cursor c = nt_term_get_cursor(t);
+        for (uint16_t y = 0; y < rows; y++) h = h_fnv(h, t->grid[s].rows[y], (size_t)cols * sizeof(aer_cell));
+    aer_cursor c = aer_term_get_cursor(t);
     h = h_fnv(h, &c, sizeof c);
     h = h_fnv(h, &t->pending_wrap, sizeof t->pending_wrap);
     h = h_fnv(h, &t->top, sizeof t->top);
@@ -132,14 +132,14 @@ static uint64_t h_digest(nt_term *t)
     h = h_fnv(h, &t->title_changed, 1);
     h = h_fnv(h, &t->bell, sizeof t->bell);
     h = h_fnv(h, &t->unsup.count, sizeof t->unsup.count);
-    uint8_t rb[NT_RESP_MAX];
-    size_t rn = nt_term_take_response(t, rb, sizeof rb);
+    uint8_t rb[AER_RESP_MAX];
+    size_t rn = aer_term_take_response(t, rb, sizeof rb);
     h = h_fnv(h, rb, rn);
-    size_t hl = nt_term_history_lines(t);
+    size_t hl = aer_term_history_lines(t);
     h = h_fnv(h, &hl, sizeof hl);
     for (size_t i = 0; i < hl; i++) {
         uint16_t len;
-        const nt_cell *r = nt_term_history_row(t, i, &len);
+        const aer_cell *r = aer_term_history_row(t, i, &len);
         h = h_fnv(h, &len, sizeof len);
         if (len) h = h_fnv(h, r, (size_t)len * sizeof *r);
     }
@@ -206,7 +206,7 @@ static void h_test_csi_sweep(void)
             for (size_t m = 0; m < 5; m++)
                 for (size_t in = 0; in < 4; in++)
                     for (size_t pi = 0; pi < sizeof params / sizeof *params; pi++) {
-                        nt_term *t = h_mk(geo[g][0], geo[g][1], 4096);
+                        aer_term *t = h_mk(geo[g][0], geo[g][1], 4096);
                         h_feed(t, setup);
                         snprintf(seq, sizeof seq, "\x1b[%s%s%s%c", markers[m], params[pi], inters[in], f);
                         h_feed(t, seq);
@@ -214,48 +214,48 @@ static void h_test_csi_sweep(void)
                         char ctx[300];
                         snprintf(ctx, sizeof ctx, "geo %zu seq %s final %c", g, seq + 2, f);
                         h_inv(t, ctx);
-                        nt_term_free(t);
+                        aer_term_free(t);
                     }
 }
 
 static void h_test_param_bounds(void)
 {
-    nt_term *t = h_mk(20, 10, 1 << 16);
+    aer_term *t = h_mk(20, 10, 1 << 16);
     /* values saturate; cursor clamps to the grid */
     h_feed(t, "\x1b[99999999999999999999;99999999999999999999H");
-    CHECK(nt_term_get_cursor(t).x == 19 && nt_term_get_cursor(t).y == 9);
+    CHECK(aer_term_get_cursor(t).x == 19 && aer_term_get_cursor(t).y == 9);
     h_feed(t, "\x1b[65535A");
-    CHECK(nt_term_get_cursor(t).y == 0);
+    CHECK(aer_term_get_cursor(t).y == 0);
     h_feed(t, "\x1b[65535B");
-    CHECK(nt_term_get_cursor(t).y == 9);
+    CHECK(aer_term_get_cursor(t).y == 9);
     h_feed(t, "\x1b[65535D");
-    CHECK(nt_term_get_cursor(t).x == 0);
+    CHECK(aer_term_get_cursor(t).x == 0);
     h_feed(t, "\x1b[65535C");
-    CHECK(nt_term_get_cursor(t).x == 19);
+    CHECK(aer_term_get_cursor(t).x == 19);
     h_feed(t, "\x1b[3;4H\x1b[99999E");
-    CHECK(nt_term_get_cursor(t).x == 0 && nt_term_get_cursor(t).y == 9);
+    CHECK(aer_term_get_cursor(t).x == 0 && aer_term_get_cursor(t).y == 9);
     h_feed(t, "\x1b[99999F");
-    CHECK(nt_term_get_cursor(t).x == 0 && nt_term_get_cursor(t).y == 0);
+    CHECK(aer_term_get_cursor(t).x == 0 && aer_term_get_cursor(t).y == 0);
     h_feed(t, "\x1b[99999G");
-    CHECK(nt_term_get_cursor(t).x == 19);
+    CHECK(aer_term_get_cursor(t).x == 19);
     h_feed(t, "\x1b[99999d");
-    CHECK(nt_term_get_cursor(t).y == 9);
+    CHECK(aer_term_get_cursor(t).y == 9);
     h_feed(t, "\x1b[65535I");
-    CHECK(nt_term_get_cursor(t).x == 19);
+    CHECK(aer_term_get_cursor(t).x == 19);
     h_feed(t, "\x1b[65535Z");
-    CHECK(nt_term_get_cursor(t).x == 0);
+    CHECK(aer_term_get_cursor(t).x == 0);
     h_feed(t, "\x1b[65535@\x1b[65535P\x1b[65535X\x1b[65535L\x1b[65535M\x1b[65535S\x1b[65535T");
     h_inv(t, "huge counts");
 
     /* exactly 32 parameters execute; 33 make the whole sequence ignored (and are noted) */
-    nt_term *u = h_mk(20, 10, 0);
+    aer_term *u = h_mk(20, 10, 0);
     h_feed(u, "\x1b[5;5H\x1b[2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;2;3H");
-    CHECK(nt_term_unsupported(u)->count == 0);
-    CHECK(nt_term_get_cursor(u).x == 1 && nt_term_get_cursor(u).y == 1); /* 32 params: executed */
-    uint64_t before = nt_term_unsupported(u)->count;
+    CHECK(aer_term_unsupported(u)->count == 0);
+    CHECK(aer_term_get_cursor(u).x == 1 && aer_term_get_cursor(u).y == 1); /* 32 params: executed */
+    uint64_t before = aer_term_unsupported(u)->count;
     h_feed(u, "\x1b[5;5H\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18;19;20;21;22;23;24;25;26;27;28;29;30;31;32;33H");
-    CHECK(nt_term_unsupported(u)->count == before + 1);
-    CHECK(nt_term_get_cursor(u).x == 4 && nt_term_get_cursor(u).y == 4); /* H not executed */
+    CHECK(aer_term_unsupported(u)->count == before + 1);
+    CHECK(aer_term_get_cursor(u).x == 4 && aer_term_get_cursor(u).y == 4); /* H not executed */
     h_feed(u, "ok");
     CHECK(cp(u, 4, 4) == 'o' && cp(u, 5, 4) == 'k');
     /* 100k parameters: bounded memory, parser recovers, the final byte is not executed */
@@ -266,13 +266,13 @@ static void h_test_param_bounds(void)
     h_feed(u, "\x1b[1;1H\x1b[ !\"#H" "Q");
     CHECK(cp(u, 0, 0) == 'Q');
     h_inv(u, "param overflow");
-    nt_term_free(u);
-    nt_term_free(t);
+    aer_term_free(u);
+    aer_term_free(t);
 }
 
 static void h_test_interruptions(void)
 {
-    nt_term *t = h_mk(30, 4, 0);
+    aer_term *t = h_mk(30, 4, 0);
     bool ch;
     /* CAN / SUB abort a CSI: the final byte is then plain text, not a command */
     h_feed(t, "\x1b[3\x18" "1mA");
@@ -284,11 +284,11 @@ static void h_test_interruptions(void)
     CHECK(cp(t, 4, 2) == 'x');
     /* CAN/SUB aborting an OSC: title must not change */
     h_feed(t, "\x1b]0;first\x07");
-    CHECK(strcmp(nt_term_title(t, &ch), "first") == 0 && ch);
+    CHECK(strcmp(aer_term_title(t, &ch), "first") == 0 && ch);
     h_feed(t, "\x1b]0;evil\x18zz");
-    CHECK(strcmp(nt_term_title(t, &ch), "first") == 0 && !ch);
+    CHECK(strcmp(aer_term_title(t, &ch), "first") == 0 && !ch);
     h_feed(t, "\x1b]0;evil\x1a zz");
-    CHECK(strcmp(nt_term_title(t, &ch), "first") == 0 && !ch);
+    CHECK(strcmp(aer_term_title(t, &ch), "first") == 0 && !ch);
     /* DCS/APC/PM/SOS: consumed and discarded, BEL/C0 do not terminate, CAN and ST do */
     h_feed(t, "\x1b[1;1H\x1b[2J");
     h_feed(t, "\x1bPq#0;2;0;0;0\x07\x0a\x0d" "abc\x1b\\" "D");
@@ -310,93 +310,93 @@ static void h_test_interruptions(void)
     h_feed(t, "\x1b[2J\x1b[1;1H\xc2\x9b" "31mX"); /* U+009B in UTF-8 */
     CHECK(cp(t, 0, 0) == '3' && cp(t, 1, 0) == '1' && cp(t, 2, 0) == 'm' && at(t, 3, 0)->fg == 0);
     h_feed(t, "\x1b[2J\x1b[1;1H\x9d" "0;pwn\x9c");
-    CHECK(strcmp(nt_term_title(t, &ch), "first") == 0);
+    CHECK(strcmp(aer_term_title(t, &ch), "first") == 0);
     /* ESC inside an OSC ends it; the following sequence runs normally */
     h_feed(t, "\x1b]0;ab\x1b[4;5Hq");
     CHECK(cp(t, 4, 3) == 'q');
     h_inv(t, "interruptions");
-    nt_term_free(t);
+    aer_term_free(t);
 }
 
 static void h_test_osc_bounds_and_title(void)
 {
-    nt_term *t = h_mk(20, 3, 0);
+    aer_term *t = h_mk(20, 3, 0);
     bool ch;
     static uint8_t big[8200];
-    /* exactly NT_OSC_MAX bytes of OSC body is accepted (and truncated to the title limit) */
+    /* exactly AER_OSC_MAX bytes of OSC body is accepted (and truncated to the title limit) */
     memcpy(big, "\x1b]0;", 4);
-    memset(big + 4, 'a', NT_OSC_MAX - 2);
-    big[4 + NT_OSC_MAX - 2] = 7;
-    h_feedn(t, big, 5 + NT_OSC_MAX - 2);
-    CHECK(strlen(nt_term_title(t, &ch)) == NT_TITLE_MAX && ch);
+    memset(big + 4, 'a', AER_OSC_MAX - 2);
+    big[4 + AER_OSC_MAX - 2] = 7;
+    h_feedn(t, big, 5 + AER_OSC_MAX - 2);
+    CHECK(strlen(aer_term_title(t, &ch)) == AER_TITLE_MAX && ch);
     /* one byte more: ignored, noted as unsupported, title unchanged */
-    uint64_t u0 = nt_term_unsupported(t)->count;
-    memset(big + 4, 'b', NT_OSC_MAX - 1);
-    big[4 + NT_OSC_MAX - 1] = 7;
-    h_feedn(t, big, 5 + NT_OSC_MAX - 1);
-    CHECK(nt_term_title(t, &ch)[0] == 'a' && !ch);
-    CHECK(nt_term_unsupported(t)->count == u0 + 1);
+    uint64_t u0 = aer_term_unsupported(t)->count;
+    memset(big + 4, 'b', AER_OSC_MAX - 1);
+    big[4 + AER_OSC_MAX - 1] = 7;
+    h_feedn(t, big, 5 + AER_OSC_MAX - 1);
+    CHECK(aer_term_title(t, &ch)[0] == 'a' && !ch);
+    CHECK(aer_term_unsupported(t)->count == u0 + 1);
     /* huge OSC (1 MiB), then a normal OSC works again (overflow flag reset) */
     h_feed(t, "\x1b]0;");
     for (int i = 0; i < 1024 * 16; i++) h_feedn(t, big, 64);
     h_feed(t, "\x07\x1b]2;after\x07");
-    CHECK(strcmp(nt_term_title(t, &ch), "after") == 0 && ch);
+    CHECK(strcmp(aer_term_title(t, &ch), "after") == 0 && ch);
     /* multi-byte content truncated on a code point boundary */
     h_feed(t, "\x1b]0;");
-    for (int i = 0; i < 1300; i++) h_feed(t, "\xe2\x82\xac"); /* euro, 3 bytes; 3900 < NT_OSC_MAX */
+    for (int i = 0; i < 1300; i++) h_feed(t, "\xe2\x82\xac"); /* euro, 3 bytes; 3900 < AER_OSC_MAX */
     h_feed(t, "\x07");
-    const char *ti = nt_term_title(t, &ch);
-    CHECK(strlen(ti) <= NT_TITLE_MAX && strlen(ti) % 3 == 0 && h_utf8_ok(ti));
+    const char *ti = aer_term_title(t, &ch);
+    CHECK(strlen(ti) <= AER_TITLE_MAX && strlen(ti) % 3 == 0 && h_utf8_ok(ti));
     /* control bytes, C1, bidi overrides, BOM, invalid UTF-8 */
     h_feed(t, "\x1b]0;a\xc2\x85" "b\xe2\x80\xae" "c\xe2\x81\xa6" "d\xef\xbb\xbf" "e\x7f" "f\xc0\xaf" "g\xed\xa0\x80"
               "h\xf4\x90\x80\x80" "i\xff" "j\x07");
-    ti = nt_term_title(t, &ch);
+    ti = aer_term_title(t, &ch);
     CHECK(h_utf8_ok(ti) && !h_title_has(ti, h_is_control));
     CHECK(strchr(ti, 'a') && strchr(ti, 'j'));
     CHECK(strstr(ti, "\xe2\x80\xae") == NULL && strstr(ti, "\xe2\x81\xa6") == NULL);
     h_feed(t, "\x1b]0;x\x01\x02\x03y\x1b\\");
-    CHECK(strcmp(nt_term_title(t, &ch), "xy") == 0);
+    CHECK(strcmp(aer_term_title(t, &ch), "xy") == 0);
     /* title query is never answered; icon-name OSC is ignored */
     h_feed(t, "\x1b[21t\x1b[20t\x1b[22;0t\x1b[23;0t");
     uint8_t r[64];
-    CHECK(nt_term_take_response(t, r, sizeof r) == 0);
+    CHECK(aer_term_take_response(t, r, sizeof r) == 0);
     h_feed(t, "\x1b]1;icon\x07");
-    CHECK(strcmp(nt_term_title(t, &ch), "xy") == 0);
+    CHECK(strcmp(aer_term_title(t, &ch), "xy") == 0);
     h_feed(t, "\x1b]0;\x07"); /* empty title clears */
-    CHECK(nt_term_title(t, &ch)[0] == 0 && ch);
+    CHECK(aer_term_title(t, &ch)[0] == 0 && ch);
     h_feed(t, "\x1b]0;same\x07");
-    nt_term_title(t, &ch);
+    aer_term_title(t, &ch);
     h_feed(t, "\x1b]0;same\x07");
-    nt_term_title(t, &ch);
+    aer_term_title(t, &ch);
     CHECK(!ch);
     /* malformed Ps: noted as unsupported, title untouched */
-    uint64_t u1 = nt_term_unsupported(t)->count;
+    uint64_t u1 = aer_term_unsupported(t)->count;
     h_feed(t, "\x1b];x\x07\x1b]abc\x07\x1b]0\x07\x1b]99999999999;x\x07\x1b]\x07");
-    CHECK(nt_term_unsupported(t)->count == u1 + 5);
-    CHECK(strcmp(nt_term_title(t, &ch), "same") == 0);
+    CHECK(aer_term_unsupported(t)->count == u1 + 5);
+    CHECK(strcmp(aer_term_title(t, &ch), "same") == 0);
     /* OSC 52 (clipboard), colour queries, 7/8/9/777/133: never answered, never applied */
     h_feed(t, "\x1b]52;c;?\x07\x1b]52;c;ZXZpbA==\x07\x1b]4;1;?\x07\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07"
               "\x1b]7;file:///etc\x07\x1b]8;;http://x\x07\x1b]9;n\x07\x1b]777;notify;a;b\x07\x1b]133;A\x07\x1b]50;?\x07");
-    CHECK(nt_term_take_response(t, r, sizeof r) == 0);
-    CHECK(strcmp(nt_term_title(t, &ch), "same") == 0);
+    CHECK(aer_term_take_response(t, r, sizeof r) == 0);
+    CHECK(strcmp(aer_term_title(t, &ch), "same") == 0);
     h_inv(t, "osc");
-    nt_term_free(t);
+    aer_term_free(t);
 }
 
 /* REGRESSION K1 (fixed in M1.4; was low): U+061C ARABIC LETTER MARK is a bidirectional control but is not in
  * title_forbidden() (src/core/dispatch.c). All other bidi controls are stripped. */
 static void h_test_title_bidi_k2(void)
 {
-    nt_term *t = h_mk(20, 3, 0);
+    aer_term *t = h_mk(20, 3, 0);
     bool ch;
     h_feed(t, "\x1b]0;a\xd8\x9c" "b\x07");
-    CHECK(!h_title_has(nt_term_title(t, &ch), h_is_bidi)); /* regression K1 (fixed M1.4) */
-    nt_term_free(t);
+    CHECK(!h_title_has(aer_term_title(t, &ch), h_is_bidi)); /* regression K1 (fixed M1.4) */
+    aer_term_free(t);
 }
 
 static void h_test_scroll_region_edges(void)
 {
-    nt_term *t = h_mk(6, 6, 1 << 16);
+    aer_term *t = h_mk(6, 6, 1 << 16);
     for (int y = 0; y < 6; y++) {
         char b[16];
         snprintf(b, sizeof b, "\x1b[%d;1H%c%c", (y + 1) % 10, 'a' + (y % 26), 'a' + (y % 26));
@@ -410,7 +410,7 @@ static void h_test_scroll_region_edges(void)
     h_feed(t, "\x1b[0;0r"); /* defaults: full screen */
     CHECK(t->top == 0 && t->bot == 5);
     h_feed(t, "\x1b[2;4r"); /* rows 2..4 (0-based 1..3); cursor homes */
-    CHECK(t->top == 1 && t->bot == 3 && nt_term_get_cursor(t).x == 0 && nt_term_get_cursor(t).y == 0);
+    CHECK(t->top == 1 && t->bot == 3 && aer_term_get_cursor(t).x == 0 && aer_term_get_cursor(t).y == 0);
     /* IL/DL with cursor outside the region do nothing; rows outside never change */
     h_feed(t, "\x1b[1;1H\x1b[5L\x1b[5M\x1b[6;1H\x1b[5L\x1b[5M");
     CHECK(ROW_IS(t, 1, "bb    ") && ROW_IS(t, 2, "cc    ") && ROW_IS(t, 3, "dd    "));
@@ -423,45 +423,45 @@ static void h_test_scroll_region_edges(void)
     h_feed(t, "\x1b[2;1Hq\x1b[4;1H\n");
     CHECK(ROW_IS(t, 1, "      ") && ROW_IS(t, 0, "aa    ") && ROW_IS(t, 4, "ee    "));
     h_feed(t, "\x1b[5;1H\n\n\n\n");
-    CHECK(nt_term_get_cursor(t).y == 5 && ROW_IS(t, 5, "ff    "));
+    CHECK(aer_term_get_cursor(t).y == 5 && ROW_IS(t, 5, "ff    "));
     /* RI at the top margin scrolls down inside the region; above the margin it moves up */
     h_feed(t, "\x1b[2;1H\x1bM");
-    CHECK(nt_term_get_cursor(t).y == 1);
+    CHECK(aer_term_get_cursor(t).y == 1);
     h_feed(t, "\x1b[1;1H\x1bM\x1bM");
-    CHECK(nt_term_get_cursor(t).y == 0);
+    CHECK(aer_term_get_cursor(t).y == 0);
     /* origin mode: CUP is relative to the region and clamped to it; DSR relative */
     h_feed(t, "\x1b[?6h\x1b[99;99H");
-    CHECK(nt_term_get_cursor(t).y == 3);
+    CHECK(aer_term_get_cursor(t).y == 3);
     h_feed(t, "\x1b[1;1H");
-    CHECK(nt_term_get_cursor(t).y == 1);
+    CHECK(aer_term_get_cursor(t).y == 1);
     h_feed(t, "\x1b[6n");
     char r[32];
     resp(t, r, sizeof r);
     CHECK(strcmp(r, "\x1b[1;1R") == 0);
     h_feed(t, "\x1b[99A");
-    CHECK(nt_term_get_cursor(t).y == 1); /* CUU stops at the top margin */
+    CHECK(aer_term_get_cursor(t).y == 1); /* CUU stops at the top margin */
     h_feed(t, "\x1b[99B");
-    CHECK(nt_term_get_cursor(t).y == 3);
+    CHECK(aer_term_get_cursor(t).y == 3);
     h_feed(t, "\x1b[?6l");
     h_inv(t, "scroll region");
     /* region starting at row 0 but not full height: scrolling out of it must not break history */
     h_feed(t, "\x1b[1;3r\x1b[1;1H" "1\n2\n3\n4\n5\n\x1b[65535S");
     h_inv(t, "partial region history");
-    nt_term_free(t);
+    aer_term_free(t);
 
     /* 1-row terminal: every region request is invalid; scrolling works */
-    nt_term *o = h_mk(5, 1, 4096);
+    aer_term *o = h_mk(5, 1, 4096);
     h_feed(o, "\x1b[1;1r\x1b[1;2r\x1b[0;1r");
     CHECK(o->top == 0 && o->bot == 0);
     h_feed(o, "abc\n\x1b" "Mxyz\x1b[3L\x1b[3M\x1b[9S\x1b[9T");
     h_inv(o, "1 row");
-    nt_term_free(o);
+    aer_term_free(o);
 }
 
 static void h_test_wide_edges(void)
 {
     /* 1-column terminal: a wide character never fits and is dropped; narrow ones still print */
-    nt_term *t = h_mk(1, 3, 4096);
+    aer_term *t = h_mk(1, 3, 4096);
     h_feed(t, "\xe6\x97\xa5" "a\xe6\x97\xa5" "b\xe2\x82\xac");
     h_inv(t, "1col");
     CHECK(cp(t, 0, 0) == 'a' || cp(t, 0, 1) == 'b' || cp(t, 0, 2) != 0);
@@ -469,19 +469,19 @@ static void h_test_wide_edges(void)
     h_inv(t, "1col nowrap/insert");
     h_feed(t, "e\xcc\x81\xcc\x82\xcc\x83\xcc\x84z");
     h_inv(t, "1col marks");
-    nt_term_free(t);
+    aer_term_free(t);
 
     /* 2 columns: wide at last column wraps (autowrap) or is dropped (no autowrap) */
-    nt_term *u = h_mk(2, 3, 4096);
+    aer_term *u = h_mk(2, 3, 4096);
     h_feed(u, "a\xe6\x97\xa5");
-    CHECK(cp(u, 0, 0) == 'a' && cp(u, 1, 0) == 0 && cp(u, 0, 1) == 0x65e5 && (at(u, 1, 1)->flags & NT_CELL_WIDE_SPACER));
+    CHECK(cp(u, 0, 0) == 'a' && cp(u, 1, 0) == 0 && cp(u, 0, 1) == 0x65e5 && (at(u, 1, 1)->flags & AER_CELL_WIDE_SPACER));
     h_inv(u, "2col wrap");
-    nt_term_free(u);
+    aer_term_free(u);
     u = h_mk(2, 3, 4096);
     h_feed(u, "\x1b[?7la\xe6\x97\xa5" "b");
     CHECK(cp(u, 0, 0) == 'a' && cp(u, 1, 0) == 'b');
     h_inv(u, "2col nowrap");
-    nt_term_free(u);
+    aer_term_free(u);
 
     /* overwriting either half of a wide cell blanks its partner */
     u = h_mk(6, 2, 4096);
@@ -490,14 +490,14 @@ static void h_test_wide_edges(void)
     h_inv(u, "overwrite spacer");
     h_feed(u, "\x1b[1;3Hy");
     h_inv(u, "overwrite lead");
-    CHECK(cp(u, 2, 0) == 'y' && (at(u, 3, 0)->flags & NT_CELL_WIDE_SPACER) == 0);
-    nt_term_free(u);
+    CHECK(cp(u, 2, 0) == 'y' && (at(u, 3, 0)->flags & AER_CELL_WIDE_SPACER) == 0);
+    aer_term_free(u);
     /* ICH/DCH/ECH/EL/ED slicing through a wide pair at every column */
     static const char *const ops[] = {"\x1b[@", "\x1b[3@", "\x1b[P", "\x1b[3P", "\x1b[X", "\x1b[2X", "\x1b[K",
                                       "\x1b[1K", "\x1b[1J", "\x1b[0J", "\x1b[9@", "\x1b[9P"};
     for (int col = 1; col <= 6; col++)
         for (size_t o = 0; o < sizeof ops / sizeof *ops; o++) {
-            nt_term *v = h_mk(6, 2, 0);
+            aer_term *v = h_mk(6, 2, 0);
             char b[64];
             h_feed(v, "\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5");
             snprintf(b, sizeof b, "\x1b[1;%dH%s", col, ops[o]);
@@ -505,73 +505,73 @@ static void h_test_wide_edges(void)
             char ctx[80];
             snprintf(ctx, sizeof ctx, "col %d op %zu", col, o);
             h_inv(v, ctx);
-            nt_term_free(v);
+            aer_term_free(v);
         }
     /* insert mode filling a row with wide chars */
     u = h_mk(5, 2, 0);
     h_feed(u, "\x1b[4h\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5" "a\x1b[1;1H\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5");
     h_inv(u, "insert wide");
-    nt_term_free(u);
+    aer_term_free(u);
 }
 
 static void h_test_alt_screen_resize(void)
 {
-    nt_term *t = h_mk(10, 6, 1 << 16);
+    aer_term *t = h_mk(10, 6, 1 << 16);
     h_feed(t, "primary\r\n\xe6\x97\xa5\xe6\x97\xa5 line2\x1b[5;5H");
     h_feed(t, "\x1b[?1049h\x1b[2J\x1b[3;3HALT\xe6\x97\xa5");
     static const uint16_t sizes[][2] = {{3, 2}, {1, 1}, {40, 20}, {10, 6}, {2, 9}, {9, 2}, {4096, 1}, {1, 4096}, {7, 7}};
     for (size_t i = 0; i < sizeof sizes / sizeof *sizes; i++) {
-        CHECK(nt_term_resize(t, sizes[i][0], sizes[i][1]) == 0);
+        CHECK(aer_term_resize(t, sizes[i][0], sizes[i][1]) == 0);
         char ctx[64];
         snprintf(ctx, sizeof ctx, "alt resize %zu", i);
         h_inv(t, ctx);
         h_feed(t, "\xe6\x97\xa5\n\x1b[4L\x1b[2M\x1b[9;9Hq\n");
         h_inv(t, ctx);
     }
-    CHECK(nt_term_modes(t) & NT_MODE_ALT_SCREEN);
+    CHECK(aer_term_modes(t) & AER_MODE_ALT_SCREEN);
     h_feed(t, "\x1b[?1049l");
     h_inv(t, "leave alt after resize");
-    CHECK(!(nt_term_modes(t) & NT_MODE_ALT_SCREEN));
+    CHECK(!(aer_term_modes(t) & AER_MODE_ALT_SCREEN));
     /* 47 / 1047 without a saved cursor, and 1049 off while on primary */
     h_feed(t, "\x1b[?47h\x1b[?47h\x1b[?47l\x1b[?1047h\x1b[?1047l\x1b[?1049l\x1b[?1049l\x1b[?1049h\x1b[?1049h");
-    nt_term_resize(t, 3, 3);
+    aer_term_resize(t, 3, 3);
     h_inv(t, "mode churn");
     /* invalid resizes leave the terminal bit-identical and return -1 */
     uint64_t d0 = h_digest(t);
-    CHECK(nt_term_resize(t, 0, 5) == -1 && nt_term_resize(t, 5, 0) == -1 && nt_term_resize(t, 0, 0) == -1);
-    CHECK(nt_term_resize(t, NT_TERM_MAX_DIM + 1, 5) == -1 && nt_term_resize(t, 5, NT_TERM_MAX_DIM + 1) == -1);
-    CHECK(nt_term_resize(t, 65535, 65535) == -1);
+    CHECK(aer_term_resize(t, 0, 5) == -1 && aer_term_resize(t, 5, 0) == -1 && aer_term_resize(t, 0, 0) == -1);
+    CHECK(aer_term_resize(t, AER_TERM_MAX_DIM + 1, 5) == -1 && aer_term_resize(t, 5, AER_TERM_MAX_DIM + 1) == -1);
+    CHECK(aer_term_resize(t, 65535, 65535) == -1);
     CHECK(h_digest(t) == d0);
-    CHECK(nt_term_new(0, 1, 0) == NULL && nt_term_new(1, 0, 0) == NULL && nt_term_new(4097, 1, 0) == NULL &&
-          nt_term_new(1, 4097, 0) == NULL);
-    nt_term_free(NULL); /* must be a no-op */
-    nt_term_feed(NULL, (const uint8_t *)"x", 1);
-    nt_term_free(t);
+    CHECK(aer_term_new(0, 1, 0) == NULL && aer_term_new(1, 0, 0) == NULL && aer_term_new(4097, 1, 0) == NULL &&
+          aer_term_new(1, 4097, 0) == NULL);
+    aer_term_free(NULL); /* must be a no-op */
+    aer_term_feed(NULL, (const uint8_t *)"x", 1);
+    aer_term_free(t);
 
     /* resize while a wrap is pending, shrinking columns under wide cells */
     t = h_mk(8, 3, 1 << 16);
     h_feed(t, "12345678");
     CHECK(t->pending_wrap);
-    nt_term_resize(t, 4, 3);
+    aer_term_resize(t, 4, 3);
     h_inv(t, "pending wrap resize");
     h_feed(t, "\x1b[1;1H\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5\xe6\x97\xa5");
-    nt_term_resize(t, 5, 3);
-    nt_term_resize(t, 3, 3);
+    aer_term_resize(t, 5, 3);
+    aer_term_resize(t, 3, 3);
     h_inv(t, "shrink under wide");
-    nt_term_free(t);
+    aer_term_free(t);
 }
 
 static void h_test_scrollback_budgets(void)
 {
     static const size_t budgets[] = {0, 1, 15, 16, 17, 31, 32, 255, 256, 257, 4096, 65536};
     for (size_t b = 0; b < sizeof budgets / sizeof *budgets; b++) {
-        nt_term *t = h_mk(20, 4, budgets[b]);
+        aer_term *t = h_mk(20, 4, budgets[b]);
         for (int i = 0; i < 400; i++) {
             char l[64];
             snprintf(l, sizeof l, "line %d \xe6\x97\xa5 xxxxxxxxxxxxx\r\n", i);
             if (i % 50 == 0) h_feed(t, "\x1b[31m");
             h_feed(t, l);
-            if (i % 70 == 0) nt_term_resize(t, (uint16_t)(1 + i % 25), (uint16_t)(1 + i % 6));
+            if (i % 70 == 0) aer_term_resize(t, (uint16_t)(1 + i % 25), (uint16_t)(1 + i % 6));
         }
         char ctx[40];
         snprintf(ctx, sizeof ctx, "budget %zu", budgets[b]);
@@ -579,8 +579,8 @@ static void h_test_scrollback_budgets(void)
         /* history memory is bounded by the byte budget (exact accounting in sb.used) */
         CHECK(t->sb.used <= budgets[b]);
         h_feed(t, "\x1b[3J");
-        CHECK(nt_term_history_lines(t) == 0);
-        nt_term_free(t);
+        CHECK(aer_term_history_lines(t) == 0);
+        aer_term_free(t);
     }
 }
 
@@ -629,12 +629,12 @@ static bool h_reply_ok(const uint8_t *b, size_t n)
 
 static void h_test_responses(void)
 {
-    nt_term *t = h_mk(80, 24, 0);
-    uint8_t buf[NT_RESP_MAX + 64];
+    aer_term *t = h_mk(80, 24, 0);
+    uint8_t buf[AER_RESP_MAX + 64];
     /* attacker-controlled bytes in the stream never appear in a reply */
     h_feed(t, "\x1b]0;EVILTITLE\x07" "EVILTEXT\x1bP$qEVILDCS\x1b\\\x1b_EVILAPC\x1b\\\x1b[?EVIL$p");
     h_feed(t, "\x1b[c\x1b[>c\x1b[5n\x1b[6n\x1b[?1$p\x1b[4$p\x1b[?99999$p\x1b[99999$p\x1b[?2004$p\x1b[?1049$p");
-    size_t n = nt_term_take_response(t, buf, sizeof buf);
+    size_t n = aer_term_take_response(t, buf, sizeof buf);
     CHECK(n > 0 && h_reply_ok(buf, n));
     CHECK(memmem(buf, n, "EVIL", 4) == NULL);
     /* queries with no allowlisted reply are silent */
@@ -646,31 +646,31 @@ static void h_test_responses(void)
         "\x1b[?2026$q", "\x1b[?$q", "\x1b[8;24;80t", "\x1b[?25;1$y",
     };
     for (size_t i = 0; i < sizeof silent / sizeof *silent; i++) {
-        nt_term *s = h_mk(10, 5, 0);
+        aer_term *s = h_mk(10, 5, 0);
         h_feed(s, silent[i]);
-        size_t k = nt_term_take_response(s, buf, sizeof buf);
+        size_t k = aer_term_take_response(s, buf, sizeof buf);
         char ctx[40];
         snprintf(ctx, sizeof ctx, "silent[%zu]", i);
         HCHECK(k == 0, ctx);
-        nt_term_free(s);
+        aer_term_free(s);
     }
     /* flood without draining: the queue stays bounded and holds only whole, well-formed replies */
-    nt_term *f = h_mk(200, 100, 0);
+    aer_term *f = h_mk(200, 100, 0);
     for (int i = 0; i < 3000; i++) {
         char q[96];
         snprintf(q, sizeof q, "\x1b[%d;%dH\x1b[6n\x1b[c\x1b[?%d$p\x1b[5n\x1b[>c", 1 + i % 100, 1 + (i * 7) % 200, i);
         h_feed(f, q);
-        HCHECK(f->resp_len <= NT_RESP_MAX, "flood bound");
+        HCHECK(f->resp_len <= AER_RESP_MAX, "flood bound");
     }
     size_t total = 0, k;
     uint8_t all[1024];
-    while ((k = nt_term_take_response(f, buf, 7)) > 0) { /* odd drain size */
+    while ((k = aer_term_take_response(f, buf, 7)) > 0) { /* odd drain size */
         CHECK(total + k <= sizeof all);
         memcpy(all + total, buf, k);
         total += k;
     }
-    CHECK(total <= NT_RESP_MAX && total > 0 && h_reply_ok(all, total));
-    CHECK(f->resp_len == 0 && nt_term_take_response(f, buf, 0) == 0);
+    CHECK(total <= AER_RESP_MAX && total > 0 && h_reply_ok(all, total));
+    CHECK(f->resp_len == 0 && aer_term_take_response(f, buf, 0) == 0);
     /* ring wrap-around: fill and partial drains interleaved; the drained stream is never torn */
     static uint8_t got[16384];
     size_t got_l = 0;
@@ -680,26 +680,26 @@ static void h_test_responses(void)
         h_feed(f, q);
         if (i % 5 == 4) {
             uint8_t tmp[40];
-            size_t g = nt_term_take_response(f, tmp, 1 + (size_t)(i % 37));
+            size_t g = aer_term_take_response(f, tmp, 1 + (size_t)(i % 37));
             CHECK(got_l + g < sizeof got);
             memcpy(got + got_l, tmp, g);
             got_l += g;
         }
     }
-    while ((k = nt_term_take_response(f, buf, 11)) > 0) {
+    while ((k = aer_term_take_response(f, buf, 11)) > 0) {
         CHECK(got_l + k < sizeof got);
         memcpy(got + got_l, buf, k);
         got_l += k;
     }
     CHECK(h_reply_ok(got, got_l));
     /* CPR digits stay bounded at the maximum geometry */
-    nt_term *m = h_mk(NT_TERM_MAX_DIM, 2, 0);
+    aer_term *m = h_mk(AER_TERM_MAX_DIM, 2, 0);
     h_feed(m, "\x1b[99999;99999H\x1b[6n");
-    n = nt_term_take_response(m, buf, sizeof buf);
+    n = aer_term_take_response(m, buf, sizeof buf);
     CHECK(n == 9 && memcmp(buf, "\x1b[2;4096R", 9) == 0);
-    nt_term_free(m);
-    nt_term_free(f);
-    nt_term_free(t);
+    aer_term_free(m);
+    aer_term_free(f);
+    aer_term_free(t);
 }
 
 /* ---- differential: whole vs split vs byte-at-a-time over hostile generated streams ---- */
@@ -710,13 +710,13 @@ static void h_test_split_differential(void)
         h_rng_state = 0x9e3779b97f4a7c15ull * seed + 1;
         size_t n = h_gen(in, sizeof in, 40 + seed % 400);
         uint16_t cols = (uint16_t)(1 + seed % 17), rows = (uint16_t)(1 + (seed / 3) % 9);
-        nt_term *a = h_mk(cols, rows, 2048), *b = h_mk(cols, rows, 2048), *c = h_mk(cols, rows, 2048);
-        nt_term_feed(a, in, n);
-        for (size_t i = 0; i < n; i++) nt_term_feed(b, in + i, 1);
+        aer_term *a = h_mk(cols, rows, 2048), *b = h_mk(cols, rows, 2048), *c = h_mk(cols, rows, 2048);
+        aer_term_feed(a, in, n);
+        for (size_t i = 0; i < n; i++) aer_term_feed(b, in + i, 1);
         for (size_t i = 0; i < n;) {
             size_t k = 1 + h_rnd() % 9;
             if (k > n - i) k = n - i;
-            nt_term_feed(c, in + i, k);
+            aer_term_feed(c, in + i, k);
             i += k;
         }
         uint64_t da = h_digest(a), db = h_digest(b), dc = h_digest(c);
@@ -725,9 +725,9 @@ static void h_test_split_differential(void)
         HCHECK(da == db, ctx);
         HCHECK(da == dc, ctx);
         h_inv(a, ctx);
-        nt_term_free(a);
-        nt_term_free(b);
-        nt_term_free(c);
+        aer_term_free(a);
+        aer_term_free(b);
+        aer_term_free(c);
     }
 }
 
@@ -737,24 +737,24 @@ static void h_test_random_with_resize(void)
     static uint8_t in[512];
     h_rng_state = 0x1234567887654321ull;
     for (int round = 0; round < 40; round++) {
-        nt_term *t = h_mk((uint16_t)(1 + h_rnd() % 12), (uint16_t)(1 + h_rnd() % 8), (h_rnd() % 4) * 700);
+        aer_term *t = h_mk((uint16_t)(1 + h_rnd() % 12), (uint16_t)(1 + h_rnd() % 8), (h_rnd() % 4) * 700);
         for (int step = 0; step < 150; step++) {
             size_t n = h_gen(in, sizeof in, 1 + h_rnd() % 30);
-            nt_term_feed(t, in, n);
+            aer_term_feed(t, in, n);
             if (h_rnd() % 4 == 0) {
                 uint16_t c = (uint16_t)(1 + h_rnd() % 20), r = (uint16_t)(1 + h_rnd() % 12);
-                if (nt_term_resize(t, c, r) != 0) abort();
+                if (aer_term_resize(t, c, r) != 0) abort();
             }
             if (h_rnd() % 8 == 0) {
                 uint8_t tmp[32];
-                (void)nt_term_take_response(t, tmp, sizeof tmp);
-                nt_term_clear_damage(t);
+                (void)aer_term_take_response(t, tmp, sizeof tmp);
+                aer_term_clear_damage(t);
             }
             char ctx[48];
             snprintf(ctx, sizeof ctx, "round %d step %d", round, step);
             h_inv(t, ctx);
         }
-        nt_term_free(t);
+        aer_term_free(t);
     }
 }
 
@@ -764,12 +764,12 @@ static void h_test_random_with_resize(void)
  * "pending_wrap implies cx == cols-1": the next glyph wraps in the middle of the row. */
 static void h_test_restore_wrap_k2(void)
 {
-    nt_term *t = h_mk(8, 3, 0);
+    aer_term *t = h_mk(8, 3, 0);
     h_feed(t, "12345678\x1b" "7"); /* DECSC with a pending wrap at the last column */
-    nt_term_resize(t, 20, 3);
+    aer_term_resize(t, 20, 3);
     h_feed(t, "\x1b" "8");
     CHECK(!t->pending_wrap || t->cx == t->cols - 1); /* regression K2 (fixed M1.4) */
-    nt_term_free(t);
+    aer_term_free(t);
 }
 
 static void test_hostile(void)

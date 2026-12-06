@@ -1,4 +1,4 @@
-#include "nt/pty.h"
+#include "aer/pty.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -63,7 +63,7 @@ static void child_exec(const char *slave_name, const char *const *argv, const ch
     _exit(127);
 }
 
-int nt_pty_spawn(nt_pty *p, const char *const *argv, const char *cwd, const char *term,
+int aer_pty_spawn(aer_pty *p, const char *const *argv, const char *cwd, const char *term,
                  uint16_t cols, uint16_t rows)
 {
     memset(p, 0, sizeof *p);
@@ -71,7 +71,7 @@ int nt_pty_spawn(nt_pty *p, const char *const *argv, const char *cwd, const char
     p->pid = -1;
     if (!term) term = "xterm-256color";
 
-    p->wq = malloc(NT_PTY_WQ_CAP);
+    p->wq = malloc(AER_PTY_WQ_CAP);
     if (!p->wq) return -ENOMEM;
 
     int err;
@@ -107,7 +107,7 @@ fail:
     return err;
 }
 
-ssize_t nt_pty_read(nt_pty *p, uint8_t *buf, size_t cap)
+ssize_t aer_pty_read(aer_pty *p, uint8_t *buf, size_t cap)
 {
     if (p->master < 0) return -1;
     for (;;) {
@@ -120,10 +120,10 @@ ssize_t nt_pty_read(nt_pty *p, uint8_t *buf, size_t cap)
     }
 }
 
-size_t nt_pty_flush(nt_pty *p)
+size_t aer_pty_flush(aer_pty *p)
 {
     while (p->wq_len > 0 && p->master >= 0) {
-        size_t chunk = NT_PTY_WQ_CAP - p->wq_head;
+        size_t chunk = AER_PTY_WQ_CAP - p->wq_head;
         if (chunk > p->wq_len) chunk = p->wq_len;
         ssize_t n = write(p->master, p->wq + p->wq_head, chunk);
         if (n < 0) {
@@ -131,34 +131,34 @@ size_t nt_pty_flush(nt_pty *p)
             if (errno == EAGAIN || errno == EWOULDBLOCK) break;
             return (size_t)-1;
         }
-        p->wq_head = (p->wq_head + (size_t)n) % NT_PTY_WQ_CAP;
+        p->wq_head = (p->wq_head + (size_t)n) % AER_PTY_WQ_CAP;
         p->wq_len -= (size_t)n;
     }
     if (p->wq_len == 0) p->wq_head = 0;
     return p->wq_len;
 }
 
-int nt_pty_write(nt_pty *p, const uint8_t *buf, size_t len)
+int aer_pty_write(aer_pty *p, const uint8_t *buf, size_t len)
 {
-    if (p->master < 0 || len > NT_PTY_WQ_CAP - p->wq_len) return -1;
-    size_t tail = (p->wq_head + p->wq_len) % NT_PTY_WQ_CAP;
-    size_t first = NT_PTY_WQ_CAP - tail;
+    if (p->master < 0 || len > AER_PTY_WQ_CAP - p->wq_len) return -1;
+    size_t tail = (p->wq_head + p->wq_len) % AER_PTY_WQ_CAP;
+    size_t first = AER_PTY_WQ_CAP - tail;
     if (first > len) first = len;
     memcpy(p->wq + tail, buf, first);
     memcpy(p->wq, buf + first, len - first);
     p->wq_len += len;
-    nt_pty_flush(p);
+    aer_pty_flush(p);
     return 0;
 }
 
-int nt_pty_resize(nt_pty *p, uint16_t cols, uint16_t rows, uint16_t px_w, uint16_t px_h)
+int aer_pty_resize(aer_pty *p, uint16_t cols, uint16_t rows, uint16_t px_w, uint16_t px_h)
 {
     if (p->master < 0) return -1;
     struct winsize ws = { .ws_row = rows, .ws_col = cols, .ws_xpixel = px_w, .ws_ypixel = px_h };
     return ioctl(p->master, TIOCSWINSZ, &ws) < 0 ? -1 : 0;
 }
 
-int nt_pty_reap(nt_pty *p)
+int aer_pty_reap(aer_pty *p)
 {
     if (p->pid <= 0) return -1;
     int st;
@@ -171,7 +171,7 @@ int nt_pty_reap(nt_pty *p)
     return 1;
 }
 
-void nt_pty_close(nt_pty *p)
+void aer_pty_close(aer_pty *p)
 {
     if (p->pid > 0) kill(-p->pid, SIGHUP);
     if (p->master >= 0) close(p->master);

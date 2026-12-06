@@ -37,8 +37,8 @@ typedef struct wbuf {
     uint64_t frame;
 } wbuf;
 
-struct nt_win {
-    nt_win_handler h;
+struct aer_win {
+    aer_win_handler h;
     struct wl_display *dpy;
     struct wl_registry *reg;
     struct wl_compositor *comp;
@@ -65,14 +65,14 @@ struct nt_win {
     struct wl_callback *frame_cb;
     bool configured, ssd, translucent, read_prepared;
 
-    nt_win_state st;
+    aer_win_state st;
     int pending_w, pending_h;
     int int_scale;          /* integer buffer scale fallback */
     uint32_t frac120;       /* fractional scale * 120, 0 if unknown */
     int dev_w, dev_h;       /* buffer size in device pixels */
     wbuf buf[NBUF];
     wbuf *cur;
-    nt_canvas canvas;
+    aer_canvas canvas;
 
     /* keyboard */
     struct xkb_context *xkb;
@@ -85,7 +85,7 @@ struct nt_win {
     uint32_t repeat_key;
     uint32_t last_serial;   /* most recent input serial (move/resize/selection) */
     uint32_t enter_serial;
-    enum nt_ptr_shape shape;
+    enum aer_ptr_shape shape;
     double px, py;
     unsigned mods;
 
@@ -118,10 +118,10 @@ static void buf_free(wbuf *b)
     *b = (wbuf){ 0 };
 }
 
-static bool buf_alloc(nt_win *w, wbuf *b, int width, int height)
+static bool buf_alloc(aer_win *w, wbuf *b, int width, int height)
 {
     size_t stride = (size_t)width * 4, size = stride * (size_t)height;
-    int fd = memfd_create("nt-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int fd = memfd_create("aer-shm", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (fd < 0) return false;
     if (ftruncate(fd, (off_t)size) < 0) { close(fd); return false; }
     fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_SEAL);
@@ -141,7 +141,7 @@ static bool buf_alloc(nt_win *w, wbuf *b, int width, int height)
     return true;
 }
 
-static void update_device_size(nt_win *w)
+static void update_device_size(aer_win *w)
 {
     double s = w->frac120 ? w->frac120 / 120.0 : (double)w->int_scale;
     w->st.scale = s;
@@ -151,7 +151,7 @@ static void update_device_size(nt_win *w)
     if (w->dev_h < 1) w->dev_h = 1;
 }
 
-nt_canvas *nt_win_begin(nt_win *w, uint64_t *last_frame)
+aer_canvas *aer_win_begin(aer_win *w, uint64_t *last_frame)
 {
     wbuf *pick = NULL;
     for (int i = 0; i < NBUF; i++) {
@@ -164,11 +164,11 @@ nt_canvas *nt_win_begin(nt_win *w, uint64_t *last_frame)
     if (!pick->b && !buf_alloc(w, pick, w->dev_w, w->dev_h)) return NULL;
     w->cur = pick;
     *last_frame = pick->frame;
-    w->canvas = (nt_canvas){ pick->px, pick->w, pick->h, pick->w };
+    w->canvas = (aer_canvas){ pick->px, pick->w, pick->h, pick->w };
     return &w->canvas;
 }
 
-void nt_win_damage(nt_win *w, int x, int y, int width, int height)
+void aer_win_damage(aer_win *w, int x, int y, int width, int height)
 {
     wl_surface_damage_buffer(w->surf, x, y, width, height);
 }
@@ -176,16 +176,16 @@ void nt_win_damage(nt_win *w, int x, int y, int width, int height)
 static void frame_done(void *data, struct wl_callback *cb, uint32_t t)
 {
     (void)t;
-    nt_win *w = data;
+    aer_win *w = data;
     wl_callback_destroy(cb);
     w->frame_cb = NULL;
     if (w->h.frame) w->h.frame(w->h.ud);
 }
 static const struct wl_callback_listener frame_listener = { frame_done };
 
-static void ensure_compose(nt_win *w);
+static void ensure_compose(aer_win *w);
 
-void nt_win_commit(nt_win *w, uint64_t frame_id)
+void aer_win_commit(aer_win *w, uint64_t frame_id)
 {
     if (!w->cur) return;
     w->cur->frame = frame_id;
@@ -209,7 +209,7 @@ void nt_win_commit(nt_win *w, uint64_t frame_id)
     }
 }
 
-bool nt_win_frame_pending(const nt_win *w) { return w->frame_cb != NULL; }
+bool aer_win_frame_pending(const aer_win *w) { return w->frame_cb != NULL; }
 
 /* ---- xdg ---- */
 
@@ -220,7 +220,7 @@ static void wm_ping(void *data, struct xdg_wm_base *wm, uint32_t serial)
 }
 static const struct xdg_wm_base_listener wm_listener = { wm_ping };
 
-static void emit_configure(nt_win *w)
+static void emit_configure(aer_win *w)
 {
     update_device_size(w);
     if (w->h.configure) w->h.configure(w->h.ud, &w->st);
@@ -228,7 +228,7 @@ static void emit_configure(nt_win *w)
 
 static void xsurf_configure(void *data, struct xdg_surface *xs, uint32_t serial)
 {
-    nt_win *w = data;
+    aer_win *w = data;
     xdg_surface_ack_configure(xs, serial);
     if (w->pending_w > 0) w->st.w = w->pending_w;
     if (w->pending_h > 0) w->st.h = w->pending_h;
@@ -241,7 +241,7 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t width, int
                           struct wl_array *states)
 {
     (void)t;
-    nt_win *w = data;
+    aer_win *w = data;
     w->pending_w = width;
     w->pending_h = height;
     w->st.maximized = w->st.fullscreen = w->st.activated = w->st.tiled = false;
@@ -261,7 +261,7 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t width, int
 static void top_close(void *data, struct xdg_toplevel *t)
 {
     (void)t;
-    nt_win *w = data;
+    aer_win *w = data;
     if (w->h.close) w->h.close(w->h.ud);
 }
 static void top_bounds(void *d, struct xdg_toplevel *t, int32_t a, int32_t b) { (void)d; (void)t; (void)a; (void)b; }
@@ -271,7 +271,7 @@ static const struct xdg_toplevel_listener top_listener = { top_configure, top_cl
 static void deco_configure(void *data, struct zxdg_toplevel_decoration_v1 *d, uint32_t mode)
 {
     (void)d;
-    nt_win *w = data;
+    aer_win *w = data;
     w->ssd = mode == ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
     w->st.ssd = w->ssd;
 }
@@ -280,7 +280,7 @@ static const struct zxdg_toplevel_decoration_v1_listener deco_listener = { deco_
 static void fs_preferred(void *data, struct wp_fractional_scale_v1 *f, uint32_t scale120)
 {
     (void)f;
-    nt_win *w = data;
+    aer_win *w = data;
     if (scale120 == w->frac120) return;
     w->frac120 = scale120;
     if (w->configured) emit_configure(w);
@@ -292,7 +292,7 @@ static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) { (vo
 static void surf_pref_scale(void *data, struct wl_surface *s, int32_t factor)
 {
     (void)s;
-    nt_win *w = data;
+    aer_win *w = data;
     if (factor < 1 || factor == w->int_scale) return;
     w->int_scale = factor;
     if (w->configured && !w->frac120) emit_configure(w);
@@ -302,7 +302,7 @@ static const struct wl_surface_listener surf_listener = { surf_enter, surf_leave
 
 /* ---- keyboard ---- */
 
-static unsigned current_mods(nt_win *w)
+static unsigned current_mods(aer_win *w)
 {
     if (!w->xstate) return 0;
     unsigned m = 0;
@@ -316,7 +316,7 @@ static unsigned current_mods(nt_win *w)
 static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size)
 {
     (void)k;
-    nt_win *w = data;
+    aer_win *w = data;
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) { close(fd); return; }
     char *map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
@@ -333,7 +333,7 @@ static void kb_keymap(void *data, struct wl_keyboard *k, uint32_t format, int32_
     w->xstate = st;
 }
 
-static void stop_repeat(nt_win *w)
+static void stop_repeat(aer_win *w)
 {
     w->repeat_key = 0;
     struct itimerspec off = { 0 };
@@ -343,7 +343,7 @@ static void stop_repeat(nt_win *w)
 static void kb_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys)
 {
     (void)k; (void)s; (void)keys;
-    nt_win *w = data;
+    aer_win *w = data;
     w->last_serial = serial;
     if (w->h.focus) w->h.focus(w->h.ud, true);
 }
@@ -351,7 +351,7 @@ static void kb_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct 
 static void kb_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s)
 {
     (void)k; (void)s; (void)serial;
-    nt_win *w = data;
+    aer_win *w = data;
     stop_repeat(w);
     if (w->h.focus) w->h.focus(w->h.ud, false);
 }
@@ -359,7 +359,7 @@ static void kb_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct 
 /* The locale's Compose table costs ~5 ms to compile: done after the first frame is committed
  * (or at the first key press if that comes earlier), never on the first-frame path. */
 static const char *compose_locale(void);
-static void ensure_compose(nt_win *w)
+static void ensure_compose(aer_win *w)
 {
     if (w->compose_tried) return;
     w->compose_tried = true;
@@ -367,7 +367,7 @@ static void ensure_compose(nt_win *w)
     if (w->ctable) w->cstate = xkb_compose_state_new(w->ctable, XKB_COMPOSE_STATE_NO_FLAGS);
 }
 
-static void emit_key(nt_win *w, uint32_t key)
+static void emit_key(aer_win *w, uint32_t key)
 {
     ensure_compose(w);
     xkb_keycode_t code = key + 8;
@@ -396,7 +396,7 @@ emit:
 static void kb_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
 {
     (void)k; (void)time;
-    nt_win *w = data;
+    aer_win *w = data;
     w->last_serial = serial;
     if (!w->xstate) return;
     if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
@@ -419,7 +419,7 @@ static void kb_mods(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t
                     uint32_t lock, uint32_t group)
 {
     (void)k; (void)serial;
-    nt_win *w = data;
+    aer_win *w = data;
     if (!w->xstate) return;
     xkb_state_update_mask(w->xstate, dep, lat, lock, 0, 0, group);
     w->mods = current_mods(w);
@@ -428,13 +428,13 @@ static void kb_mods(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t
 static void kb_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
 {
     (void)k;
-    nt_win *w = data;
+    aer_win *w = data;
     w->repeat_rate = rate;
     w->repeat_delay = delay;
 }
 static const struct wl_keyboard_listener kb_listener = { kb_keymap, kb_enter, kb_leave, kb_key, kb_mods, kb_repeat };
 
-void nt_win_timer(nt_win *w)
+void aer_win_timer(aer_win *w)
 {
     uint64_t n;
     if (read(w->tfd, &n, sizeof n) != (ssize_t)sizeof n) return;
@@ -445,26 +445,26 @@ void nt_win_timer(nt_win *w)
 
 /* ---- pointer ---- */
 
-static uint32_t shape_to_wp(enum nt_ptr_shape s)
+static uint32_t shape_to_wp(enum aer_ptr_shape s)
 {
     switch (s) {
-    case NT_PTR_TEXT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
-    case NT_PTR_HAND: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
-    case NT_PTR_RESIZE_N: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
-    case NT_PTR_RESIZE_S: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
-    case NT_PTR_RESIZE_E: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
-    case NT_PTR_RESIZE_W: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
-    case NT_PTR_RESIZE_NE: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
-    case NT_PTR_RESIZE_NW: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
-    case NT_PTR_RESIZE_SE: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
-    case NT_PTR_RESIZE_SW: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
-    case NT_PTR_RESIZE_COL: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE;
-    case NT_PTR_RESIZE_ROW: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ROW_RESIZE;
+    case AER_PTR_TEXT: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_TEXT;
+    case AER_PTR_HAND: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+    case AER_PTR_RESIZE_N: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
+    case AER_PTR_RESIZE_S: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
+    case AER_PTR_RESIZE_E: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
+    case AER_PTR_RESIZE_W: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
+    case AER_PTR_RESIZE_NE: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
+    case AER_PTR_RESIZE_NW: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
+    case AER_PTR_RESIZE_SE: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
+    case AER_PTR_RESIZE_SW: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
+    case AER_PTR_RESIZE_COL: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_COL_RESIZE;
+    case AER_PTR_RESIZE_ROW: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_ROW_RESIZE;
     default: return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
     }
 }
 
-void nt_win_set_pointer(nt_win *w, enum nt_ptr_shape s)
+void aer_win_set_pointer(aer_win *w, enum aer_ptr_shape s)
 {
     if (s == w->shape) return;
     w->shape = s;
@@ -474,42 +474,42 @@ void nt_win_set_pointer(nt_win *w, enum nt_ptr_shape s)
 static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
 {
     (void)p; (void)s;
-    nt_win *w = data;
+    aer_win *w = data;
     w->enter_serial = serial;
     w->px = wl_fixed_to_double(x);
     w->py = wl_fixed_to_double(y);
     if (w->cdev) wp_cursor_shape_device_v1_set_shape(w->cdev, serial, shape_to_wp(w->shape));
-    if (w->h.pointer) w->h.pointer(w->h.ud, NT_PTR_ENTER, w->px, w->py, 0, w->mods);
+    if (w->h.pointer) w->h.pointer(w->h.ud, AER_PTR_ENTER, w->px, w->py, 0, w->mods);
 }
 static void ptr_leave(void *data, struct wl_pointer *p, uint32_t serial, struct wl_surface *s)
 {
     (void)p; (void)s; (void)serial;
-    nt_win *w = data;
-    if (w->h.pointer) w->h.pointer(w->h.ud, NT_PTR_LEAVE, w->px, w->py, 0, w->mods);
+    aer_win *w = data;
+    if (w->h.pointer) w->h.pointer(w->h.ud, AER_PTR_LEAVE, w->px, w->py, 0, w->mods);
 }
 static void ptr_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y)
 {
     (void)p; (void)t;
-    nt_win *w = data;
+    aer_win *w = data;
     w->px = wl_fixed_to_double(x);
     w->py = wl_fixed_to_double(y);
-    if (w->h.pointer) w->h.pointer(w->h.ud, NT_PTR_MOTION, w->px, w->py, 0, w->mods);
+    if (w->h.pointer) w->h.pointer(w->h.ud, AER_PTR_MOTION, w->px, w->py, 0, w->mods);
 }
 static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state)
 {
     (void)p; (void)t;
-    nt_win *w = data;
+    aer_win *w = data;
     w->last_serial = serial;
-    int b = button == 0x110 ? NT_BTN_LEFT : button == 0x112 ? NT_BTN_MIDDLE : button == 0x111 ? NT_BTN_RIGHT : 0;
+    int b = button == 0x110 ? AER_BTN_LEFT : button == 0x112 ? AER_BTN_MIDDLE : button == 0x111 ? AER_BTN_RIGHT : 0;
     if (!b) return;
     if (w->h.pointer)
-        w->h.pointer(w->h.ud, state == WL_POINTER_BUTTON_STATE_PRESSED ? NT_PTR_PRESS : NT_PTR_RELEASE,
+        w->h.pointer(w->h.ud, state == WL_POINTER_BUTTON_STATE_PRESSED ? AER_PTR_PRESS : AER_PTR_RELEASE,
                      w->px, w->py, b, w->mods);
 }
 static void ptr_axis(void *data, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v)
 {
     (void)p; (void)t;
-    nt_win *w = data;
+    aer_win *w = data;
     if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
     /* 10 units of continuous axis ~ one line (libinput convention for wheels: 15 per notch). */
     if (w->h.scroll) w->h.scroll(w->h.ud, w->px, w->py, wl_fixed_to_double(v) / 10.0, w->mods);
@@ -527,11 +527,11 @@ static const struct wl_pointer_listener ptr_listener = {
 
 /* ---- clipboard ---- */
 
-static void paste_abort(nt_win *w);
+static void paste_abort(aer_win *w);
 
 static void offer_mime(void *data, struct wl_data_offer *o, const char *mime)
 {
-    nt_win *w = data;
+    aer_win *w = data;
     if (o != w->pending) return; /* mime types are announced right after data_offer */
     if (!strcmp(mime, "text/plain;charset=utf-8")) w->pending_utf8 = true;
     else if (!strcmp(mime, "text/plain") || !strcmp(mime, "UTF8_STRING")) w->pending_text = true;
@@ -543,7 +543,7 @@ static const struct wl_data_offer_listener offer_listener = { offer_mime, offer_
 static void dd_offer(void *data, struct wl_data_device *dd, struct wl_data_offer *o)
 {
     (void)dd;
-    nt_win *w = data;
+    aer_win *w = data;
     /* An offer is followed by either selection (clipboard) or enter (drag and drop); until
      * then it must not replace the current clipboard offer. */
     if (w->pending) wl_data_offer_destroy(w->pending);
@@ -554,7 +554,7 @@ static void dd_offer(void *data, struct wl_data_device *dd, struct wl_data_offer
 static void dd_enter(void *data, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
 {
     (void)dd; (void)s; (void)sf; (void)x; (void)y;
-    nt_win *w = data;
+    aer_win *w = data;
     /* Drag and drop is not supported: drop the offer (a NULL accept is implied). */
     if (o && o == w->pending) { wl_data_offer_destroy(o); w->pending = NULL; }
 }
@@ -564,7 +564,7 @@ static void dd_drop(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
 static void dd_selection(void *data, struct wl_data_device *dd, struct wl_data_offer *o)
 {
     (void)dd;
-    nt_win *w = data;
+    aer_win *w = data;
     if (o == w->offer) return;
     paste_abort(w); /* a paste from the previous selection is stale */
     if (w->offer) wl_data_offer_destroy(w->offer);
@@ -585,7 +585,7 @@ static void src_target(void *d, struct wl_data_source *s, const char *m) { (void
 static void src_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd)
 {
     (void)s; (void)mime;
-    nt_win *w = data;
+    aer_win *w = data;
     /* The receiver's fd may be blocking: force non-blocking and bound the total time, so a
      * reader that stops reading cannot stall the UI thread for more than SEND_BUDGET_MS. */
     enum { SEND_BUDGET_MS = 500 };
@@ -608,7 +608,7 @@ static void src_send(void *data, struct wl_data_source *s, const char *mime, int
 }
 static void src_cancelled(void *data, struct wl_data_source *s)
 {
-    nt_win *w = data;
+    aer_win *w = data;
     if (w->src == s) w->src = NULL;
     wl_data_source_destroy(s);
 }
@@ -617,7 +617,7 @@ static void src_dnd_finished(void *d, struct wl_data_source *s) { (void)d; (void
 static void src_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
 static const struct wl_data_source_listener src_listener = { src_target, src_send, src_cancelled, src_dnd_drop, src_dnd_finished, src_action };
 
-void nt_win_set_clipboard(nt_win *w, const char *text, size_t len)
+void aer_win_set_clipboard(aer_win *w, const char *text, size_t len)
 {
     if (!w->ddm || !w->ddev) return;
     char *copy = malloc(len ? len : 1);
@@ -635,7 +635,7 @@ void nt_win_set_clipboard(nt_win *w, const char *text, size_t len)
     wl_data_device_set_selection(w->ddev, w->src, w->last_serial);
 }
 
-static void paste_finish(nt_win *w)
+static void paste_finish(aer_win *w)
 {
     if (w->paste_fd < 0) return;
     if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->paste_fd, false);
@@ -647,7 +647,7 @@ static void paste_finish(nt_win *w)
     w->paste_len = 0;
 }
 
-static void paste_abort(nt_win *w)
+static void paste_abort(aer_win *w)
 {
     if (w->paste_fd < 0) return;
     if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->paste_fd, false);
@@ -658,7 +658,7 @@ static void paste_abort(nt_win *w)
     w->paste_len = 0;
 }
 
-void nt_win_request_paste(nt_win *w)
+void aer_win_request_paste(aer_win *w)
 {
     if (w->paste_fd >= 0 || !w->offer || !(w->offer_utf8 || w->offer_text)) return;
     if (w->src && w->clip) { /* we own the selection: no round trip */
@@ -674,7 +674,7 @@ void nt_win_request_paste(nt_win *w)
     if (w->h.watch_fd) w->h.watch_fd(w->h.ud, p[0], true);
 }
 
-void nt_win_fd_ready(nt_win *w, int fd)
+void aer_win_fd_ready(aer_win *w, int fd)
 {
     if (fd != w->paste_fd) return;
     for (;;) {
@@ -695,7 +695,7 @@ void nt_win_fd_ready(nt_win *w, int fd)
 
 static void seat_caps(void *data, struct wl_seat *s, uint32_t caps)
 {
-    nt_win *w = data;
+    aer_win *w = data;
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !w->kbd) {
         w->kbd = wl_seat_get_keyboard(s);
         wl_keyboard_add_listener(w->kbd, &kb_listener, w);
@@ -711,7 +711,7 @@ static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
 
 static void reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
 {
-    nt_win *w = data;
+    aer_win *w = data;
 #define BIND(ifc, v) wl_registry_bind(r, name, &ifc, ver < (v) ? ver : (v))
     if (!strcmp(iface, wl_compositor_interface.name)) {
         w->comp_ver = ver < 6 ? ver : 6;
@@ -741,17 +741,17 @@ static const char *compose_locale(void)
     return l && *l ? l : "C";
 }
 
-nt_win *nt_win_open(const nt_win_handler *hd, const char *app_id, const char *title, int width,
+aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char *title, int width,
                     int height, bool translucent)
 {
-    nt_win *w = calloc(1, sizeof *w);
+    aer_win *w = calloc(1, sizeof *w);
     if (!w) return NULL;
     w->h = *hd;
     w->tfd = -1;
     w->paste_fd = -1;
     w->int_scale = 1;
     w->translucent = translucent;
-    w->st = (nt_win_state){ .w = width, .h = height, .scale = 1 };
+    w->st = (aer_win_state){ .w = width, .h = height, .scale = 1 };
     w->dpy = wl_display_connect(NULL);
     if (!w->dpy) { free(w); return NULL; }
     w->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
@@ -760,8 +760,8 @@ nt_win *nt_win_open(const nt_win_handler *hd, const char *app_id, const char *ti
     wl_registry_add_listener(w->reg, &reg_listener, w);
     wl_display_roundtrip(w->dpy);
     if (!w->comp || !w->shm || !w->wm || !w->xkb || w->tfd < 0) {
-        fprintf(stderr, "nt: compositor lacks wl_compositor/wl_shm/xdg_wm_base\n");
-        nt_win_destroy(w);
+        fprintf(stderr, "aer: compositor lacks wl_compositor/wl_shm/xdg_wm_base\n");
+        aer_win_destroy(w);
         return NULL;
     }
     if (w->seat && w->ddm) {
@@ -794,14 +794,14 @@ nt_win *nt_win_open(const nt_win_handler *hd, const char *app_id, const char *ti
     return w;
 }
 
-void nt_win_set_size_hint(nt_win *w, int width, int height)
+void aer_win_set_size_hint(aer_win *w, int width, int height)
 {
     if (w->configured || width <= 0 || height <= 0) return;
     w->st.w = width;
     w->st.h = height;
 }
 
-void nt_win_destroy(nt_win *w)
+void aer_win_destroy(aer_win *w)
 {
     if (!w) return;
     if (w->paste_fd >= 0) { close(w->paste_fd); free(w->paste_buf); }
@@ -841,10 +841,10 @@ void nt_win_destroy(nt_win *w)
     free(w);
 }
 
-int nt_win_fd(const nt_win *w) { return wl_display_get_fd(w->dpy); }
-int nt_win_timer_fd(const nt_win *w) { return w->tfd; }
+int aer_win_fd(const aer_win *w) { return wl_display_get_fd(w->dpy); }
+int aer_win_timer_fd(const aer_win *w) { return w->tfd; }
 
-int nt_win_prepare(nt_win *w)
+int aer_win_prepare(aer_win *w)
 {
     while (wl_display_prepare_read(w->dpy) != 0)
         if (wl_display_dispatch_pending(w->dpy) < 0) return -1;
@@ -857,7 +857,7 @@ int nt_win_prepare(nt_win *w)
     return 0;
 }
 
-int nt_win_dispatch(nt_win *w, bool readable)
+int aer_win_dispatch(aer_win *w, bool readable)
 {
     if (w->read_prepared) {
         w->read_prepared = false;
@@ -867,30 +867,30 @@ int nt_win_dispatch(nt_win *w, bool readable)
     return wl_display_dispatch_pending(w->dpy) < 0 ? -1 : 0;
 }
 
-const nt_win_state *nt_win_get_state(const nt_win *w) { return &w->st; }
-bool nt_win_has_ssd(const nt_win *w) { return w->ssd; }
-void nt_win_set_title(nt_win *w, const char *t) { xdg_toplevel_set_title(w->top, t); }
-void nt_win_begin_move(nt_win *w) { if (w->seat) xdg_toplevel_move(w->top, w->seat, w->last_serial); }
-void nt_win_begin_resize(nt_win *w, unsigned e)
+const aer_win_state *aer_win_get_state(const aer_win *w) { return &w->st; }
+bool aer_win_has_ssd(const aer_win *w) { return w->ssd; }
+void aer_win_set_title(aer_win *w, const char *t) { xdg_toplevel_set_title(w->top, t); }
+void aer_win_begin_move(aer_win *w) { if (w->seat) xdg_toplevel_move(w->top, w->seat, w->last_serial); }
+void aer_win_begin_resize(aer_win *w, unsigned e)
 {
     static const uint32_t map[16] = {
-        [NT_EDGE_TOP] = XDG_TOPLEVEL_RESIZE_EDGE_TOP, [NT_EDGE_BOTTOM] = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM,
-        [NT_EDGE_LEFT] = XDG_TOPLEVEL_RESIZE_EDGE_LEFT, [NT_EDGE_RIGHT] = XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
-        [NT_EDGE_TOP | NT_EDGE_LEFT] = XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT,
-        [NT_EDGE_TOP | NT_EDGE_RIGHT] = XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT,
-        [NT_EDGE_BOTTOM | NT_EDGE_LEFT] = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT,
-        [NT_EDGE_BOTTOM | NT_EDGE_RIGHT] = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT,
+        [AER_EDGE_TOP] = XDG_TOPLEVEL_RESIZE_EDGE_TOP, [AER_EDGE_BOTTOM] = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM,
+        [AER_EDGE_LEFT] = XDG_TOPLEVEL_RESIZE_EDGE_LEFT, [AER_EDGE_RIGHT] = XDG_TOPLEVEL_RESIZE_EDGE_RIGHT,
+        [AER_EDGE_TOP | AER_EDGE_LEFT] = XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT,
+        [AER_EDGE_TOP | AER_EDGE_RIGHT] = XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT,
+        [AER_EDGE_BOTTOM | AER_EDGE_LEFT] = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT,
+        [AER_EDGE_BOTTOM | AER_EDGE_RIGHT] = XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT,
     };
     if (w->seat && e < 16 && map[e]) xdg_toplevel_resize(w->top, w->seat, w->last_serial, map[e]);
 }
-void nt_win_toggle_maximize(nt_win *w)
+void aer_win_toggle_maximize(aer_win *w)
 {
     if (w->st.maximized) xdg_toplevel_unset_maximized(w->top);
     else xdg_toplevel_set_maximized(w->top);
 }
-void nt_win_minimize(nt_win *w) { xdg_toplevel_set_minimized(w->top); }
+void aer_win_minimize(aer_win *w) { xdg_toplevel_set_minimized(w->top); }
 
-void nt_win_set_translucent(nt_win *w, bool translucent)
+void aer_win_set_translucent(aer_win *w, bool translucent)
 {
     if (w->translucent == translucent) return;
     w->translucent = translucent;

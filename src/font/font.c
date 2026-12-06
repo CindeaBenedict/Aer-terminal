@@ -31,7 +31,7 @@ typedef struct face {
 typedef struct entry {
     uint32_t key;  /* cp << 2 | style; 0 = empty slot (cp 0 never cached) */
     bool missing;  /* negative cache */
-    nt_glyph g;
+    aer_glyph g;
 } entry;
 
 typedef struct chunk { struct chunk *next; size_t used; uint8_t data[]; } chunk;
@@ -45,7 +45,7 @@ typedef struct fdesc {
 } fdesc;
 typedef struct fmatch { fdesc st[4]; } fmatch; /* regular, bold, italic, bold-italic */
 
-struct nt_font {
+struct aer_font {
     FT_Library lib;
     double px;
     face styles[4];          /* regular, bold, italic, bold-italic */
@@ -56,7 +56,7 @@ struct nt_font {
     FT_Face emoji;           /* fontconfig "emoji" family, opened lazily */
     bool emoji_tried;
     int nfallback;
-    nt_metrics m;
+    aer_metrics m;
     entry *tab;
     size_t cap, count;
     chunk *arena;
@@ -74,7 +74,7 @@ struct nt_font {
     FcPattern *vpattern;
 };
 
-static void size_face(const nt_font *f, FT_Face ft)
+static void size_face(const aer_font *f, FT_Face ft)
 {
     if (FT_IS_SCALABLE(ft)) {
         FT_Set_Char_Size(ft, 0, (FT_F26Dot6)lround(f->px * 64.0), 72, 72);
@@ -87,7 +87,7 @@ static void size_face(const nt_font *f, FT_Face ft)
     }
 }
 
-static bool open_face(nt_font *f, const char *path, int index, face *out)
+static bool open_face(aer_font *f, const char *path, int index, face *out)
 {
     FT_Face ft;
     if (index < 0 || FT_New_Face(f->lib, path, index, &ft)) return false;
@@ -153,7 +153,7 @@ static bool fmatch_eq(const fmatch *a, const fmatch *b)
 }
 
 /* Open the resolved faces. Missing bold/italic faces are synthesized from regular. */
-static bool load_all(nt_font *f, const fmatch *m)
+static bool load_all(aer_font *f, const fmatch *m)
 {
     if (!m->st[0].ok || !open_face(f, m->st[0].path, m->st[0].index, &f->styles[0])) return false;
     for (int i = 1; i < 4; i++) {
@@ -171,11 +171,11 @@ static bool load_all(nt_font *f, const fmatch *m)
     return true;
 }
 
-/* ---- match cache: $XDG_CACHE_HOME/nt/font-match-v1 ----
+/* ---- match cache: $XDG_CACHE_HOME/aer/font-match-v1 ----
  * Valid only while a stat signature of the fontconfig configuration, its cache directories, the
  * user font directories and the chosen font files is unchanged. A hit is still re-validated by a
  * full fontconfig match on a background thread (changes the signature cannot see, such as a font
- * added in a sub-directory, self-heal: nt_font_check reports it and the cache is rewritten). */
+ * added in a sub-directory, self-heal: aer_font_check reports it and the cache is rewritten). */
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n)
 {
@@ -210,7 +210,7 @@ static uint64_t match_sig(const char *family, const fmatch *m)
 {
     const char *home = getenv("HOME"), *xc = getenv("XDG_CONFIG_HOME"), *xd = getenv("XDG_DATA_HOME"),
                *xk = getenv("XDG_CACHE_HOME"), *fcf = getenv("FONTCONFIG_FILE"), *fcp = getenv("FONTCONFIG_PATH");
-    uint64_t h = fnv(0xcbf29ce484222325ULL, "nt-font-match-1", 16);
+    uint64_t h = fnv(0xcbf29ce484222325ULL, "aer-font-match-1", sizeof "aer-font-match-1");
     h = fnv(h, family, strlen(family) + 1);
     h = fnv(h, fcf ? fcf : "", fcf ? strlen(fcf) + 1 : 1);
     h = fnv(h, fcp ? fcp : "", fcp ? strlen(fcp) + 1 : 1);
@@ -242,8 +242,8 @@ static bool cache_path(char *out, size_t cap, bool mkdirs)
     const char *xk = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
     char dir[PATH_MAX];
     int n;
-    if (xk && *xk == '/') n = snprintf(dir, sizeof dir, "%s/nt", xk);
-    else if (home && *home == '/') n = snprintf(dir, sizeof dir, "%s/.cache/nt", home);
+    if (xk && *xk == '/') n = snprintf(dir, sizeof dir, "%s/aer", xk);
+    else if (home && *home == '/') n = snprintf(dir, sizeof dir, "%s/.cache/aer", home);
     else return false;
     if (n <= 0 || (size_t)n >= sizeof dir) return false;
     if (mkdirs) {
@@ -269,7 +269,7 @@ static bool cache_read(const char *family, fmatch *m)
     FILE *fp = fd < 0 ? NULL : fdopen(fd, "r");
     if (!fp) { if (fd >= 0) close(fd); return false; }
     unsigned long long sig = 0;
-    bool ok = fgets(line, sizeof line, fp) && strcmp(line, "nt-font-match 1\n") == 0 &&
+    bool ok = fgets(line, sizeof line, fp) && strcmp(line, "aer-font-match 1\n") == 0 &&
               fgets(line, sizeof line, fp) && sscanf(line, "sig %16llx", &sig) == 1 &&
               fgets(line, sizeof line, fp) && strncmp(line, "family ", 7) == 0;
     if (ok) {
@@ -310,7 +310,7 @@ static bool cache_write(const char *family, const fmatch *m)
     int fd = mkostemp(tmp, O_CLOEXEC); /* O_EXCL, mode 0600 */
     FILE *fp = fd < 0 ? NULL : fdopen(fd, "w");
     if (!fp) { if (fd >= 0) { close(fd); unlink(tmp); } return false; }
-    fprintf(fp, "nt-font-match 1\nsig %016llx\nfamily %s\n", (unsigned long long)match_sig(family, m), family);
+    fprintf(fp, "aer-font-match 1\nsig %016llx\nfamily %s\n", (unsigned long long)match_sig(family, m), family);
     for (int i = 0; i < 4; i++) {
         const fdesc *d = &m->st[i];
         fprintf(fp, "style %d %d %d %d %d %s\n", i, d->ok, d->index, d->synth_bold, d->synth_italic, d->ok ? d->path : "");
@@ -321,14 +321,14 @@ static bool cache_write(const char *family, const fmatch *m)
 
 static void *validate_main(void *arg)
 {
-    nt_font *f = arg;
+    aer_font *f = arg;
     f->vok = resolve_all(f->family, f->vpx, &f->vmatch, &f->vpattern);
     atomic_store_explicit(&f->vdone, true, memory_order_release);
     return NULL;
 }
 
 /* Before any fontconfig call by the owner: finish validation and adopt its pattern. */
-static void fc_sync(nt_font *f)
+static void fc_sync(aer_font *f)
 {
     if (!f->vthread_live) return;
     pthread_join(f->vthread, NULL);
@@ -337,7 +337,7 @@ static void fc_sync(nt_font *f)
     if (f->vpattern) { FcPatternDestroy(f->vpattern); f->vpattern = NULL; }
 }
 
-static void compute_metrics(nt_font *f)
+static void compute_metrics(aer_font *f)
 {
     FT_Face ft = f->styles[0].ft;
     int asc, desc, adv = 0;
@@ -365,10 +365,10 @@ static void compute_metrics(nt_font *f)
     f->m.underline_y = upos;
 }
 
-nt_font *nt_font_open(const char *family, double size_pt, double scale)
+aer_font *aer_font_open(const char *family, double size_pt, double scale)
 {
     if (!(size_pt > 0) || !(scale > 0)) return NULL;
-    nt_font *f = calloc(1, sizeof *f);
+    aer_font *f = calloc(1, sizeof *f);
     if (!f) return NULL;
     f->px = size_pt * 96.0 / 72.0 * scale;
     f->family = strdup(family);
@@ -395,15 +395,15 @@ nt_font *nt_font_open(const char *family, double size_pt, double scale)
         }
     }
     free(m);
-    if (!ok) { nt_font_close(f); return NULL; }
+    if (!ok) { aer_font_close(f); return NULL; }
     compute_metrics(f);
     f->cap = 1024;
     f->tab = calloc(f->cap, sizeof *f->tab);
-    if (!f->tab) { nt_font_close(f); return NULL; }
+    if (!f->tab) { aer_font_close(f); return NULL; }
     return f;
 }
 
-int nt_font_check(nt_font *f)
+int aer_font_check(aer_font *f)
 {
     if (!f->vthread_live || !atomic_load_explicit(&f->vdone, memory_order_acquire)) return 0;
     fc_sync(f);
@@ -417,7 +417,7 @@ int nt_font_check(nt_font *f)
 }
 
 /* Re-size every face already opened (no fontconfig matching), drop all cached glyphs. */
-bool nt_font_set_size(nt_font *f, double size_pt, double scale)
+bool aer_font_set_size(aer_font *f, double size_pt, double scale)
 {
     if (!(size_pt > 0) || !(scale > 0)) return false;
     f->px = size_pt * 96.0 / 72.0 * scale;
@@ -433,9 +433,9 @@ bool nt_font_set_size(nt_font *f, double size_pt, double scale)
     return true;
 }
 
-void nt_font_quiesce(nt_font *f) { if (f) fc_sync(f); }
+void aer_font_quiesce(aer_font *f) { if (f) fc_sync(f); }
 
-void nt_font_close(nt_font *f)
+void aer_font_close(aer_font *f)
 {
     if (!f) return;
     fc_sync(f);
@@ -451,9 +451,9 @@ void nt_font_close(nt_font *f)
     free(f);
 }
 
-const nt_metrics *nt_font_metrics(const nt_font *f) { return &f->m; }
+const aer_metrics *aer_font_metrics(const aer_font *f) { return &f->m; }
 
-static uint8_t *arena_alloc(nt_font *f, size_t n)
+static uint8_t *arena_alloc(aer_font *f, size_t n)
 {
     if (n > ARENA_CHUNK) return NULL;
     if (!f->arena || f->arena->used + n > ARENA_CHUNK) {
@@ -470,7 +470,7 @@ static uint8_t *arena_alloc(nt_font *f, size_t n)
 }
 
 /* Open the next fontconfig fallback font that covers cp (fonts are opened lazily, once). */
-static FT_Face open_fallback(nt_font *f, uint32_t cp)
+static FT_Face open_fallback(aer_font *f, uint32_t cp)
 {
     fc_sync(f);
     if (!f->pattern) return NULL;
@@ -502,11 +502,11 @@ static bool emoji_presentation(uint32_t cp)
     return (cp >= 0x1f300 && cp <= 0x1f5ff) || (cp >= 0x1f600 && cp <= 0x1f64f) ||
            (cp >= 0x1f680 && cp <= 0x1f6ff) || (cp >= 0x1f900 && cp <= 0x1f9ff) ||
            (cp >= 0x1fa70 && cp <= 0x1faff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
-           (cp >= 0x2600 && cp <= 0x26ff && nt_wcwidth(cp) == 2) ||
-           (cp >= 0x2700 && cp <= 0x27bf && nt_wcwidth(cp) == 2);
+           (cp >= 0x2600 && cp <= 0x26ff && aer_wcwidth(cp) == 2) ||
+           (cp >= 0x2700 && cp <= 0x27bf && aer_wcwidth(cp) == 2);
 }
 
-static FT_Face emoji_face(nt_font *f)
+static FT_Face emoji_face(aer_font *f)
 {
     if (f->emoji_tried) return f->emoji;
     f->emoji_tried = true;
@@ -522,7 +522,7 @@ static FT_Face emoji_face(nt_font *f)
 }
 
 /* Face for cp in style: the real style face, else regular/fallback with synthesis. */
-static face *face_for(nt_font *f, uint32_t cp, unsigned style, face *tmp)
+static face *face_for(aer_font *f, uint32_t cp, unsigned style, face *tmp)
 {
     if (emoji_presentation(cp)) {
         FT_Face e = emoji_face(f);
@@ -541,10 +541,10 @@ static face *face_for(nt_font *f, uint32_t cp, unsigned style, face *tmp)
 
 /* Colour (BGRA, premultiplied) glyph, e.g. emoji from a fixed-size bitmap strike: box-filter
  * downscale to fit the glyph's cell span (1 or 2 cells) and centre it vertically. */
-static bool colour_glyph(nt_font *f, uint32_t cp, const FT_Bitmap *b, nt_glyph *out)
+static bool colour_glyph(aer_font *f, uint32_t cp, const FT_Bitmap *b, aer_glyph *out)
 {
     int sw = (int)b->width, sh = (int)b->rows;
-    int cells = nt_wcwidth(cp) == 2 ? 2 : 1;
+    int cells = aer_wcwidth(cp) == 2 ? 2 : 1;
     double sc = fmin((double)(cells * f->m.cw) / sw, (double)f->m.ch / sh);
     if (sc > 1.0) sc = 1.0;
     int dw = (int)lround(sw * sc), dh = (int)lround(sh * sc);
@@ -565,12 +565,12 @@ static bool colour_glyph(nt_font *f, uint32_t cp, const FT_Bitmap *b, nt_glyph *
             for (int c = 0; c < 4; c++) dst[((size_t)y * (size_t)dw + (size_t)x) * 4 + (size_t)c] = (uint8_t)(acc[c] / n);
         }
     }
-    *out = (nt_glyph){ .left = (cells * f->m.cw - dw) / 2, .top = f->m.ascent - (f->m.ch - dh) / 2,
+    *out = (aer_glyph){ .left = (cells * f->m.cw - dw) / 2, .top = f->m.ascent - (f->m.ch - dh) / 2,
                        .w = dw, .h = dh, .pitch = dw * 4, .alpha = dst, .color = true };
     return true;
 }
 
-static bool rasterize(nt_font *f, uint32_t cp, unsigned style, nt_glyph *out)
+static bool rasterize(aer_font *f, uint32_t cp, unsigned style, aer_glyph *out)
 {
     face tmp;
     face *fc = face_for(f, cp, style, &tmp);
@@ -590,7 +590,7 @@ static bool rasterize(nt_font *f, uint32_t cp, unsigned style, nt_glyph *out)
     if (FT_Render_Glyph(gs, FT_RENDER_MODE_NORMAL)) return false;
     FT_Bitmap *b = &gs->bitmap;
     int w = (int)b->width, h = (int)b->rows;
-    *out = (nt_glyph){ .left = gs->bitmap_left, .top = gs->bitmap_top, .w = w, .h = h, .pitch = w };
+    *out = (aer_glyph){ .left = gs->bitmap_left, .top = gs->bitmap_top, .w = w, .h = h, .pitch = w };
     if (w == 0 || h == 0) { out->alpha = NULL; return true; }
     if (b->pixel_mode == FT_PIXEL_MODE_BGRA) return colour_glyph(f, cp, b, out);
     uint8_t *dst = arena_alloc(f, (size_t)w * (size_t)h);
@@ -613,26 +613,26 @@ static uint32_t hash(uint32_t k)
     return k;
 }
 
-static bool grow(nt_font *f)
+static bool grow(aer_font *f)
 {
     size_t ncap = f->cap * 2;
-    entry *nt = calloc(ncap, sizeof *nt);
-    if (!nt) return false;
+    entry *ntab = calloc(ncap, sizeof *ntab);
+    if (!ntab) return false;
     for (size_t i = 0; i < f->cap; i++) {
         if (!f->tab[i].key) continue;
         size_t j = hash(f->tab[i].key) & (ncap - 1);
-        while (nt[j].key) j = (j + 1) & (ncap - 1);
-        nt[j] = f->tab[i];
+        while (ntab[j].key) j = (j + 1) & (ncap - 1);
+        ntab[j] = f->tab[i];
     }
     free(f->tab);
-    f->tab = nt;
+    f->tab = ntab;
     f->cap = ncap;
     return true;
 }
 
-const nt_glyph *nt_font_glyph(void *font, uint32_t cp, unsigned style)
+const aer_glyph *aer_font_glyph(void *font, uint32_t cp, unsigned style)
 {
-    nt_font *f = font;
+    aer_font *f = font;
     if (cp == 0 || cp > 0x10ffff) return NULL;
     uint32_t key = cp << 2 | (style & 3);
     size_t i = hash(key) & (f->cap - 1);
@@ -652,8 +652,8 @@ const nt_glyph *nt_font_glyph(void *font, uint32_t cp, unsigned style)
     return e->missing ? NULL : &e->g;
 }
 
-nt_font_stats nt_font_get_stats(const nt_font *f)
+aer_font_stats aer_font_get_stats(const aer_font *f)
 {
-    return (nt_font_stats){ f->count, f->arena_bytes + f->cap * sizeof(entry),
+    return (aer_font_stats){ f->count, f->arena_bytes + f->cap * sizeof(entry),
                             (size_t)(4 + f->nfallback) };
 }

@@ -1,4 +1,4 @@
-#include "nt/config.h"
+#include "aer/config.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -10,39 +10,39 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define NT_CONFIG_MAX_FILE (1u << 20)
+#define AER_CONFIG_MAX_FILE (1u << 20)
 
-const char *const nt_choice_cursor[] = { "block", "underline", "bar", NULL };
-const char *const nt_choice_theme[] = { "dark", "light", NULL }; /* "system" returns with portal support */
+const char *const aer_choice_cursor[] = { "block", "underline", "bar", NULL };
+const char *const aer_choice_theme[] = { "dark", "light", NULL }; /* "system" returns with portal support */
 
-const nt_setting_def nt_settings[] = {
-#define NT_X_DEF(id, sec, k, ty, mn, mx, ch, df, ap, lb, hp) \
+const aer_setting_def aer_settings[] = {
+#define AER_X_DEF(id, sec, k, ty, mn, mx, ch, df, ap, lb, hp) \
     { .section = sec, .key = k, .label = lb, .help = hp, .type = ty, .min = mn, .max = mx, \
       .choices = ch, .def = df, .apply = ap },
-    NT_SETTINGS(NT_X_DEF)
-#undef NT_X_DEF
+    AER_SETTINGS(AER_X_DEF)
+#undef AER_X_DEF
 };
-const size_t nt_settings_count = sizeof nt_settings / sizeof nt_settings[0];
+const size_t aer_settings_count = sizeof aer_settings / sizeof aer_settings[0];
 
-static void errf(char *err, size_t cap, const char *msg, const nt_setting_def *d)
+static void errf(char *err, size_t cap, const char *msg, const aer_setting_def *d)
 {
     if (err && cap) snprintf(err, cap, "%s.%s: %s", d->section, d->key, msg);
 }
 
 /* Parse text into *out per the setting's type. On success for STR, out->s is newly owned. */
-static int parse_value(const nt_setting_def *d, const char *t, nt_cfg_value *out, char *err,
+static int parse_value(const aer_setting_def *d, const char *t, aer_cfg_value *out, char *err,
                        size_t cap)
 {
     char *end;
     switch (d->type) {
-    case NT_CFG_BOOL:
+    case AER_CFG_BOOL:
         if (!strcasecmp(t, "true") || !strcasecmp(t, "yes") || !strcasecmp(t, "on") || !strcmp(t, "1"))
             out->b = true;
         else if (!strcasecmp(t, "false") || !strcasecmp(t, "no") || !strcasecmp(t, "off") || !strcmp(t, "0"))
             out->b = false;
         else { errf(err, cap, "expected true or false", d); return -1; }
         return 0;
-    case NT_CFG_INT: {
+    case AER_CFG_INT: {
         errno = 0;
         long long v = strtoll(t, &end, 10);
         if (errno || end == t || *end) { errf(err, cap, "expected a whole number", d); return -1; }
@@ -50,7 +50,7 @@ static int parse_value(const nt_setting_def *d, const char *t, nt_cfg_value *out
         out->i = v;
         return 0;
     }
-    case NT_CFG_NUM: {
+    case AER_CFG_NUM: {
         errno = 0;
         double v = strtod(t, &end);
         if (errno || end == t || *end || !isfinite(v)) { errf(err, cap, "expected a number", d); return -1; }
@@ -58,7 +58,7 @@ static int parse_value(const nt_setting_def *d, const char *t, nt_cfg_value *out
         out->n = v;
         return 0;
     }
-    case NT_CFG_STR: {
+    case AER_CFG_STR: {
         size_t n = strlen(t);
         if ((double)n > d->max) { errf(err, cap, "too long", d); return -1; }
         for (size_t i = 0; i < n; i++)
@@ -69,12 +69,12 @@ static int parse_value(const nt_setting_def *d, const char *t, nt_cfg_value *out
         out->s = s;
         return 0;
     }
-    case NT_CFG_ENUM:
+    case AER_CFG_ENUM:
         for (int i = 0; d->choices[i]; i++)
             if (!strcasecmp(t, d->choices[i])) { out->e = i; return 0; }
         errf(err, cap, "not one of the allowed choices", d);
         return -1;
-    case NT_CFG_COLOR: {
+    case AER_CFG_COLOR: {
         if (t[0] != '#' || strlen(t) != 7) { errf(err, cap, "expected #rrggbb", d); return -1; }
         unsigned long v = strtoul(t + 1, &end, 16);
         if (*end) { errf(err, cap, "expected #rrggbb", d); return -1; }
@@ -85,75 +85,75 @@ static int parse_value(const nt_setting_def *d, const char *t, nt_cfg_value *out
     return -1;
 }
 
-static void free_value(const nt_setting_def *d, nt_cfg_value *v)
+static void free_value(const aer_setting_def *d, aer_cfg_value *v)
 {
-    if (d->type == NT_CFG_STR) { free(v->s); v->s = NULL; }
+    if (d->type == AER_CFG_STR) { free(v->s); v->s = NULL; }
 }
 
-int nt_config_init(nt_config *c)
+int aer_config_init(aer_config *c)
 {
-    c->v = calloc(nt_settings_count, sizeof *c->v);
-    c->set = calloc(nt_settings_count, sizeof *c->set);
+    c->v = calloc(aer_settings_count, sizeof *c->v);
+    c->set = calloc(aer_settings_count, sizeof *c->set);
     if (!c->v || !c->set) { free(c->v); free(c->set); c->v = NULL; c->set = NULL; return -1; }
-    for (size_t i = 0; i < nt_settings_count; i++) {
-        if (parse_value(&nt_settings[i], nt_settings[i].def, &c->v[i], NULL, 0) < 0) {
-            nt_config_free(c); /* only on ENOMEM; defaults are tested */
+    for (size_t i = 0; i < aer_settings_count; i++) {
+        if (parse_value(&aer_settings[i], aer_settings[i].def, &c->v[i], NULL, 0) < 0) {
+            aer_config_free(c); /* only on ENOMEM; defaults are tested */
             return -1;
         }
     }
     return 0;
 }
 
-void nt_config_free(nt_config *c)
+void aer_config_free(aer_config *c)
 {
     if (!c->v) return;
-    for (size_t i = 0; i < nt_settings_count; i++) free_value(&nt_settings[i], &c->v[i]);
+    for (size_t i = 0; i < aer_settings_count; i++) free_value(&aer_settings[i], &c->v[i]);
     free(c->v);
     free(c->set);
     c->v = NULL;
     c->set = NULL;
 }
 
-int nt_config_find(const char *section, const char *key)
+int aer_config_find(const char *section, const char *key)
 {
-    for (size_t i = 0; i < nt_settings_count; i++)
-        if (!strcmp(nt_settings[i].section, section) && !strcmp(nt_settings[i].key, key)) return (int)i;
+    for (size_t i = 0; i < aer_settings_count; i++)
+        if (!strcmp(aer_settings[i].section, section) && !strcmp(aer_settings[i].key, key)) return (int)i;
     return -1;
 }
 
-int nt_config_set(nt_config *c, size_t idx, const char *text, char *err, size_t errcap)
+int aer_config_set(aer_config *c, size_t idx, const char *text, char *err, size_t errcap)
 {
-    if (idx >= nt_settings_count) return -1;
-    nt_cfg_value v;
-    if (parse_value(&nt_settings[idx], text, &v, err, errcap) < 0) return -1;
-    free_value(&nt_settings[idx], &c->v[idx]);
+    if (idx >= aer_settings_count) return -1;
+    aer_cfg_value v;
+    if (parse_value(&aer_settings[idx], text, &v, err, errcap) < 0) return -1;
+    free_value(&aer_settings[idx], &c->v[idx]);
     c->v[idx] = v;
     c->set[idx] = true;
     return 0;
 }
 
-void nt_config_reset(nt_config *c, size_t idx)
+void aer_config_reset(aer_config *c, size_t idx)
 {
-    if (idx >= nt_settings_count) return;
-    nt_cfg_value v;
-    if (parse_value(&nt_settings[idx], nt_settings[idx].def, &v, NULL, 0) < 0) return;
-    free_value(&nt_settings[idx], &c->v[idx]);
+    if (idx >= aer_settings_count) return;
+    aer_cfg_value v;
+    if (parse_value(&aer_settings[idx], aer_settings[idx].def, &v, NULL, 0) < 0) return;
+    free_value(&aer_settings[idx], &c->v[idx]);
     c->v[idx] = v;
     c->set[idx] = false;
 }
 
-size_t nt_config_format(const nt_config *c, size_t idx, char *out, size_t cap)
+size_t aer_config_format(const aer_config *c, size_t idx, char *out, size_t cap)
 {
-    const nt_setting_def *d = &nt_settings[idx];
-    const nt_cfg_value *v = &c->v[idx];
+    const aer_setting_def *d = &aer_settings[idx];
+    const aer_cfg_value *v = &c->v[idx];
     int n = 0;
     switch (d->type) {
-    case NT_CFG_BOOL: n = snprintf(out, cap, "%s", v->b ? "true" : "false"); break;
-    case NT_CFG_INT: n = snprintf(out, cap, "%lld", (long long)v->i); break;
-    case NT_CFG_NUM: n = snprintf(out, cap, "%g", v->n); break;
-    case NT_CFG_ENUM: n = snprintf(out, cap, "%s", d->choices[v->e]); break;
-    case NT_CFG_COLOR: n = snprintf(out, cap, "#%06x", (unsigned)v->rgb); break;
-    case NT_CFG_STR: {
+    case AER_CFG_BOOL: n = snprintf(out, cap, "%s", v->b ? "true" : "false"); break;
+    case AER_CFG_INT: n = snprintf(out, cap, "%lld", (long long)v->i); break;
+    case AER_CFG_NUM: n = snprintf(out, cap, "%g", v->n); break;
+    case AER_CFG_ENUM: n = snprintf(out, cap, "%s", d->choices[v->e]); break;
+    case AER_CFG_COLOR: n = snprintf(out, cap, "#%06x", (unsigned)v->rgb); break;
+    case AER_CFG_STR: {
         size_t l = strlen(v->s);
         bool q = l && (v->s[0] == ' ' || v->s[l - 1] == ' ' || v->s[0] == '"');
         n = snprintf(out, cap, q ? "\"%s\"" : "%s", v->s);
@@ -207,7 +207,7 @@ static void scan_line(struct line *L)
     L->vlen = vl;
 }
 
-void nt_config_parse(nt_config *c, const char *text, size_t len, nt_cfg_report rep, void *ctx)
+void aer_config_parse(aer_config *c, const char *text, size_t len, aer_cfg_report rep, void *ctx)
 {
     struct line L = { 0 };
     unsigned lineno = 0;
@@ -222,7 +222,7 @@ void nt_config_parse(nt_config *c, const char *text, size_t len, nt_cfg_report r
         char msg[160];
         if (L.bad) { if (rep) rep(ctx, lineno, "cannot parse line"); continue; }
         if (!L.key[0]) continue;
-        int idx = nt_config_find(L.section, L.key);
+        int idx = aer_config_find(L.section, L.key);
         if (idx < 0) {
             snprintf(msg, sizeof msg, "unknown setting %s.%s (kept, ignored)", L.section, L.key);
             if (rep) rep(ctx, lineno, msg);
@@ -232,7 +232,7 @@ void nt_config_parse(nt_config *c, const char *text, size_t len, nt_cfg_report r
         if (L.vlen >= sizeof val) { if (rep) rep(ctx, lineno, "value too long"); continue; }
         memcpy(val, L.val, L.vlen);
         val[L.vlen] = '\0';
-        if (nt_config_set(c, (size_t)idx, val, msg, sizeof msg) < 0 && rep) rep(ctx, lineno, msg);
+        if (aer_config_set(c, (size_t)idx, val, msg, sizeof msg) < 0 && rep) rep(ctx, lineno, msg);
     }
 }
 
@@ -240,16 +240,16 @@ static char *read_file(const char *path, size_t *len)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return NULL;
-    char *buf = malloc(NT_CONFIG_MAX_FILE + 1);
+    char *buf = malloc(AER_CONFIG_MAX_FILE + 1);
     size_t n = 0;
     if (buf) {
         for (;;) {
-            ssize_t r = read(fd, buf + n, NT_CONFIG_MAX_FILE - n);
+            ssize_t r = read(fd, buf + n, AER_CONFIG_MAX_FILE - n);
             if (r < 0 && errno == EINTR) continue;
             if (r < 0) { free(buf); buf = NULL; break; }
             if (r == 0) break;
             n += (size_t)r;
-            if (n == NT_CONFIG_MAX_FILE) { free(buf); buf = NULL; errno = EFBIG; break; }
+            if (n == AER_CONFIG_MAX_FILE) { free(buf); buf = NULL; errno = EFBIG; break; }
         }
     }
     int e = errno;
@@ -259,12 +259,12 @@ static char *read_file(const char *path, size_t *len)
     return buf;
 }
 
-int nt_config_load(nt_config *c, const char *path, nt_cfg_report rep, void *ctx)
+int aer_config_load(aer_config *c, const char *path, aer_cfg_report rep, void *ctx)
 {
     size_t len;
     char *text = read_file(path, &len);
     if (!text) return errno == ENOENT ? 0 : -1;
-    nt_config_parse(c, text, len, rep, ctx);
+    aer_config_parse(c, text, len, rep, ctx);
     free(text);
     return 0;
 }
@@ -288,21 +288,21 @@ static void put(struct obuf *o, const char *s, size_t n)
 }
 static void puts_(struct obuf *o, const char *s) { put(o, s, strlen(s)); }
 
-static void put_setting(struct obuf *o, const nt_config *c, size_t i)
+static void put_setting(struct obuf *o, const aer_config *c, size_t i)
 {
     char v[1100];
-    size_t n = nt_config_format(c, i, v, sizeof v);
-    puts_(o, nt_settings[i].key);
+    size_t n = aer_config_format(c, i, v, sizeof v);
+    puts_(o, aer_settings[i].key);
     puts_(o, " = ");
     put(o, v, n);
     puts_(o, "\n");
 }
 
 /* Emit set-but-not-yet-written settings belonging to section sec. */
-static void flush_section(struct obuf *o, const nt_config *c, const char *sec, bool *written)
+static void flush_section(struct obuf *o, const aer_config *c, const char *sec, bool *written)
 {
-    for (size_t i = 0; i < nt_settings_count; i++)
-        if (c->set[i] && !written[i] && !strcmp(nt_settings[i].section, sec)) {
+    for (size_t i = 0; i < aer_settings_count; i++)
+        if (c->set[i] && !written[i] && !strcmp(aer_settings[i].section, sec)) {
             put_setting(o, c, i);
             written[i] = true;
         }
@@ -323,16 +323,16 @@ static int mkdir_parent(const char *path)
     return 0;
 }
 
-int nt_config_save(const nt_config *c, const char *path)
+int aer_config_save(const aer_config *c, const char *path)
 {
     size_t len = 0;
     char *old = read_file(path, &len);
     if (!old && errno != ENOENT) return -1;
-    bool *written = calloc(nt_settings_count, sizeof *written);
+    bool *written = calloc(aer_settings_count, sizeof *written);
     struct obuf o = { 0 };
     if (!written) { free(old); return -1; }
 
-    if (!old) puts_(&o, "# nt configuration. Edited by nt Settings; comments are preserved.\n");
+    if (!old) puts_(&o, "# aer configuration. Edited by aer Settings; comments are preserved.\n");
     struct line L = { 0 };
     size_t off = 0;
     while (old && off < len) {
@@ -344,7 +344,7 @@ int nt_config_save(const nt_config *c, const char *path)
         memcpy(prev, L.section, sizeof prev);
         scan_line(&L);
         if (L.is_section) flush_section(&o, c, prev, written); /* append before leaving */
-        int idx = L.key[0] ? nt_config_find(L.section, L.key) : -1;
+        int idx = L.key[0] ? aer_config_find(L.section, L.key) : -1;
         if (idx >= 0) {
             if (c->set[idx] && !written[idx]) { put_setting(&o, c, (size_t)idx); written[idx] = true; }
             continue; /* reset (unset) or duplicate lines are dropped */
@@ -354,12 +354,12 @@ int nt_config_save(const nt_config *c, const char *path)
     }
     flush_section(&o, c, L.section, written);
     /* Sections that did not exist yet. */
-    for (size_t i = 0; i < nt_settings_count; i++) {
+    for (size_t i = 0; i < aer_settings_count; i++) {
         if (!c->set[i] || written[i]) continue;
         puts_(&o, "\n[");
-        puts_(&o, nt_settings[i].section);
+        puts_(&o, aer_settings[i].section);
         puts_(&o, "]\n");
-        flush_section(&o, c, nt_settings[i].section, written);
+        flush_section(&o, c, aer_settings[i].section, written);
     }
     free(old);
     free(written);
@@ -386,15 +386,29 @@ int nt_config_save(const nt_config *c, const char *path)
     return r;
 }
 
-int nt_config_default_path(char *out, size_t cap)
+static int config_path_in(char *out, size_t cap, const char *app)
 {
     const char *x = getenv("XDG_CONFIG_HOME");
     int n;
-    if (x && x[0] == '/') n = snprintf(out, cap, "%s/nt/nt.conf", x);
+    if (x && x[0] == '/') n = snprintf(out, cap, "%s/%s/%s.conf", x, app, app);
     else {
         const char *h = getenv("HOME");
         if (!h || h[0] != '/') return -1;
-        n = snprintf(out, cap, "%s/.config/nt/nt.conf", h);
+        n = snprintf(out, cap, "%s/.config/%s/%s.conf", h, app, app);
     }
     return n > 0 && (size_t)n < cap ? 0 : -1;
+}
+
+/* aer/aer.conf; if it does not exist but a pre-rename nt/nt.conf does, that file is used (and
+ * keeps being edited in place) so existing configurations continue to work. */
+int aer_config_default_path(char *out, size_t cap)
+{
+    if (config_path_in(out, cap, "aer") < 0) return -1;
+    if (access(out, F_OK) == 0) return 0;
+    char legacy[4096];
+    if (config_path_in(legacy, sizeof legacy, "nt") == 0 && access(legacy, F_OK) == 0 &&
+        strlen(legacy) < cap) {
+        memcpy(out, legacy, strlen(legacy) + 1);
+    }
+    return 0;
 }

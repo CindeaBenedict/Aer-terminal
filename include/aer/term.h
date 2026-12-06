@@ -1,0 +1,108 @@
+/* aer_term: pure terminal engine (VT parser + grid + scrollback). No I/O, no platform headers.
+ * Ownership: aer_term owns all cells; pointers returned by accessors are borrowed and valid
+ * until the next call to aer_term_feed/resize/free on the same terminal.
+ * Thread-safety: none; one owner thread. See docs/adr/0002, 0003. */
+#ifndef AER_TERM_H
+#define AER_TERM_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Colour encoding: bits 24..31 = kind, low 24 bits = payload. */
+#define AER_COLOR_DEFAULT 0x00000000u              /* default fg or bg */
+#define AER_COLOR_PALETTE(i) (0x01000000u | ((uint32_t)(i) & 0xffu))
+#define AER_COLOR_RGB(r, g, b) (0x02000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
+#define AER_COLOR_KIND(c) ((c) >> 24)
+enum { AER_COLOR_KIND_DEFAULT = 0, AER_COLOR_KIND_PALETTE = 1, AER_COLOR_KIND_RGB = 2 };
+
+enum aer_attr {
+    AER_ATTR_BOLD = 1u << 0, AER_ATTR_DIM = 1u << 1, AER_ATTR_ITALIC = 1u << 2,
+    AER_ATTR_UNDERLINE = 1u << 3, AER_ATTR_BLINK = 1u << 4, AER_ATTR_INVERSE = 1u << 5,
+    AER_ATTR_HIDDEN = 1u << 6, AER_ATTR_STRIKE = 1u << 7,
+};
+enum aer_cell_flag {
+    AER_CELL_WIDE = 1u << 0,        /* lead cell of a double-width character */
+    AER_CELL_WIDE_SPACER = 1u << 1, /* right half of a wide character; cp = 0 */
+    AER_CELL_WRAPPED = 1u << 2,     /* set on the LAST cell of a row that soft-wrapped */
+};
+/* Combining marks: flags bits 4..15 hold a mark-sequence id (0 = none) into the terminal's
+ * interned table; cp stays the base character. Read the marks with aer_term_marks(). */
+#define AER_CELL_MARK_SHIFT 4u
+#define AER_CELL_MARK_ID(c) ((unsigned)((c)->flags >> AER_CELL_MARK_SHIFT))
+#define AER_MAX_MARKS 3u      /* marks kept per cell; further marks are dropped */
+#define AER_MARK_IDS 4095u    /* distinct mark sequences per terminal; when full, new ones are dropped */
+
+typedef struct aer_cell {
+    uint32_t cp;    /* Unicode scalar; 0 = empty (rendered as blank) */
+    uint32_t fg, bg;
+    uint16_t attrs; /* enum aer_attr */
+    uint16_t flags; /* enum aer_cell_flag */
+} aer_cell;
+
+enum aer_mode {
+    AER_MODE_CURSOR_KEYS_APP = 1u << 0, /* DECCKM */
+    AER_MODE_AUTOWRAP = 1u << 1,        /* DECAWM */
+    AER_MODE_CURSOR_VISIBLE = 1u << 2,  /* DECTCEM */
+    AER_MODE_ALT_SCREEN = 1u << 3,      /* 47/1047/1049 */
+    AER_MODE_BRACKETED_PASTE = 1u << 4, /* 2004 */
+    AER_MODE_KEYPAD_APP = 1u << 5,      /* DECKPAM */
+    AER_MODE_ORIGIN = 1u << 6,          /* DECOM */
+    AER_MODE_INSERT = 1u << 7,          /* IRM */
+    AER_MODE_LNM = 1u << 8,             /* LF also does CR */
+};
+
+enum aer_cursor_style { AER_CURSOR_BLOCK = 0, AER_CURSOR_UNDERLINE = 1, AER_CURSOR_BAR = 2 };
+
+typedef struct aer_cursor {
+    uint16_t x, y;
+    uint8_t style; /* enum aer_cursor_style (DECSCUSR) */
+    bool visible, blink;
+} aer_cursor;
+
+typedef struct aer_term aer_term;
+
+/* cols/rows >= 1 and <= AER_TERM_MAX_DIM. scrollback_bytes: byte budget for history (0 = none).
+ * Returns NULL on invalid size or allocation failure. */
+#define AER_TERM_MAX_DIM 4096u
+aer_term *aer_term_new(uint16_t cols, uint16_t rows, size_t scrollback_bytes);
+void aer_term_free(aer_term *t);
+
+/* Consume untrusted output from the child. Any split point is valid. Never fails. */
+void aer_term_feed(aer_term *t, const uint8_t *buf, size_t len);
+
+/* Returns 0 on success, -1 on invalid size or allocation failure (terminal unchanged). */
+int aer_term_resize(aer_term *t, uint16_t cols, uint16_t rows);
+
+uint16_t aer_term_cols(const aer_term *t);
+uint16_t aer_term_rows(const aer_term *t);
+const aer_cell *aer_term_row(const aer_term *t, uint16_t y); /* visible row, cols cells */
+aer_cursor aer_term_get_cursor(const aer_term *t);
+uint32_t aer_term_modes(const aer_term *t); /* enum aer_mode bitmask */
+
+/* Damage: true if row y changed since last aer_term_clear_damage. */
+bool aer_term_row_dirty(const aer_term *t, uint16_t y);
+void aer_term_clear_damage(aer_term *t);
+
+/* Bytes the terminal wants written back to the PTY (DA, DSR/CPR...). Copies up to cap bytes
+ * and removes them from the internal bounded queue. Returns bytes copied. */
+size_t aer_term_take_response(aer_term *t, uint8_t *out, size_t cap);
+
+/* Window title set via OSC 0/2 (UTF-8, NUL-terminated, sanitized of C0/C1). *changed is set
+ * true once after each change and then cleared. Never NULL. */
+const char *aer_term_title(aer_term *t, bool *changed);
+
+/* Bell count since last call (BEL in ground state). */
+unsigned aer_term_take_bell(aer_term *t);
+
+/* Scrollback history (primary screen only). Index 0 = oldest retained line.
+ * *len receives the stored cell count (trailing blanks trimmed; may be < cols). */
+size_t aer_term_history_lines(const aer_term *t);
+const aer_cell *aer_term_history_row(const aer_term *t, size_t idx, uint16_t *len);
+/* Combining marks attached to cell c (visible or history row of t), in input order. Returns the
+ * count (0..AER_MAX_MARKS), writing at most cap code points to out. */
+size_t aer_term_marks(const aer_term *t, const aer_cell *c, uint32_t *out, size_t cap);
+
+/* Unicode column width of a scalar: 0 (combining/zero-width), 1, or 2. -1 for C0/C1 controls. */
+int aer_wcwidth(uint32_t cp);
+
+#endif

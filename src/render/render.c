@@ -1,4 +1,4 @@
-#include "nt/render.h"
+#include "aer/render.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -16,7 +16,7 @@ static inline uint32_t blend(uint32_t d, uint32_t rgb, uint32_t a)
     return al << 24 | r << 16 | g << 8 | b;
 }
 
-static bool clip(const nt_canvas *cv, int *x, int *y, int *w, int *h)
+static bool clip(const aer_canvas *cv, int *x, int *y, int *w, int *h)
 {
     if (*x < 0) { *w += *x; *x = 0; }
     if (*y < 0) { *h += *y; *y = 0; }
@@ -25,7 +25,7 @@ static bool clip(const nt_canvas *cv, int *x, int *y, int *w, int *h)
     return *w > 0 && *h > 0;
 }
 
-void nt_fill(nt_canvas *cv, int x, int y, int w, int h, uint32_t rgb, uint8_t alpha)
+void aer_fill(aer_canvas *cv, int x, int y, int w, int h, uint32_t rgb, uint8_t alpha)
 {
     if (!clip(cv, &x, &y, &w, &h) || !alpha) return;
     uint32_t px;
@@ -39,7 +39,7 @@ void nt_fill(nt_canvas *cv, int x, int y, int w, int h, uint32_t rgb, uint8_t al
 }
 
 /* Source-over fill with partial alpha (for shades and translucent overlays). */
-static void fill_over(nt_canvas *cv, int x, int y, int w, int h, uint32_t rgb, uint32_t a)
+static void fill_over(aer_canvas *cv, int x, int y, int w, int h, uint32_t rgb, uint32_t a)
 {
     if (!clip(cv, &x, &y, &w, &h)) return;
     for (int j = 0; j < h; j++) {
@@ -48,7 +48,7 @@ static void fill_over(nt_canvas *cv, int x, int y, int w, int h, uint32_t rgb, u
     }
 }
 
-void nt_blend_mask(nt_canvas *cv, int x, int y, const nt_glyph *g, uint32_t rgb)
+void aer_blend_mask(aer_canvas *cv, int x, int y, const aer_glyph *g, uint32_t rgb)
 {
     if (!g || !g->alpha) return;
     int x0 = x, y0 = y, w = g->w, h = g->h;
@@ -81,7 +81,7 @@ void nt_blend_mask(nt_canvas *cv, int x, int y, const nt_glyph *g, uint32_t rgb)
     }
 }
 
-void nt_fill_rounded(nt_canvas *cv, int x, int y, int w, int h, int radius, uint32_t rgb,
+void aer_fill_rounded(aer_canvas *cv, int x, int y, int w, int h, int radius, uint32_t rgb,
                      uint8_t alpha)
 {
     if (radius * 2 > w) radius = w / 2;
@@ -107,7 +107,7 @@ void nt_fill_rounded(nt_canvas *cv, int x, int y, int w, int h, int radius, uint
     }
 }
 
-void nt_stroke_line(nt_canvas *cv, double x0, double y0, double x1, double y1, double width,
+void aer_stroke_line(aer_canvas *cv, double x0, double y0, double x1, double y1, double width,
                     uint32_t rgb)
 {
     double hw = width / 2.0;
@@ -134,11 +134,11 @@ void nt_stroke_line(nt_canvas *cv, double x0, double y0, double x1, double y1, d
     }
 }
 
-uint32_t nt_resolve_color(const nt_palette *p, uint32_t c, bool fg)
+uint32_t aer_resolve_color(const aer_palette *p, uint32_t c, bool fg)
 {
-    switch (NT_COLOR_KIND(c)) {
-    case NT_COLOR_KIND_PALETTE: return p->ansi[c & 0xff];
-    case NT_COLOR_KIND_RGB: return c & 0xffffff;
+    switch (AER_COLOR_KIND(c)) {
+    case AER_COLOR_KIND_PALETTE: return p->ansi[c & 0xff];
+    case AER_COLOR_KIND_RGB: return c & 0xffffff;
     default: return fg ? p->fg : p->bg;
     }
 }
@@ -169,7 +169,7 @@ static const char box_arms[128][5] = {
     "0001","1000","0100","0010","0002","2000","0200","0020","0201","1020","0102","2010",
 };
 
-static void draw_arms(nt_canvas *cv, int x, int y, const nt_metrics *m, const char *a, uint32_t c)
+static void draw_arms(aer_canvas *cv, int x, int y, const aer_metrics *m, const char *a, uint32_t c)
 {
     int t1 = m->line, t2 = m->line * 2 + (m->line == 1);
     int cx = x + m->cw / 2, cy = y + m->ch / 2;
@@ -188,19 +188,19 @@ static void draw_arms(nt_canvas *cv, int x, int y, const nt_metrics *m, const ch
         for (int k = 0; k < (dbl ? 2 : 1); k++) {
             int o = offs[k];
             if (i == 0) /* up */
-                nt_fill(cv, cx - t / 2 + o, y, t, cy - y + (maxh + 1) / 2, c, 255);
+                aer_fill(cv, cx - t / 2 + o, y, t, cy - y + (maxh + 1) / 2, c, 255);
             else if (i == 2) /* down */
-                nt_fill(cv, cx - t / 2 + o, cy - maxh / 2, t, y + m->ch - (cy - maxh / 2), c, 255);
+                aer_fill(cv, cx - t / 2 + o, cy - maxh / 2, t, y + m->ch - (cy - maxh / 2), c, 255);
             else if (i == 1) /* right */
-                nt_fill(cv, cx - maxv / 2, cy - t / 2 + o, x + m->cw - (cx - maxv / 2), t, c, 255);
+                aer_fill(cv, cx - maxv / 2, cy - t / 2 + o, x + m->cw - (cx - maxv / 2), t, c, 255);
             else /* left */
-                nt_fill(cv, x, cy - t / 2 + o, cx - x + (maxv + 1) / 2, t, c, 255);
+                aer_fill(cv, x, cy - t / 2 + o, cx - x + (maxv + 1) / 2, t, c, 255);
         }
     }
 }
 
 /* Rounded corner: quarter arc of radius r joining the two arms. q: 0 ╭ 1 ╮ 2 ╯ 3 ╰ */
-static void draw_arc(nt_canvas *cv, int x, int y, const nt_metrics *m, int q, uint32_t c)
+static void draw_arc(aer_canvas *cv, int x, int y, const aer_metrics *m, int q, uint32_t c)
 {
     double t = m->line;
     /* Same centre as straight arms: integer fills cover [c - t/2, c - t/2 + t). */
@@ -232,7 +232,7 @@ static void draw_arc(nt_canvas *cv, int x, int y, const nt_metrics *m, int q, ui
     }
 }
 
-bool nt_draw_box(nt_canvas *cv, int x, int y, const nt_metrics *m, uint32_t cp, uint32_t c)
+bool aer_draw_box(aer_canvas *cv, int x, int y, const aer_metrics *m, uint32_t cp, uint32_t c)
 {
     int cw = m->cw, ch = m->ch;
     if (cp >= 0x2500 && cp <= 0x257f) {
@@ -243,42 +243,42 @@ bool nt_draw_box(nt_canvas *cv, int x, int y, const nt_metrics *m, uint32_t cp, 
         return true;
     }
     if (cp < 0x2580 || cp > 0x259f) return false;
-    if (cp == 0x2580) nt_fill(cv, x, y, cw, ch / 2, c, 255);
-    else if (cp <= 0x2588) { int h = ch * (int)(cp - 0x2580) / 8; nt_fill(cv, x, y + ch - h, cw, h, c, 255); }
-    else if (cp <= 0x258f) nt_fill(cv, x, y, cw * (int)(0x2590 - cp) / 8, ch, c, 255);
-    else if (cp == 0x2590) nt_fill(cv, x + cw / 2, y, cw - cw / 2, ch, c, 255);
+    if (cp == 0x2580) aer_fill(cv, x, y, cw, ch / 2, c, 255);
+    else if (cp <= 0x2588) { int h = ch * (int)(cp - 0x2580) / 8; aer_fill(cv, x, y + ch - h, cw, h, c, 255); }
+    else if (cp <= 0x258f) aer_fill(cv, x, y, cw * (int)(0x2590 - cp) / 8, ch, c, 255);
+    else if (cp == 0x2590) aer_fill(cv, x + cw / 2, y, cw - cw / 2, ch, c, 255);
     else if (cp <= 0x2593) fill_over(cv, x, y, cw, ch, c, 64u * (cp - 0x2590));
-    else if (cp == 0x2594) nt_fill(cv, x, y, cw, (ch + 7) / 8, c, 255);
-    else if (cp == 0x2595) nt_fill(cv, x + cw - (cw + 7) / 8, y, (cw + 7) / 8, ch, c, 255);
+    else if (cp == 0x2594) aer_fill(cv, x, y, cw, (ch + 7) / 8, c, 255);
+    else if (cp == 0x2595) aer_fill(cv, x + cw - (cw + 7) / 8, y, (cw + 7) / 8, ch, c, 255);
     else {
         static const uint8_t quad[10] = { 4, 8, 1, 1 | 4 | 8, 1 | 8, 1 | 2 | 4, 1 | 2 | 8, 2, 2 | 4, 2 | 4 | 8 };
         uint8_t q = quad[cp - 0x2596];
         int hw = cw / 2, hh = ch / 2;
-        if (q & 1) nt_fill(cv, x, y, hw, hh, c, 255);
-        if (q & 2) nt_fill(cv, x + hw, y, cw - hw, hh, c, 255);
-        if (q & 4) nt_fill(cv, x, y + hh, hw, ch - hh, c, 255);
-        if (q & 8) nt_fill(cv, x + hw, y + hh, cw - hw, ch - hh, c, 255);
+        if (q & 1) aer_fill(cv, x, y, hw, hh, c, 255);
+        if (q & 2) aer_fill(cv, x + hw, y, cw - hw, hh, c, 255);
+        if (q & 4) aer_fill(cv, x, y + hh, hw, ch - hh, c, 255);
+        if (q & 8) aer_fill(cv, x + hw, y + hh, cw - hw, ch - hh, c, 255);
     }
     return true;
 }
 
 /* ---- rows ---- */
 
-void nt_render_row(const nt_render_ctx *r, int y, const nt_cell *row, int cols,
-                   const nt_span *spans, int nspans, int cursor_x, nt_cursor cursor,
+void aer_render_row(const aer_render_ctx *r, int y, const aer_cell *row, int cols,
+                   const aer_span *spans, int nspans, int cursor_x, aer_cursor cursor,
                    bool focused)
 {
-    const nt_metrics *m = r->m;
-    const nt_palette *p = r->pal;
+    const aer_metrics *m = r->m;
+    const aer_palette *p = r->pal;
     int py = r->oy + y * m->ch;
     /* Row-band canvas: glyph overhang may cross columns but never into other rows, so
      * damage stays row-granular. */
     if (py >= r->cv->h || py + m->ch <= 0) return;
-    nt_canvas band = { r->cv->px + (ptrdiff_t)py * r->cv->stride, r->cv->w, m->ch, r->cv->stride };
+    aer_canvas band = { r->cv->px + (ptrdiff_t)py * r->cv->stride, r->cv->w, m->ch, r->cv->stride };
     if (py < 0 || py + m->ch > r->cv->h) return; /* partial rows: caller sizes grid to fit */
 
     bool block_cursor = cursor_x >= 0 && cursor_x < cols && cursor.visible && focused &&
-                        cursor.style == NT_CURSOR_BLOCK;
+                        cursor.style == AER_CURSOR_BLOCK;
 
     /* Pass 1: backgrounds, merged into runs. */
     int run_x = 0;
@@ -288,18 +288,18 @@ void nt_render_row(const nt_render_ctx *r, int y, const nt_cell *row, int cols,
         uint32_t bgc = 0;
         uint8_t a = 255;
         if (x < cols) {
-            const nt_cell *c = &row[x];
-            bool inv = c->attrs & NT_ATTR_INVERSE;
+            const aer_cell *c = &row[x];
+            bool inv = c->attrs & AER_ATTR_INVERSE;
             uint32_t bgv = inv ? c->fg : c->bg;
-            bgc = nt_resolve_color(p, bgv, inv);
+            bgc = aer_resolve_color(p, bgv, inv);
             /* Default background honours opacity; explicit colours stay opaque. */
-            if (!inv && NT_COLOR_KIND(c->bg) == NT_COLOR_KIND_DEFAULT) a = r->bg_alpha;
+            if (!inv && AER_COLOR_KIND(c->bg) == AER_COLOR_KIND_DEFAULT) a = r->bg_alpha;
             for (int s = 0; s < nspans; s++)
                 if (x >= spans[s].x0 && x < spans[s].x1) { bgc = spans[s].bg; a = 255; }
             if (block_cursor && x == cursor_x) { bgc = p->cursor; a = 255; }
         }
         if (x == cols || x == 0 || bgc != run_c || a != run_a) {
-            if (x > run_x) nt_fill(&band, r->ox + run_x * m->cw, 0, (x - run_x) * m->cw, m->ch, run_c, run_a);
+            if (x > run_x) aer_fill(&band, r->ox + run_x * m->cw, 0, (x - run_x) * m->cw, m->ch, run_c, run_a);
             run_x = x;
             run_c = bgc;
             run_a = a;
@@ -308,56 +308,56 @@ void nt_render_row(const nt_render_ctx *r, int y, const nt_cell *row, int cols,
 
     /* Pass 2: glyphs and decorations. */
     for (int x = 0; x < cols; x++) {
-        const nt_cell *c = &row[x];
-        if (c->flags & NT_CELL_WIDE_SPACER) continue;
-        bool inv = c->attrs & NT_ATTR_INVERSE;
-        uint32_t fgc = nt_resolve_color(p, inv ? c->bg : c->fg, !inv);
+        const aer_cell *c = &row[x];
+        if (c->flags & AER_CELL_WIDE_SPACER) continue;
+        bool inv = c->attrs & AER_ATTR_INVERSE;
+        uint32_t fgc = aer_resolve_color(p, inv ? c->bg : c->fg, !inv);
         if (block_cursor && x == cursor_x) fgc = p->cursor_text;
-        else if (c->attrs & NT_ATTR_DIM) fgc = mix(fgc, nt_resolve_color(p, c->bg, false), 150);
+        else if (c->attrs & AER_ATTR_DIM) fgc = mix(fgc, aer_resolve_color(p, c->bg, false), 150);
         int px = r->ox + x * m->cw;
-        if (c->cp > ' ' && !(c->attrs & NT_ATTR_HIDDEN)) {
-            if (!nt_draw_box(&band, px, 0, m, c->cp, fgc)) {
-                unsigned style = (c->attrs & NT_ATTR_BOLD ? NT_STYLE_BOLD : 0u) |
-                                 (c->attrs & NT_ATTR_ITALIC ? NT_STYLE_ITALIC : 0u);
-                const nt_glyph *g = r->glyph ? r->glyph(r->glyph_ctx, c->cp, style) : NULL;
-                if (g) nt_blend_mask(&band, px + g->left, m->ascent - g->top, g, fgc);
+        if (c->cp > ' ' && !(c->attrs & AER_ATTR_HIDDEN)) {
+            if (!aer_draw_box(&band, px, 0, m, c->cp, fgc)) {
+                unsigned style = (c->attrs & AER_ATTR_BOLD ? AER_STYLE_BOLD : 0u) |
+                                 (c->attrs & AER_ATTR_ITALIC ? AER_STYLE_ITALIC : 0u);
+                const aer_glyph *g = r->glyph ? r->glyph(r->glyph_ctx, c->cp, style) : NULL;
+                if (g) aer_blend_mask(&band, px + g->left, m->ascent - g->top, g, fgc);
             }
         }
-        int cells = (c->flags & NT_CELL_WIDE) ? 2 : 1;
-        if (NT_CELL_MARK_ID(c) && r->marks && r->glyph && !(c->attrs & NT_ATTR_HIDDEN)) {
+        int cells = (c->flags & AER_CELL_WIDE) ? 2 : 1;
+        if (AER_CELL_MARK_ID(c) && r->marks && r->glyph && !(c->attrs & AER_ATTR_HIDDEN)) {
             /* No shaping: a zero-advance mark with a negative left bearing is designed for the pen
              * position after its base; otherwise it is placed at the cell origin. */
-            uint32_t mk[NT_MAX_MARKS];
-            size_t n = r->marks(r->marks_ctx, c, mk, NT_MAX_MARKS);
-            unsigned style = (c->attrs & NT_ATTR_BOLD ? NT_STYLE_BOLD : 0u) |
-                             (c->attrs & NT_ATTR_ITALIC ? NT_STYLE_ITALIC : 0u);
-            for (size_t i = 0; i < n && i < NT_MAX_MARKS; i++) {
-                const nt_glyph *g = r->glyph(r->glyph_ctx, mk[i], style);
+            uint32_t mk[AER_MAX_MARKS];
+            size_t n = r->marks(r->marks_ctx, c, mk, AER_MAX_MARKS);
+            unsigned style = (c->attrs & AER_ATTR_BOLD ? AER_STYLE_BOLD : 0u) |
+                             (c->attrs & AER_ATTR_ITALIC ? AER_STYLE_ITALIC : 0u);
+            for (size_t i = 0; i < n && i < AER_MAX_MARKS; i++) {
+                const aer_glyph *g = r->glyph(r->glyph_ctx, mk[i], style);
                 if (!g || !g->alpha) continue;
                 int pen = g->left < 0 ? px + cells * m->cw : px;
-                nt_blend_mask(&band, pen + g->left, m->ascent - g->top, g, fgc);
+                aer_blend_mask(&band, pen + g->left, m->ascent - g->top, g, fgc);
             }
         }
-        if (c->attrs & NT_ATTR_UNDERLINE)
-            nt_fill(&band, px, m->underline_y, cells * m->cw, m->line, fgc, 255);
-        if (c->attrs & NT_ATTR_STRIKE)
-            nt_fill(&band, px, m->ascent - m->ch / 4, cells * m->cw, m->line, fgc, 255);
+        if (c->attrs & AER_ATTR_UNDERLINE)
+            aer_fill(&band, px, m->underline_y, cells * m->cw, m->line, fgc, 255);
+        if (c->attrs & AER_ATTR_STRIKE)
+            aer_fill(&band, px, m->ascent - m->ch / 4, cells * m->cw, m->line, fgc, 255);
     }
 
     /* Pass 3: non-block or unfocused cursor. */
     if (cursor_x >= 0 && cursor_x < cols && cursor.visible && !block_cursor) {
         int px = r->ox + cursor_x * m->cw;
-        int w = (row[cursor_x].flags & NT_CELL_WIDE) ? 2 * m->cw : m->cw;
+        int w = (row[cursor_x].flags & AER_CELL_WIDE) ? 2 * m->cw : m->cw;
         int t = m->line > 1 ? m->line : 2;
         if (!focused) { /* hollow block */
-            nt_fill(&band, px, 0, w, m->line, p->cursor, 255);
-            nt_fill(&band, px, m->ch - m->line, w, m->line, p->cursor, 255);
-            nt_fill(&band, px, 0, m->line, m->ch, p->cursor, 255);
-            nt_fill(&band, px + w - m->line, 0, m->line, m->ch, p->cursor, 255);
-        } else if (cursor.style == NT_CURSOR_BAR) {
-            nt_fill(&band, px, 0, t, m->ch, p->cursor, 255);
+            aer_fill(&band, px, 0, w, m->line, p->cursor, 255);
+            aer_fill(&band, px, m->ch - m->line, w, m->line, p->cursor, 255);
+            aer_fill(&band, px, 0, m->line, m->ch, p->cursor, 255);
+            aer_fill(&band, px + w - m->line, 0, m->line, m->ch, p->cursor, 255);
+        } else if (cursor.style == AER_CURSOR_BAR) {
+            aer_fill(&band, px, 0, t, m->ch, p->cursor, 255);
         } else {
-            nt_fill(&band, px, m->ch - t, w, t, p->cursor, 255);
+            aer_fill(&band, px, m->ch - t, w, t, p->cursor, 255);
         }
     }
 }
