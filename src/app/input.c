@@ -94,18 +94,50 @@ size_t nt_key_encode(uint32_t ks, const char *text, size_t tlen, unsigned mods,
     return n;
 }
 
+/* Length of the well-formed UTF-8 sequence at p (1..4), 0 if malformed (overlong, surrogate,
+ * > U+10FFFF, truncated). */
+static size_t utf8_len(const unsigned char *p, size_t n)
+{
+    unsigned char c = p[0];
+    size_t k;
+    uint32_t cp;
+    if (c < 0x80) return 1;
+    if (c >= 0xc2 && c <= 0xdf) { k = 2; cp = c & 0x1fu; }
+    else if (c >= 0xe0 && c <= 0xef) { k = 3; cp = c & 0x0fu; }
+    else if (c >= 0xf0 && c <= 0xf4) { k = 4; cp = c & 0x07u; }
+    else return 0;
+    if (n < k) return 0;
+    for (size_t i = 1; i < k; i++) {
+        if ((p[i] & 0xc0) != 0x80) return 0;
+        cp = cp << 6 | (p[i] & 0x3fu);
+    }
+    if ((k == 3 && cp < 0x800) || (k == 4 && (cp < 0x10000 || cp > 0x10ffff)) ||
+        (cp >= 0xd800 && cp <= 0xdfff)) return 0;
+    return k;
+}
+
 size_t nt_paste_encode(const char *text, size_t len, uint32_t modes, char *out, size_t cap)
 {
     bool br = modes & NT_MODE_BRACKETED_PASTE;
     size_t n = 0;
     if (cap < len + 12) return 0;
     if (br) { memcpy(out, "\x1b[200~", 6); n = 6; }
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)text[i];
+    const unsigned char *u = (const unsigned char *)text;
+    for (size_t i = 0; i < len;) {
+        unsigned char c = u[i];
+        size_t k = utf8_len(u + i, len - i);
         /* Strip ESC so pasted data can never terminate bracketed paste or inject sequences;
-         * other C0 except tab/newline are dropped too (common terminal practice). */
-        if (c == 0x1b || (c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7f) continue;
-        out[n++] = c == '\n' ? '\r' : (char)c;
+         * other C0 except tab/newline, DEL, C1 (U+0080..U+009F, which 8-bit-aware programs may
+         * read as CSI etc.) and malformed UTF-8 bytes are dropped too. Output never grows. */
+        if (k == 0) { i++; continue; }
+        if (k == 1) {
+            if (!(c == 0x1b || (c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7f))
+                out[n++] = c == '\n' ? '\r' : (char)c;
+        } else if (!(c == 0xc2 && u[i + 1] < 0xa0)) {
+            memcpy(out + n, u + i, k);
+            n += k;
+        }
+        i += k;
     }
     if (br) { memcpy(out + n, "\x1b[201~", 6); n += 6; }
     return n;

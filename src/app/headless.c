@@ -10,6 +10,7 @@
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "loop.h"
@@ -19,12 +20,24 @@ struct hl {
     nt_loop loop;
     nt_session s;
     int sfd;
+    int quit_sig;      /* SIGINT/SIGTERM that stopped the loop, 0 if none */
     bool stdin_open;
+    bool stdin_paused; /* removed from epoll while the PTY write queue is over half full */
 };
+
+static void on_stdin(void *ctx, int fd, uint32_t ev);
 
 static void update_pty_interest(struct hl *h)
 {
     if (h->s.pty.master < 0) return;
+    /* Backpressure: a level-triggered stdin left in epoll would spin while we refuse to read. */
+    bool full = nt_pty_pending(&h->s.pty) > NT_PTY_WQ_CAP / 2;
+    if (h->stdin_open && full && !h->stdin_paused) {
+        nt_loop_del(&h->loop, 0);
+        h->stdin_paused = true;
+    } else if (h->stdin_open && !full && h->stdin_paused) {
+        h->stdin_paused = nt_loop_add(&h->loop, 0, EPOLLIN, on_stdin, h) < 0;
+    }
     nt_loop_mod(&h->loop, h->s.pty.master,
                 EPOLLIN | (nt_pty_pending(&h->s.pty) ? EPOLLOUT : 0u));
 }
@@ -47,7 +60,7 @@ static void on_stdin(void *ctx, int fd, uint32_t ev)
     struct hl *h = ctx;
     (void)ev;
     uint8_t buf[4096];
-    if (nt_pty_pending(&h->s.pty) > NT_PTY_WQ_CAP / 2) return; /* backpressure */
+    if (nt_pty_pending(&h->s.pty) > NT_PTY_WQ_CAP / 2) { update_pty_interest(h); return; }
     ssize_t n = read(fd, buf, sizeof buf);
     if (n < 0 && (errno == EINTR || errno == EAGAIN)) return;
     if (n <= 0) {
@@ -71,6 +84,7 @@ static void on_signal(void *ctx, int fd, uint32_t ev)
             if (nt_pty_reap(&h->s.pty) == 1) h->s.exited = true;
         } else {
             h->loop.quit = true; /* SIGINT/SIGTERM */
+            h->quit_sig = (int)si.ssi_signo;
         }
     }
 }
@@ -127,15 +141,25 @@ int nt_headless_main(const char *const *argv, uint16_t cols, uint16_t rows)
     while (!h.loop.quit && !(h.s.eof && h.s.exited)) {
         if (nt_loop_run_once(&h.loop, -1) < 0) break;
     }
-    if (!h.s.exited) { /* interrupted: hang up the child and collect it */
+    if (!h.s.exited && h.s.pty.pid > 0) { /* interrupted: hang up, then kill after 1 s */
+        pid_t pid = h.s.pty.pid;
         nt_pty_close(&h.s.pty);
-        waitpid(-1, NULL, 0);
+        int reaped = 0;
+        for (int i = 0; i < 100 && (reaped = nt_pty_reap(&h.s.pty)) == 0; i++)
+            nanosleep(&(struct timespec){ 0, 10 * 1000 * 1000 }, NULL);
+        if (reaped == 0) {
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+            h.s.pty.pid = -1;
+        }
     }
     dump_screen(h.s.term, stdout);
     int st = h.s.pty.exit_status;
     nt_session_stop(&h.s);
     close(h.sfd);
     nt_loop_fini(&h.loop);
+    if (h.quit_sig) return 128 + h.quit_sig; /* interrupted run is never reported as success */
     if (WIFEXITED(st)) return WEXITSTATUS(st);
     return 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
 }

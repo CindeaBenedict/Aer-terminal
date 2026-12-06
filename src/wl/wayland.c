@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon-compose.h>
@@ -94,6 +95,8 @@ struct nt_win {
     size_t clip_len;
     struct wl_data_offer *offer;     /* current selection offer */
     bool offer_utf8, offer_text;
+    struct wl_data_offer *pending;   /* newest offer, not yet known as selection or DnD */
+    bool pending_utf8, pending_text;
     int paste_fd;
     char *paste_buf;
     size_t paste_len;
@@ -524,12 +527,14 @@ static const struct wl_pointer_listener ptr_listener = {
 
 /* ---- clipboard ---- */
 
+static void paste_abort(nt_win *w);
+
 static void offer_mime(void *data, struct wl_data_offer *o, const char *mime)
 {
     nt_win *w = data;
-    if (o != w->offer) return;
-    if (!strcmp(mime, "text/plain;charset=utf-8")) w->offer_utf8 = true;
-    else if (!strcmp(mime, "text/plain") || !strcmp(mime, "UTF8_STRING")) w->offer_text = true;
+    if (o != w->pending) return; /* mime types are announced right after data_offer */
+    if (!strcmp(mime, "text/plain;charset=utf-8")) w->pending_utf8 = true;
+    else if (!strcmp(mime, "text/plain") || !strcmp(mime, "UTF8_STRING")) w->pending_text = true;
 }
 static void offer_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
 static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
@@ -539,14 +544,20 @@ static void dd_offer(void *data, struct wl_data_device *dd, struct wl_data_offer
 {
     (void)dd;
     nt_win *w = data;
-    /* New offers arrive before selection; track the most recent one's mime types. */
-    w->offer_utf8 = w->offer_text = false;
-    if (w->offer && w->offer != o) { wl_data_offer_destroy(w->offer); }
-    w->offer = o;
+    /* An offer is followed by either selection (clipboard) or enter (drag and drop); until
+     * then it must not replace the current clipboard offer. */
+    if (w->pending) wl_data_offer_destroy(w->pending);
+    w->pending = o;
+    w->pending_utf8 = w->pending_text = false;
     wl_data_offer_add_listener(o, &offer_listener, w);
 }
-static void dd_enter(void *d, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
-{ (void)d; (void)dd; (void)s; (void)sf; (void)x; (void)y; (void)o; }
+static void dd_enter(void *data, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
+{
+    (void)dd; (void)s; (void)sf; (void)x; (void)y;
+    nt_win *w = data;
+    /* Drag and drop is not supported: drop the offer (a NULL accept is implied). */
+    if (o && o == w->pending) { wl_data_offer_destroy(o); w->pending = NULL; }
+}
 static void dd_leave(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
 static void dd_motion(void *d, struct wl_data_device *dd, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dd; (void)t; (void)x; (void)y; }
 static void dd_drop(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
@@ -554,7 +565,17 @@ static void dd_selection(void *data, struct wl_data_device *dd, struct wl_data_o
 {
     (void)dd;
     nt_win *w = data;
-    if (!o && w->offer) { wl_data_offer_destroy(w->offer); w->offer = NULL; }
+    if (o == w->offer) return;
+    paste_abort(w); /* a paste from the previous selection is stale */
+    if (w->offer) wl_data_offer_destroy(w->offer);
+    w->offer = NULL;
+    w->offer_utf8 = w->offer_text = false;
+    if (o && o == w->pending) {
+        w->offer = o;
+        w->offer_utf8 = w->pending_utf8;
+        w->offer_text = w->pending_text;
+        w->pending = NULL;
+    }
 }
 static const struct wl_data_device_listener dd_listener = { dd_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
 
@@ -563,15 +584,23 @@ static void src_send(void *data, struct wl_data_source *s, const char *mime, int
 {
     (void)s; (void)mime;
     nt_win *w = data;
-    /* Bounded blocking write with timeout so a stalled receiver cannot hang us forever. */
+    /* The receiver's fd may be blocking: force non-blocking and bound the total time, so a
+     * reader that stops reading cannot stall the UI thread for more than SEND_BUDGET_MS. */
+    enum { SEND_BUDGET_MS = 500 };
+    int fl = fcntl(fd, F_GETFL);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) { close(fd); return; }
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     size_t off = 0;
     while (off < w->clip_len) {
-        struct pollfd p = { fd, POLLOUT, 0 };
-        if (poll(&p, 1, 1000) <= 0) break;
         ssize_t n = write(fd, w->clip + off, w->clip_len - off);
+        if (n > 0) { off += (size_t)n; continue; }
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        off += (size_t)n;
+        if (n < 0 && errno != EAGAIN) break;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        long left = SEND_BUDGET_MS - ((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
+        struct pollfd p = { fd, POLLOUT, 0 };
+        if (left <= 0 || poll(&p, 1, (int)left) <= 0) break; /* truncated paste, UI stays live */
     }
     close(fd);
 }
@@ -611,6 +640,17 @@ static void paste_finish(nt_win *w)
     close(w->paste_fd);
     w->paste_fd = -1;
     if (w->h.paste && w->paste_len) w->h.paste(w->h.ud, w->paste_buf, w->paste_len);
+    free(w->paste_buf);
+    w->paste_buf = NULL;
+    w->paste_len = 0;
+}
+
+static void paste_abort(nt_win *w)
+{
+    if (w->paste_fd < 0) return;
+    if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->paste_fd, false);
+    close(w->paste_fd);
+    w->paste_fd = -1;
     free(w->paste_buf);
     w->paste_buf = NULL;
     w->paste_len = 0;
@@ -767,6 +807,7 @@ void nt_win_destroy(nt_win *w)
     if (w->frame_cb) wl_callback_destroy(w->frame_cb);
     if (w->src) wl_data_source_destroy(w->src);
     if (w->offer) wl_data_offer_destroy(w->offer);
+    if (w->pending) wl_data_offer_destroy(w->pending);
     if (w->ddev) wl_data_device_destroy(w->ddev);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->top) xdg_toplevel_destroy(w->top);

@@ -1,5 +1,6 @@
 #include "session.h"
 
+#include <stdio.h>
 #include <errno.h>
 #include <string.h>
 
@@ -41,7 +42,10 @@ size_t nt_session_pump(nt_session *s, bool *more)
 int nt_session_resize(nt_session *s, uint16_t cols, uint16_t rows, uint16_t px_w, uint16_t px_h)
 {
     if (nt_term_resize(s->term, cols, rows) < 0) return -1;
-    return nt_pty_resize(&s->pty, cols, rows, px_w, px_h);
+    /* The grid has the new size now; callers must adopt it even if the ioctl fails, or their
+     * view of the geometry and the grid's would disagree. The child just keeps the old size. */
+    if (nt_pty_resize(&s->pty, cols, rows, px_w, px_h) < 0) fprintf(stderr, "nt: TIOCSWINSZ failed\n");
+    return 0;
 }
 
 void nt_session_stop(nt_session *s)

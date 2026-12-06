@@ -516,6 +516,16 @@ static void after_output(gui *g)
     const char *title = nt_term_title(t, &changed);
     if (changed) {
         snprintf(g->title, sizeof g->title, "%s", title[0] ? title : "nt");
+        size_t tl = strlen(g->title); /* truncation must not split a UTF-8 sequence */
+        if (tl == sizeof g->title - 1) {
+            size_t k = tl;
+            while (k > 0 && ((unsigned char)g->title[k - 1] & 0xc0) == 0x80) k--;
+            if (k > 0 && (unsigned char)g->title[k - 1] >= 0xc0) {
+                unsigned char lead = (unsigned char)g->title[k - 1];
+                size_t need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
+                if (tl - (k - 1) < need) g->title[k - 1] = 0;
+            }
+        }
         nt_win_set_title(g->win, g->title);
         g->chrome_mod = g->frame + 1;
         g->want_draw = true;

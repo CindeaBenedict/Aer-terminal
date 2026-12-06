@@ -12,8 +12,9 @@ enum { NT_MOD_SHIFT = 1, NT_MOD_ALT = 2, NT_MOD_CTRL = 4, NT_MOD_SUPER = 8 };
 size_t nt_key_encode(uint32_t keysym, const char *text, size_t text_len, unsigned mods,
                      uint32_t term_modes, char *out, size_t cap);
 
-/* Wrap pasted text for bracketed paste if enabled, removing ESC sequences that could end the
- * paste early. Returns bytes written into out (cap must be >= len + 12). */
+/* Wrap pasted text for bracketed paste if enabled, removing ESC, C0 (except TAB/LF/CR), DEL, C1
+ * and malformed UTF-8, so the paste cannot end early or inject sequences; never grows the
+ * text. Returns bytes written into out (cap must be >= len + 12). */
 size_t nt_paste_encode(const char *text, size_t len, uint32_t term_modes, char *out, size_t cap);
 
 #endif

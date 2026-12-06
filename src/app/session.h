@@ -21,6 +21,7 @@ int nt_session_start(nt_session *s, const char *const *argv, const char *cwd, ui
 /* Read and parse available output up to the budget, then write terminal responses back.
  * Returns bytes parsed; sets s->eof at end of stream. *more = budget exhausted, data may remain. */
 size_t nt_session_pump(nt_session *s, bool *more);
+/* -1 only if the grid kept its old size; a failed PTY ioctl is logged, not reported. */
 int nt_session_resize(nt_session *s, uint16_t cols, uint16_t rows, uint16_t px_w, uint16_t px_h);
 void nt_session_stop(nt_session *s);
 
