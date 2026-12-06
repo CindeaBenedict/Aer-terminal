@@ -1,45 +1,121 @@
-# Design system
+# aer design system
 
-Goal: a calm, precise, modern interface that disappears behind the terminal. All chrome is drawn
-by our own CPU primitives (`include/nt/render.h`); no GUI toolkit. Tokens live in
-`src/render/theme.c` and are the only source of colour.
+**aer — Nothing unnecessary.**
+
+aer combines Swiss typographic discipline with a refined native look. The terminal is always the
+subject; the chrome is quiet and exact, and it disappears when it is not being used.
+
+This document is the reference for every interface surface. Values here are implemented in
+`src/render/theme.c` (colours) and `src/app/gui.c` (metrics). Change them here first.
 
 ## Principles
-- Content first: by default no tab bar (shown only with ≥2 tabs), no status bar, no AI controls.
-- One accent colour, used for focus, the active tab and primary actions only.
-- Hairline borders (1 logical px), no gradients, no drop shadows except one soft shadow under
-  floating surfaces (palette, menus).
-- Motion is optional and off when `animations = false`; never animate the terminal grid.
+1. **The terminal is primary.** The chrome takes the minimum space and uses lower contrast than the
+   text. Panels open on demand and close without residue.
+2. **Grid and alignment.** Every element sits on a 4 px logical grid. Left edges align across
+   regions: sidebar text, tab text and terminal padding share a common inset.
+3. **Asymmetric balance.** Navigation and identity sit on the left; window controls sit on the
+   right; the middle stays empty as a drag area.
+4. **One accent.** Swiss red marks only the current item and destructive hover. It never appears
+   as decoration.
+5. **No fake controls.** A control appears only when the feature behind it works.
+6. **Performance is a design constraint.** Nothing animates continuously. Surfaces are flat fills
+   and cached glyphs. Effects come from the compositor (window opacity), not from per-frame blur.
 
-## Colour tokens (dark / light)
+## Colour
 | Token | Dark | Light | Use |
 |---|---|---|---|
-| bg | #121418 | #fafafb | terminal background |
-| fg | #d7dae0 | #23262d | terminal text |
-| surface | #181b20 | #f0f1f3 | title bar, tabs, sidebars |
-| surface_raised | #1f232a | #ffffff | palette, menus, settings cards |
-| border | #2a2e36 | #dcdee3 | hairlines |
-| text / text_muted | #e3e5ea / #8b919c | #23262d / #666b75 | UI text |
-| accent / accent_text | #7aa5f5 / #0f1218 | #2c5fd0 / #ffffff | focus, active, primary |
-| selection | #2a3445 | #d3def5 | text selection |
-| danger | #ec7a83 | #b5303c | destructive actions |
+| `bg` | #101114 | #F8F9FA | terminal background |
+| `surface` | #181A1F | #E9EAED | window frame: title bar, tab strip, sidebar |
+| `surface_raised` | #22242A | #FFFFFF | hover, current item, popovers, settings panels |
+| `border` | #343740 | #D5D8DE | hairlines, pane gaps |
+| `text` | #F2F3F5 | #17181C | primary text |
+| `text_muted` | #9297A3 | #626873 | secondary text, inactive tabs, key hints |
+| `accent` | #FF3038 | #D52B27 | current-item indicator, focus, destructive hover |
+| `accent_text` | #101114 | #FFFFFF | text and icons on `accent` (≥ 4.5:1) |
+| `fg` (terminal) | #DFE1E6 | #17181C | default terminal text (a step softer than UI text in dark) |
 
-Contrast is enforced by `tests/render/test_render.c`: fg/bg ≥ 7:1, UI text ≥ 7:1, muted ≥ 4.5:1,
-accent text ≥ 4.5:1, ANSI 1–7 and 9–15 ≥ 4.5:1 on bg (bright-black excepted).
+Terminal ANSI palettes are separate from these interface tokens. `tests/render/test_render.c`
+enforces these contrast floors for both themes:
+- `fg` on `bg` ≥ 7:1;
+- UI `text` ≥ 7:1;
+- `text_muted` ≥ 4.5:1;
+- `accent_text` on `accent` ≥ 4.5:1;
+- ANSI 1–7 and 9–15 ≥ 4.5:1 on `bg`.
+
+## Metrics (logical px; × display scale)
+- **Spacing scale:** 2, 4, 6, 8, 12, 16, 24, 32.
+- **Radii:** 2 (indicators), 6 (rows, buttons), 8 (tabs, panels).
+- **Title bar:** 36 high. Menu button 36, tab 96–220 wide, new-tab button 36, window buttons 40.
+- **Sidebar:** 240 wide. Rows are font height + 14; section headings are font height + 18.
+  Text inset is 14.
+- **Hairlines:** 1 device px minimum.
+- **Hit targets:** at least 28 × 28 logical, larger than the drawn mark.
 
 ## Typography
-Terminal: configured monospace font. Interface: same family at 0.92× terminal size by default
-(keeps one font loaded → lower memory and startup). Weights: regular for body, bold for titles.
+- **Terminal:** the configurable monospace family and size (`font.family`, `font.size`).
+- **Interface:** labels currently use the terminal face (monospace) at the terminal size. A
+  proportional system sans for the interface is planned (B6) and measured before adoption:
+  it needs per-glyph advances and a two-family font-match cache so startup does not re-match.
+- **Section headings:** sentence case, `text_muted`.
+- **Labels:** sentence case, no trailing punctuation.
+- **Key hints:** in the binding's own syntax, `text_muted`, right-aligned, shown only when they fit.
 
-## Spacing and shape (logical px, scaled by output scale)
-Grid of 4: 4, 8, 12, 16, 24. Corner radius 8 for popovers, 6 for controls, 0 for panes.
-Title bar 36, tab height 30, control height 28, palette width min(640, 70% window).
+## Iconography
+Geometric strokes about 1.2 device px wide (scaling with the display), drawn as vectors (lines and
+rounded rectangles) on a 16-logical-px box, in `text` or `text_muted`:
+≡ menu, + new, × close, − minimise, □ maximise. The aer app icon is the only raster image.
 
-## Glyphs and icons
-Box drawing and block elements are drawn procedurally (pixel-exact joins at any scale).
-Interface icons are small vector paths drawn with the same primitives (close, split, plus,
-search, gear) — no icon font or image assets.
+## Interaction states
+| State | Treatment |
+|---|---|
+| Rest | no fill; secondary text |
+| Hover | `surface_raised` rounded fill (radius 6); primary text |
+| Current | `surface_raised` fill plus a 3 px accent bar (sidebar) or a 2 px accent line (active tab) |
+| Pressed | same as hover; the action fires on release inside the target |
+| Focus (keyboard) | 1 px `focus_ring` outline around the target |
+| Destructive hover | `danger` fill, `accent_text` icon (window close) |
+| Disabled | not shown (no fake controls) |
 
-## States
-Hover: surface lightened 4% (dark) / darkened 4% (light). Pressed: 8%. Focus: 2px focus_ring.
-Disabled: text_muted at 60% opacity. Error: danger text + 1px danger border.
+## Materials
+"Liquid glass" in aer means restraint:
+- layered flat surfaces (`bg` < `surface` < `surface_raised`) and crisp 1 px hairlines;
+- the optional window opacity setting, composited by the compositor;
+- no blur passes, no shaders, no animated gradients.
+
+## Motion
+None by default. State changes are instant. Any future motion must be under 120 ms, must respect
+reduced motion, and must not run a render loop while idle.
+
+## Accessibility
+- WCAG AA contrast for text, enforced by tests.
+- Hit targets of at least 28 logical px.
+- HiDPI: every metric scales from logical px with the display scale.
+- Every pointer action also has a keyboard binding (configurable under `[keybindings]`).
+
+## Surfaces: status
+| Surface | Status |
+|---|---|
+| Title bar: menu, tabs, new tab, window controls | implemented (A3/A4/A7) |
+| Sidebar: tabs, pane actions, tiling presets | implemented (A7) |
+| Splits and tiling: presets, auto-tile, drag dividers, zoom | implemented (A4/A7) |
+| Settings tab | B3 (in progress) |
+| Tab drag-reorder, tab context menu, keyboard navigation | B2 |
+| Focus mode | B4 |
+| Agent workspace | design below; **not built**. Needs the external-agent orchestrator (nt-orchestrator) |
+| Compute: hosts, SSH, cloud workstations, QR pairing | design below; **not built**. Needs the remote protocol (nt-remote); cloud is out of scope |
+
+## Future surfaces (design only, not implemented)
+**Agent workspace** (opened from the sidebar once the orchestrator exists). A tab whose left column
+lists agent sessions and whose right side is the selected agent's live terminal.
+- Each session row shows the agent CLI and model, the worktree and branch, and a state:
+  running (accent dot), waiting for approval (outlined dot plus count), completed (check),
+  failed (cross). States come only from the orchestrator's real process and exit status;
+  progress is never estimated.
+- Approvals appear as a review panel: the command or diff, then approve or deny.
+- Git diffs use the terminal font with the theme's green and red.
+- Resource usage (CPU, RSS) comes from /proc for the agent process tree.
+
+**Compute.** A host list: local machine, SSH hosts, paired devices.
+- Each host row shows identity, connection state, and CPU, RAM and GPU when the host reports them.
+- Pairing uses a QR code shown in-window, through nt-remote's authenticated protocol.
+- Cost estimates appear only for providers that report them. No cloud infrastructure is built.

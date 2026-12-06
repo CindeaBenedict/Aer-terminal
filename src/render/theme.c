@@ -34,20 +34,22 @@ void aer_palette_init(aer_palette *p, enum aer_theme_id id)
     fill_cube(p);
     if (id == AER_THEME_LIGHT) {
         memcpy(p->ansi, light16, sizeof light16);
-        /* frosted white surfaces, graphite ink, Swiss red accent */
-        p->bg = 0xf7f8fa; p->fg = 0x1b1c21; p->cursor = 0x1b1c21; p->cursor_text = 0xf7f8fa;
-        p->selection = 0xd5d8e0; p->match = 0xbcc0cb;
-        p->surface = 0xeceef2; p->surface_raised = 0xffffff; p->border = 0xd6d9df;
-        p->text = 0x1b1c21; p->text_muted = 0x5c606a; p->accent = 0xda0f13;
-        p->accent_text = 0xffffff; p->danger = 0xb3121a; p->focus_ring = 0x3f424a;
+        /* Design system (docs/design/DESIGN_SYSTEM.md), light: background #F8F9FA, frame #E9EAED,
+         * elevated #FFFFFF, borders #D5D8DE, text #17181C / #626873, accent #D52B27. */
+        p->bg = 0xf8f9fa; p->fg = 0x17181c; p->cursor = 0x17181c; p->cursor_text = 0xf8f9fa;
+        p->selection = 0xd5d8de; p->match = 0xbcc0cb;
+        p->surface = 0xe9eaed; p->surface_raised = 0xffffff; p->border = 0xd5d8de;
+        p->text = 0x17181c; p->text_muted = 0x626873; p->accent = 0xd52b27;
+        p->accent_text = 0xffffff; p->danger = 0xb3121a; p->focus_ring = 0x17181c;
     } else {
         memcpy(p->ansi, dark16, sizeof dark16);
-        /* graphite surfaces, silver and frosted-white text, Swiss red accent */
-        p->bg = 0x141519; p->fg = 0xdfe1e6; p->cursor = 0xeceef2; p->cursor_text = 0x141519;
-        p->selection = 0x363842; p->match = 0x4a4d58;
-        p->surface = 0x1b1c21; p->surface_raised = 0x24252b; p->border = 0x2f3037;
-        p->text = 0xeceef2; p->text_muted = 0xa5a9b3; p->accent = 0xe1161a;
-        p->accent_text = 0xffffff; p->danger = 0xf0686c; p->focus_ring = 0xc7cad2;
+        /* Design system, dark: background #101114, frame #181A1F, elevated #22242A, borders #343740,
+         * text #F2F3F5 / #9297A3, accent #FF3038. Terminal text stays a step softer than UI text. */
+        p->bg = 0x101114; p->fg = 0xdfe1e6; p->cursor = 0xf2f3f5; p->cursor_text = 0x101114;
+        p->selection = 0x343740; p->match = 0x4a4d58;
+        p->surface = 0x181a1f; p->surface_raised = 0x22242a; p->border = 0x343740;
+        p->text = 0xf2f3f5; p->text_muted = 0x9297a3; p->accent = 0xff3038;
+        p->accent_text = 0x101114; /* white on #FF3038 is 3.7:1; ink reaches 5.2:1 (AA) */ p->danger = 0xff3038; p->focus_ring = 0xf2f3f5;
     }
 }
 
