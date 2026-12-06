@@ -65,6 +65,7 @@
   | E12 | MAP_POPULATE shm | configure→frame-sent 5.00→4.23 ms [0.829, 0.885] |
   | E13 | lazy bold/italic faces | idle PSS −667 kB |
   | E14 | malloc_trim after startup | −68 kB |
+  | E16 | 12-byte cell behind accessors (owner-approved; ADR-0003 amended 6ad5e6e; commit 8ec35a7) | ascii +7.4 % [1.067, 1.083], holdout +7.2 % [1.064, 1.080], others +1 to +3 %, no regressions; history 4/3 lines per MiB; render pixel-identical |
 
 - **Rejected and reverted:**
   - E11: text-run locals, −1 %.
@@ -82,13 +83,22 @@
     | sgr | ~189 | 350 |
 
   - Stripped binary (gcc): 236 KB.
-- **Architecture review** (nt-architect, read-only): 12-byte cell plus row metadata (`aer_row`, sbline flags, OSC 133 prompt state) plus accessors. It **needs owner approval** (ADR-0003 amendment; `aer_cell` layout becomes private). After E15 the case for the cell change rests on history retention (1.33× per MiB) and render/reflow bandwidth more than on parse throughput. Decide with a cycle profiler first.
+- **Cell layout:** done (E16). Remaining architect steps: row metadata (`aer_row` flags) together with OSC 133; WRAPPED moves to row flags; OSC 8 as per-row ranges (needs a threat review).
+- **Competitors 2026-12-06** (`docs/benchmarks/v2/competitors-2026-12-06.md`; zt v0.11.0 and TildaZ d7227011 built from source with Zig 0.17.0 in the scratchpad):
+  - aer: command start 2.90 ms, idle PSS 4.44 MiB.
+  - zt: 33.4 ms, 8.6 MiB.
+  - kitty: 748 ms, 69.5 MiB.
+  - In-window drain: aer wins sgr, scroll and mixed. **zt wins ascii (aer 1.19× slower) and unicode (1.06×)**, with unmatched geometry (zt 80×24, bitmap font).
+  - aer's drain is dominated by the pump (read + parse, 167–200 of ~240 ms); about 2 900 reads of ~5.9 KiB each.
+  - TildaZ was not run: its first launch installs GNOME Shell extensions and autostart entries, so it needs owner approval.
+  - "cotty" is unresolved: the GitHub projects of that name are shared/agent PTY tools, not GUI emulators.
 - **Blocked by owner actions:**
   - perf (`sudo sysctl kernel.perf_event_paranoid=1`) for cycle-level profiling.
-  - Competitors: only kitty is installed. Need foot, alacritty, stterm, wezterm, ghostty; zt, cotty and TildaZ need sources.
+  - Competitors: need foot, alacritty, stterm, wezterm, ghostty (packages, or approval to build from source); the TildaZ run needs approval for its desktop-integration side effects; the cotty project needs identifying.
   - Formal tools: frama-c (opam), cbmc, z3, cvc5, why3 are absent.
   - The CPU platform profile is "balanced"; benchmarks on "performance" would be less noisy (root needed).
 - **Next unblocked work:**
+  0. In-window ascii drain vs zt: profile the pump (read/parse overlap, per-feed overhead); add a geometry option (cols×rows) for matched comparisons.
   1. Reserve the window buffer's pages during the compositor wait from a cached last device size (~2.5 ms of first frame).
   2. Lazy fontconfig teardown, measured against first-fallback-glyph latency.
   3. Exhaustive/model tests for `aer_grid_print_text` UTF-8 validity, as a proof stand-in until CBMC is available.
