@@ -149,6 +149,7 @@ void aer_sb_reset(aer_scrollback *sb); /* drop history, keep storage */
 const aer_cell *aer_sb_line(const aer_scrollback *sb, size_t idx, uint16_t *len); /* idx < count */
 int aer_grid_resize(aer_term *t, uint16_t cols, uint16_t rows);
 void aer_tabs_reset(aer_term *t);
+extern unsigned aer_test_fail_alloc; /* test hook: fail the Nth setup/resize allocation (0 = off) */
 
 /* term.c */
 void aer_resp_push(aer_term *t, const char *s, size_t n);

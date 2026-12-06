@@ -11,6 +11,11 @@ target_include_directories(test_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_core PRIVATE aer_core aer_warnings)
 add_test(NAME core_unit COMMAND test_core)
 
+add_executable(test_reflow ${PROJECT_SOURCE_DIR}/tests/core/test_reflow.c)
+target_include_directories(test_reflow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_reflow PRIVATE aer_core aer_warnings)
+add_test(NAME core_reflow COMMAND test_reflow)
+
 # Throughput benchmark: bench_core FILE (not a test).
 add_executable(bench_core ${CMAKE_CURRENT_SOURCE_DIR}/bench_core.c)
 target_link_libraries(bench_core PRIVATE aer_core aer_warnings)
