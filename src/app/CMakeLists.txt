@@ -1,4 +1,4 @@
-add_library(aer_app STATIC headless.c session.c loop.c input.c)
+add_library(aer_app STATIC headless.c session.c loop.c input.c search.c)
 target_include_directories(aer_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XKB REQUIRED IMPORTED_TARGET xkbcommon)
@@ -21,3 +21,6 @@ add_test(NAME headless_echo COMMAND ${CMAKE_COMMAND} -DAER=$<TARGET_FILE:aer>
 add_executable(bench_render ${PROJECT_SOURCE_DIR}/src/render/bench_render.c)
 target_include_directories(bench_render PRIVATE ${PROJECT_SOURCE_DIR}/src/font)
 target_link_libraries(bench_render PRIVATE aer_core aer_render aer_font aer_warnings)
+add_executable(test_search ${PROJECT_SOURCE_DIR}/tests/app/test_search.c)
+target_link_libraries(test_search PRIVATE aer_app aer_warnings)
+add_test(NAME search COMMAND test_search)

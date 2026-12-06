@@ -43,6 +43,9 @@ static void test_palette_contrast(void)
         CHECK(aer_contrast(p.cursor_text, p.cursor) >= 4.5);
         CHECK(aer_contrast(p.accent, p.surface) >= 3.0);     /* WCAG 1.4.11 non-text: indicators */
         CHECK(aer_contrast(p.focus_ring, p.surface) >= 3.0); /* visible keyboard focus */
+        CHECK(aer_contrast(p.fg, p.match) >= 4.5);           /* text on the current search match */
+        CHECK(aer_contrast(p.match, p.bg) >= 1.6);           /* match stands out from the background */
+        CHECK(aer_contrast(p.match, p.selection) >= 1.25);   /* and from an ordinary selection */
         for (int i = 1; i < 16; i++) {
             if (i == 8) continue; /* bright black is intentionally low-contrast (comments) */
             if (t == 0 && i == 0) continue;

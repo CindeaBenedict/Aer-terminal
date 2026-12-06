@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "font.h"
 #include "input.h"
@@ -26,6 +27,7 @@
 #include "aer/config.h"
 #include "aer/render.h"
 #include "aer/theme.h"
+#include "search.h"
 #include "session.h"
 #include "win.h"
 
@@ -81,6 +83,15 @@ typedef struct gui {
     aer_cell *tmp_row;      /* history row expansion */
     const char *const *cmd; /* -e command, or NULL for the configured shell */
     bool font_reopen;       /* next open_font must re-match the family */
+    /* scrollback search (Ctrl+Shift+F) */
+    bool search_open, search_has;
+    char search_q[1024];
+    size_t search_len, search_n, search_i;
+    sel_pt search_anchor; /* where the bar was opened (bottom of the screen) */
+    aer_match search_m;
+    /* AER_DEBUG_KEYS replay (debug aid, off unless set) */
+    int keys_fd;
+    const char *keys_next;
     /* mouse reporting */
     unsigned mouse_held;        /* bitmask of buttons down that were reported (1<<button) */
     uint32_t mouse_last_x, mouse_last_y; /* last reported motion position (cells or pixels) */
@@ -284,6 +295,14 @@ static bool sel_norm(gui *g, sel_pt *a, sel_pt *b)
     return !(a->line == b->line && a->x == b->x);
 }
 
+/* The current search match is shown while the selection still is that match (a click or a
+ * resize replaces or clears it). */
+static bool match_shown(const gui *g)
+{
+    return g->search_open && g->search_has && g->has_sel && g->sel_a.line == g->search_m.line0 &&
+           g->sel_a.x == g->search_m.x0 && g->sel_b.line == g->search_m.line1 && g->sel_b.x == g->search_m.x1;
+}
+
 static int row_spans(gui *g, int y, aer_span *sp)
 {
     sel_pt a, b;
@@ -292,7 +311,7 @@ static int row_spans(gui *g, int y, aer_span *sp)
     if (line < a.line || line > b.line) return 0;
     int x0 = line == a.line ? a.x : 0, x1 = line == b.line ? b.x : g->cols;
     if (x1 <= x0) return 0;
-    *sp = (aer_span){ x0, x1, g->pal.selection };
+    *sp = (aer_span){ x0, x1, match_shown(g) ? g->pal.match : g->pal.selection };
     return 1;
 }
 
@@ -414,6 +433,52 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
     draw_text(g, cv, tx, (h - m->ch) / 2 + m->ascent, g->title, fg, avail);
 }
 
+/* Search bar: a raised panel over the top-right of the grid. Returns its height (device px). */
+static void search_bar_rect(gui *g, int *x, int *y, int *w, int *h)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    int grid_w = g->cols * m->cw, inset = scaled(g, 8);
+    *w = 36 * m->cw;
+    if (*w > grid_w - 2 * inset) *w = grid_w - 2 * inset;
+    if (*w < 8 * m->cw) *w = grid_w;
+    *h = m->ch + 2 * scaled(g, 6);
+    *x = g->pad + grid_w - *w - inset;
+    if (*x < 0) *x = 0;
+    *y = g->title_h + g->pad + inset / 2;
+}
+
+static void draw_search_bar(gui *g, aer_canvas *cv)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    int x, y, w, h;
+    search_bar_rect(g, &x, &y, &w, &h);
+    int r = scaled(g, 6), b = scaled(g, 1);
+    aer_fill_rounded(cv, x, y, w, h, r, g->pal.focus_ring, 255);
+    aer_fill_rounded(cv, x + b, y + b, w - 2 * b, h - 2 * b, r - b > 0 ? r - b : 0, g->pal.surface_raised, 255);
+    char status[32];
+    if (!g->search_len) snprintf(status, sizeof status, "Find");
+    else if (!g->search_has) snprintf(status, sizeof status, "No matches");
+    else snprintf(status, sizeof status, "%zu of %zu", g->search_i, g->search_n);
+    int sw = (int)strlen(status) * m->cw, pad = scaled(g, 10), base = y + (h - m->ch) / 2 + m->ascent;
+    draw_text(g, cv, x + w - pad - sw, base, status, g->pal.text_muted, sw);
+    int qx = x + pad, qmax = w - 3 * pad - sw;
+    /* Show the end of a long query. */
+    const char *q = g->search_q;
+    size_t qlen = g->search_len, cells = 0;
+    for (size_t i = 0; i < qlen; i++) cells += ((unsigned char)q[i] & 0xc0) != 0x80;
+    while (qmax > 0 && (int)cells * m->cw > qmax - m->cw && qlen) {
+        do { q++; qlen--; } while (qlen && ((unsigned char)*q & 0xc0) == 0x80);
+        cells--;
+    }
+    char shown[sizeof g->search_q];
+    memcpy(shown, q, qlen);
+    shown[qlen] = 0;
+    draw_text(g, cv, qx, base, shown, g->pal.text, qmax);
+    int cx = qx + (int)cells * m->cw; /* caret */
+    if (g->focused) aer_fill(cv, cx, y + (h - m->ch) / 2, scaled(g, 2) > 1 ? scaled(g, 2) : 1, m->ch, g->pal.accent, 255);
+    aer_win_damage(g->win, x, y, w, h);
+}
+
 static size_t term_marks(void *ctx, const aer_cell *c, uint32_t *out, size_t cap)
 {
     return aer_term_marks(ctx, c, out, cap);
@@ -423,6 +488,8 @@ static void render_frame(gui *g);
 enum { SYNC_MAX_MS = 150 }; /* an application cannot freeze the display longer than this */
 
 static void on_sync_timer(void *ctx, int fd, uint32_t ev);
+static void on_keys_timer(void *ctx, int fd, uint32_t ev);
+static void keys_arm(gui *g, long ms);
 
 /* Mode 2026: while set, frames are not presented (the app is mid-update), bounded in time. */
 static bool sync_hold(gui *g)
@@ -500,6 +567,11 @@ static void render_frame(gui *g)
     if (cur.style == AER_CURSOR_BLOCK && !cur.blink && cfg_style != AER_CURSOR_BLOCK) cur.style = (uint8_t)cfg_style;
 
     aer_render_ctx rc = { cv, m, &g->pal, ox, oy, alpha, aer_font_glyph, g->font, term_marks, g->s.term };
+    if (g->search_open) { /* rows under the bar are redrawn with it every frame */
+        int bx, by, bw, bh;
+        search_bar_rect(g, &bx, &by, &bw, &bh);
+        for (int y = 0; y < g->rows && oy + y * m->ch < by + bh; y++) g->row_mod[y] = g->frame + 1;
+    }
     for (int y = 0; y < g->rows; y++) {
         if (last != 0 && g->row_mod[y] <= last) continue;
         aer_span sp;
@@ -507,6 +579,17 @@ static void render_frame(gui *g)
         aer_render_row(&rc, y, view_row(g, y), g->cols, &sp, ns, y == cur.y ? cur.x : -1, cur, g->focused);
         aer_win_damage(g->win, ox, oy + y * m->ch, grid_w, m->ch);
     }
+    if (match_shown(g)) { /* accent underline marks the current match */
+        long top = history_lines(g) - g->view_off;
+        int t = scaled(g, 2) > 1 ? scaled(g, 2) : 1;
+        for (long l = g->search_m.line0; l <= g->search_m.line1; l++) {
+            int y = (int)(l - top);
+            if (y < 0 || y >= g->rows || (last != 0 && g->row_mod[y] <= last)) continue;
+            int x0 = l == g->search_m.line0 ? g->search_m.x0 : 0, x1 = l == g->search_m.line1 ? g->search_m.x1 : g->cols;
+            aer_fill(cv, ox + x0 * m->cw, oy + (y + 1) * m->ch - t, (x1 - x0) * m->cw, t, g->pal.accent, 255);
+        }
+    }
+    if (g->search_open) draw_search_bar(g, cv);
     /* Debug aid for visual verification: AER_SCREENSHOT=path.ppm dumps every committed frame
      * exactly as rendered (device pixels). Off unless the variable is set. */
     const char *shot = getenv("AER_SCREENSHOT");
@@ -524,6 +607,13 @@ static void render_frame(gui *g)
     }
     aer_win_commit(g->win, ++g->frame);
     if (g->frame == 1) trace("first frame committed");
+    if (g->frame == 1 && getenv("AER_DEBUG_KEYS")) {
+        g->keys_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+        if (g->keys_fd >= 0 && aer_loop_add(&g->loop, g->keys_fd, EPOLLIN, on_keys_timer, g) == 0) {
+            g->keys_next = getenv("AER_DEBUG_KEYS");
+            keys_arm(g, 300);
+        }
+    }
     if (g->frame == 1 && getenv("AER_TRACE_STARTUP")) {
         struct timespec t;
         clock_gettime(CLOCK_REALTIME, &t);
@@ -667,6 +757,89 @@ static void font_delta(gui *g, double d)
     if (open_font(g, g->font_scale)) layout(g);
 }
 
+/* ---- scrollback search ---- */
+
+static const aer_cell *search_row(void *ctx, long line, uint16_t *len) { return abs_row(ctx, line, len); }
+
+static aer_search_src search_src(gui *g)
+{
+    long hist = history_lines(g);
+    bool alt = aer_term_modes(g->s.term) & AER_MODE_ALT_SCREEN; /* history belongs to the primary screen */
+    return (aer_search_src){ search_row, g, alt ? hist : 0, hist + g->rows - 1, g->cols };
+}
+
+/* Find from (line, x) in direction dir; on success select the match and bring it into view. */
+static void search_go(gui *g, long line, int x, int dir)
+{
+    uint32_t q[AER_SEARCH_QUERY_MAX];
+    int fold;
+    size_t qn = aer_search_prepare(g->search_q, g->search_len, q, AER_SEARCH_QUERY_MAX, &fold);
+    aer_search_src src = search_src(g);
+    aer_match m;
+    g->search_has = qn && aer_search_find(&src, q, qn, fold, line, x, dir, &m);
+    g->search_n = g->search_i = 0;
+    if (g->search_has) {
+        g->search_m = m;
+        size_t before;
+        g->search_n = aer_search_count(&src, q, qn, fold, m.line0, m.x0, &before);
+        g->search_i = before + 1;
+        g->sel_a = (sel_pt){ m.x0, m.line0 };
+        g->sel_b = (sel_pt){ m.x1, m.line1 };
+        g->has_sel = true;
+        g->selecting = false;
+        long hist = history_lines(g), top = hist - g->view_off, bot = top + g->rows - 1;
+        if (m.line0 < top || m.line1 > bot) set_view(g, hist - m.line0 - g->rows / 2); /* centre it */
+    } else {
+        g->has_sel = false;
+    }
+    mark_all(g);
+}
+
+static void search_close(gui *g)
+{
+    g->search_open = false;
+    mark_all(g);
+    g->chrome_mod = g->frame + 1;
+}
+
+/* Keys while the search bar is open never reach the program. */
+static void search_key(gui *g, uint32_t ks, const char *text, size_t len, unsigned mods)
+{
+    switch (ks) {
+    case XKB_KEY_Escape: search_close(g); return;
+    case XKB_KEY_Return:
+    case XKB_KEY_KP_Enter:
+        if (!g->search_has) { search_go(g, g->search_anchor.line, g->search_anchor.x, -1); return; }
+        if (mods & AER_MOD_SHIFT) search_go(g, g->search_m.line0, g->search_m.x0, 1);
+        else search_go(g, g->search_m.line0, g->search_m.x0, -1);
+        return;
+    case XKB_KEY_BackSpace:
+        while (g->search_len > 0 && ((unsigned char)g->search_q[g->search_len - 1] & 0xc0) == 0x80) g->search_len--;
+        if (g->search_len > 0) g->search_len--;
+        break;
+    default:
+        if (mods & (AER_MOD_CTRL | AER_MOD_ALT | AER_MOD_SUPER)) return;
+        if (len == 0 || (unsigned char)text[0] < 0x20 || text[0] == 0x7f) return;
+        if (len > sizeof g->search_q - 1 - g->search_len) return;
+        memcpy(g->search_q + g->search_len, text, len);
+        g->search_len += len;
+        break;
+    }
+    /* Query changed: incremental, the newest match before where the bar was opened. */
+    search_go(g, g->search_anchor.line, g->search_anchor.x, -1);
+}
+
+static void search_toggle(gui *g)
+{
+    if (g->search_open) { search_close(g); return; }
+    g->search_open = true;
+    g->search_has = false;
+    g->search_n = g->search_i = 0;
+    g->search_anchor = (sel_pt){ g->cols, history_lines(g) - g->view_off + g->rows - 1 };
+    if (g->search_len) search_go(g, g->search_anchor.line, g->search_anchor.x, -1); /* last query */
+    mark_all(g);
+}
+
 static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned mods)
 {
     gui *g = ud;
@@ -676,13 +849,15 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     if ((mods & cs) == cs) {
         switch (ks) {
         case XKB_KEY_C: case XKB_KEY_c: copy_selection(g); return;
-        case XKB_KEY_V: case XKB_KEY_v: aer_win_request_paste(g->win); return;
+        case XKB_KEY_V: case XKB_KEY_v: if (!g->search_open) aer_win_request_paste(g->win); return;
+        case XKB_KEY_F: case XKB_KEY_f: search_toggle(g); return;
         case XKB_KEY_plus: case XKB_KEY_equal: font_delta(g, 1); return;
         case XKB_KEY_underscore: case XKB_KEY_minus: font_delta(g, -1); return;
         case XKB_KEY_parenright: case XKB_KEY_0: font_delta(g, 0); return;
         default: break;
         }
     }
+    if (g->search_open) { search_key(g, ks, text, len, mods); return; }
     if (mods == AER_MOD_SHIFT) {
         long page = g->rows > 1 ? g->rows - 1 : 1;
         switch (ks) {
@@ -889,6 +1064,51 @@ static void on_watch(void *ud, int fd, unsigned events)
     if (aer_loop_mod(&g->loop, fd, ev) < 0) aer_loop_add(&g->loop, fd, ev, on_watched, g);
 }
 
+/* Debug aid for visual verification of interactions (no input injection exists on some
+ * compositors): AER_DEBUG_KEYS="ctrl+shift+f f o o Return @500 Escape" replays keys through
+ * on_key, one every 120 ms after the first frame; "@ms" waits. Off unless the variable is set. */
+static void keys_arm(gui *g, long ms)
+{
+    struct itimerspec its = { .it_value = { ms / 1000, (ms % 1000) * 1000000L } };
+    timerfd_settime(g->keys_fd, 0, &its, NULL);
+}
+
+static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned mods);
+
+static void on_keys_timer(void *ctx, int fd, uint32_t ev)
+{
+    gui *g = ctx;
+    (void)ev;
+    uint64_t n;
+    if (read(fd, &n, sizeof n) != (ssize_t)sizeof n || !g->keys_next) return;
+    const char *p = g->keys_next;
+    while (*p == ' ') p++;
+    if (!*p) { g->keys_next = NULL; return; }
+    char tok[64];
+    size_t k = 0;
+    while (p[k] && p[k] != ' ' && k < sizeof tok - 1) { tok[k] = p[k]; k++; }
+    tok[k] = 0;
+    g->keys_next = p + k;
+    if (tok[0] == '@') { keys_arm(g, strtol(tok + 1, NULL, 10)); return; }
+    unsigned mods = 0;
+    char *name = tok;
+    for (;;) {
+        if (!strncmp(name, "ctrl+", 5)) { mods |= AER_MOD_CTRL; name += 5; }
+        else if (!strncmp(name, "shift+", 6)) { mods |= AER_MOD_SHIFT; name += 6; }
+        else if (!strncmp(name, "alt+", 4)) { mods |= AER_MOD_ALT; name += 4; }
+        else break;
+    }
+    xkb_keysym_t ks = xkb_keysym_from_name(name, XKB_KEYSYM_NO_FLAGS);
+    char text[8] = { 0 };
+    int tl = 0;
+    if (ks != XKB_KEY_NoSymbol && !(mods & AER_MOD_CTRL)) {
+        uint32_t cp = xkb_keysym_to_utf32(ks);
+        if (cp >= 0x20 && cp != 0x7f) tl = (int)aer_utf8_encode(cp, text);
+    }
+    if (ks != XKB_KEY_NoSymbol) on_key(g, ks, text, (size_t)tl, mods);
+    keys_arm(g, 120);
+}
+
 static void on_sync_timer(void *ctx, int fd, uint32_t ev)
 {
     gui *g = ctx;
@@ -965,7 +1185,7 @@ int aer_gui_main(const char *const *cmd)
 {
     static gui G;
     gui *g = &G;
-    g->sfd = g->ino = g->blink_fd = g->sync_fd = -1;
+    g->sfd = g->ino = g->blink_fd = g->sync_fd = g->keys_fd = -1;
     g->blink_on = true;
     g->cmd = cmd;
     snprintf(g->title, sizeof g->title, "aer");
@@ -1044,6 +1264,7 @@ int aer_gui_main(const char *const *cmd)
     close(g->sfd);
     close(g->blink_fd);
     if (g->sync_fd >= 0) close(g->sync_fd);
+    if (g->keys_fd >= 0) close(g->keys_fd);
     aer_loop_fini(&g->loop);
     free(g->row_mod);
     free(g->tmp_row);

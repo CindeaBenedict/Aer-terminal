@@ -36,7 +36,7 @@ void aer_palette_init(aer_palette *p, enum aer_theme_id id)
         memcpy(p->ansi, light16, sizeof light16);
         /* frosted white surfaces, graphite ink, Swiss red accent */
         p->bg = 0xf7f8fa; p->fg = 0x1b1c21; p->cursor = 0x1b1c21; p->cursor_text = 0xf7f8fa;
-        p->selection = 0xd5d8e0;
+        p->selection = 0xd5d8e0; p->match = 0xbcc0cb;
         p->surface = 0xeceef2; p->surface_raised = 0xffffff; p->border = 0xd6d9df;
         p->text = 0x1b1c21; p->text_muted = 0x5c606a; p->accent = 0xda0f13;
         p->accent_text = 0xffffff; p->danger = 0xb3121a; p->focus_ring = 0x3f424a;
@@ -44,7 +44,7 @@ void aer_palette_init(aer_palette *p, enum aer_theme_id id)
         memcpy(p->ansi, dark16, sizeof dark16);
         /* graphite surfaces, silver and frosted-white text, Swiss red accent */
         p->bg = 0x141519; p->fg = 0xdfe1e6; p->cursor = 0xeceef2; p->cursor_text = 0x141519;
-        p->selection = 0x363842;
+        p->selection = 0x363842; p->match = 0x4a4d58;
         p->surface = 0x1b1c21; p->surface_raised = 0x24252b; p->border = 0x2f3037;
         p->text = 0xeceef2; p->text_muted = 0xa5a9b3; p->accent = 0xe1161a;
         p->accent_text = 0xffffff; p->danger = 0xf0686c; p->focus_ring = 0xc7cad2;

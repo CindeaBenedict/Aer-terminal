@@ -7,6 +7,7 @@
 typedef struct aer_palette {
     uint32_t ansi[256];      /* 0..15 theme, 16..255 xterm cube + greys */
     uint32_t fg, bg, cursor, cursor_text, selection;
+    uint32_t match;          /* current search match background (with an accent underline) */
     /* Interface tokens */
     uint32_t surface;        /* chrome: title bar, tab strip, sidebars */
     uint32_t surface_raised; /* popovers: command palette, menus */
