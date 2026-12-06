@@ -45,9 +45,18 @@ enforces these contrast floors for both themes:
 ## Metrics (logical px; × display scale)
 - **Spacing scale:** 2, 4, 6, 8, 12, 16, 24, 32.
 - **Radii:** 2 (indicators), 6 (rows, buttons), 8 (tabs, panels).
-- **Title bar:** 36 high. Menu button 36, tab 96–220 wide, new-tab button 36, window buttons 40.
-- **Sidebar:** 240 wide. Rows are font height + 14; section headings are font height + 18.
-  Text inset is 14.
+- **Title bar:** 36 high, no bottom hairline. Left to right: app icon, settings button (36), tabs,
+  new-tab "+", menu button (36); window buttons (40) on the right.
+- **Tabs:** fully rounded pills (radius = half their 24 px height; after kitty's round powerline
+  style), 96–220 wide with 3 px gaps, no dividers. The current tab is the one `accent` pill with
+  `accent_text`; others are `surface_raised` pills with `text_muted`; hover uses `selection`.
+  The label is "N  title" (kitty's index style), with "N·P" when the tab has P panes.
+- **Sidebar:** docked on the right, 240 wide: a rounded card (radius 12, 1 px `border` edge,
+  `surface_raised`) that ends after its content, on the `surface` frame. Sections (Tabs, Panes,
+  Layouts) are separated by hairlines. Rows are font height + 12, radius 8 when hovered or current.
+- **Layouts:** four Snap-style thumbnails (columns, rows, grid, main and stack) drawn as zones;
+  on hover the zones turn `accent` and the caption shows the name and its shortcut
+  (`ctrl+alt+1..4`; next layout `alt+shift+space`).
 - **Hairlines:** 1 device px minimum.
 - **Hit targets:** at least 28 × 28 logical, larger than the drawn mark.
 

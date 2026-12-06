@@ -92,5 +92,13 @@
     X(KEY_SETTINGS, "keybindings", "settings", AER_CFG_KEYS, 0, 256, NULL, "ctrl+comma", AER_APPLY_LIVE, \
       "Settings", "Open the Settings tab, or leave it.") \
     X(KEY_FOCUS_MODE, "keybindings", "focus-mode", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+Return", AER_APPLY_LIVE, \
-      "Focus mode", "Hide the title bar and sidebar so only the terminal remains; again to restore.")
+      "Focus mode", "Hide the title bar and sidebar so only the terminal remains; again to restore.") \
+    X(KEY_LAYOUT_COLUMNS, "keybindings", "layout-columns", AER_CFG_KEYS, 0, 256, NULL, "ctrl+alt+1", AER_APPLY_LIVE, \
+      "Layout: Columns", "Arrange the tab's panes as columns.") \
+    X(KEY_LAYOUT_ROWS, "keybindings", "layout-rows", AER_CFG_KEYS, 0, 256, NULL, "ctrl+alt+2", AER_APPLY_LIVE, \
+      "Layout: Rows", "Arrange the tab's panes as rows.") \
+    X(KEY_LAYOUT_GRID, "keybindings", "layout-grid", AER_CFG_KEYS, 0, 256, NULL, "ctrl+alt+3", AER_APPLY_LIVE, \
+      "Layout: Grid", "Arrange the tab's panes as grid.") \
+    X(KEY_LAYOUT_MAIN, "keybindings", "layout-main", AER_CFG_KEYS, 0, 256, NULL, "ctrl+alt+4", AER_APPLY_LIVE, \
+      "Layout: Main and stack", "Arrange the tab's panes as main and stack.")
 #endif
