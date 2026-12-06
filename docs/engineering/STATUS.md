@@ -2,7 +2,7 @@
 - Current goal: owner goal 2026-12-06 "aer" (ROADMAP: phases A1–A7, V). Active phase: A3 terminal protocols (A1, A2 done). The M1.4 owner interactive check is still open. M3 optimisation continues alongside, with baselines idle PSS 4.7 MiB, stripped binary 183 KB, command start 11.6 ms, first frame 23.1 ms.
 - Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
 - Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
-- Active agents/worktrees: none (nt-terminal M1.1 finished, reviewed, merged at 9ce5523; its worktree `.claude/worktrees/agent-adf9ba02d5f0860fd` can be removed)
+- Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
 
 ## Phase A3 (terminal protocols) — IN PROGRESS 2026-12-06
 - **Done in 816d0f7:**
@@ -30,8 +30,26 @@
   - OSC 52 and terminfo: +1.4 KB;
   - search: +10.9 KB, mostly -O3 inlining of cold UI code into render_frame and on_key.
   - The 183,000 B baseline was measured with clang. Candidate E9: `cold`/-Os for UI-only paths (measure first).
-- **In progress:** nt-terminal worktree `agent-a8ad4c085ea6a1e8e` (base 5365e27) is doing reflow. It owns src/core/grid.c, term.c, internal.h and tests/core/test_reflow.c. Lead review and merge are pending.
-- **Remaining for A3:** OSC 8 hyperlinks, OSC 7 cwd and OSC 133 prompt marks (after reflow merges, since they need core fields); benchmarks after the merge (none run while the agent works).
+- **Reflow (merge 32d83a5, integration 01bb67d):** done by nt-terminal in worktree `agent-a8ad4c085ea6a1e8e`, then reviewed and merged by the lead.
+  - **Algorithm:** two streaming passes over logical lines spanning scrollback and screen, in O(old cells + new rows).
+  - **Atomic:** all allocations happen before the commit point, and the alloc-fail hook is tested at every allocation.
+  - **Anchoring:**
+    - the cursor's line keeps its position;
+    - growing pulls history back;
+    - the alternate screen is not reflowed, while the primary underneath is.
+  - **test_reflow:** round trips, wide-char padding, marks and SGR, DECSC, a property test with 1350 resizes, a chaos test, and a 1M-cell line.
+  - **Lead changes:** test_core expectations (pull-back), a defensive clamp on history pull, and a GUI clamp of the scrollback view after reflow.
+  - **Bench:** an 8 MiB scrollback reflows in 4.4–5.6 ms (200 to 80 columns) and 3.7 ms (80 to 200), per the agent's measurement.
+  - **Core A/B** (`docs/benchmarks/a3/core-reflow-ab.txt`, 7 interleaved runs): throughput ratio 0.98–1.04, within spread.
+  - **Binary:** stripped 207,672 B to 219,960 B (+12.3 KB).
+  - **Known limits:**
+    - a DECSC cursor that scrolled into history is clamped to the top row;
+    - content below the cursor that does not fit is dropped (as before);
+    - a wide char at width 1 degrades to narrow;
+    - resize briefly reserves a second scrollback arena (virtual, up to the budget).
+  - **Not verified:** reflow while dragging the window interactively (owner check).
+- **Remaining for A3:** OSC 8 hyperlinks, OSC 7 cwd, OSC 133 prompt marks.
+- **Next (A4):** refactor the GUI to a `pane` struct (no behaviour change), then splits on the layout library, then tabs in the frame (A5).
 
 ## Phase A2 (stability fixes) — DONE 2026-12-06
 - **48d1512** (F9, F10): spawn plans envp, PATH and argv before fork; the child is async-signal-safe; close fallback bounded by RLIMIT_NOFILE.
@@ -155,3 +173,4 @@ Combining marks stored/rendered without shaping (stacked marks overlap, Mc not r
 - 2026-12-06 M1.4 (lead + nt-security + nt-qa worktree): independent review, fixes 30f26cb, c612d93, a3589c0; QA tests 25b557b. The QA worktree `.claude/worktrees/agent-a00e1057b861c9a94` is merged and can be removed (owner approval).
 - 2026-12-06 A2/A3 (lead + nt-security review): 9e9e90c, 43bc086 (review fixes), 816d0f7 (mouse/focus/sync). Gates green at each commit.
 - 2026-12-06 A3/A4 (lead): 5365e27 OSC 52, a056516 terminfo, 1bc4610 search, 4191e47 keybindings, 0959baa test fix; gates green (11 suites) at each.
+- 2026-12-06 A3 reflow (nt-terminal worktree + lead review): merge 32d83a5, integration 01bb67d; gate green, fuzz clean, core A/B neutral.
