@@ -360,3 +360,20 @@ Expected: plain-text history writes −90 % (≈ 44 B instead of 528 B per 44-ch
 plain-text lines per MiB. Ceiling ≈ P2 (ascii 1.84×) minus detection/decode cost. Acceptance as
 usual: differential tests vs the cell format, fuzz, A/B ≥ 5 %, no workload regression, reflow and
 search unchanged.
+
+## E19 — compact plain-text history, push-time detection — REJECTED (iterating as E19b)
+Owner-approved format change (ADR-0003 amendment d2788dc). nt-terminal worktree:
+- 8-byte index entries; compact lines are fg + bg words + 1 byte per cell;
+- detection is fused with encoding at push (~12 Ir per cell);
+- copy-out readers.
+Gate 12/12 × 6; fuzz_term 120 s 927 k runs and fuzz_text_diff 120 s 467 k runs (incl. a
+compact-vs-forced-full pair), clean; differential and kind-boundary tests, 7 mutants all caught;
+retention for 44-column lines 9.4× (16 384 vs 1 737 lines at 1 MiB).
+A/B (`ab-e19-compact-history.json`, 11 rounds, cpu 2, base d2788dc): **ascii −8.9 %
+[0.907, 0.919], holdout −9.3 % [0.901, 0.908], unicode −2.5 %**, sgr −0.7 %, scroll and mixed ±0.
+At the default 8 MiB budget the arena is L3-resident; per-cell detection costs more than the
+writes it saves. Not integrated.
+Next (E19b): decide plainness at write time with per-row metadata maintained only by the bulk ASCII
+writer (every other row mutation clears it). This removes detection and the trim pass for plain
+rows; non-plain rows take the base path unchanged. A debug/test verifier checks each fast
+decision against the full detector.
