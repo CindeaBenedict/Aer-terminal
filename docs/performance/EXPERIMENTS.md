@@ -167,3 +167,36 @@ the base is the F1 build, without the review fixes, which do not touch the parse
 [1.104, 1.143]**, p = 0.001; ascii and holdout show no change. Fuzzing (2026-12-06): `fuzz_term`
 (clang, libFuzzer + ASan/UBSan) 91 s, 756 646 runs, 16 CSI-heavy seeds (overflowing, empty,
 40+ params, colon sub-params, interrupted sequences), 10 674 new units, no findings.
+
+## Measurement method change (2026-12-06) — pin to a P-core
+`bench_core` on this Core Ultra 9 285H: P-core (cpu 2) ascii 350–430 MiB/s, E-core (cpu 8)
+≈ 120, LP-E core (cpu 15) ≈ 64. Unpinned A/Bs therefore mixed core types; the "bimodal ascii"
+seen in A3/A4 was scheduler placement, not code. Even pinned, absolute numbers drift with the
+platform power state (same base binary: 430 then 195 MiB/s on cpu 2, 30 min apart, on AC,
+profile "balanced", which needs root to change). Rule from now on: `tools/bench/ab.py --cpu 2`,
+interleaved random order, decide on paired ratios with CIs only; never compare absolute
+numbers across sessions. Pinned baseline (f5566e1): `docs/benchmarks/v2/core-baseline-pinned.txt`.
+
+## E10 — ground-state UTF-8 text run — ACCEPTED
+Callgrind (unicode, 4 MB, gcc -O3 -g): 83 instructions/byte; parser 29.6 %, `aer_grid_print`
+23.3 %, `aer_grid_print_ascii` 17.3 %, `aer_row_trim` 11.3 %, `aer_wcwidth` 6.3 %. Every
+multibyte character went through the per-byte state machine and then the general print path.
+Hypothesis: decoding runs of valid UTF-8 + printable ASCII in one loop and writing cells
+directly when the character fits (no pending wrap, no insert mode, no DEC graphics) removes the
+per-byte dispatch and most per-character checks.
+Change: `aer_grid_print_text` (grid.c), entered from GROUND on a byte >= 0x80; same validity rules
+as the decoder (overlongs, surrogates, > U+10FFFF rejected); stops at C0/DEL, invalid or
+truncated sequences, which the state machine then handles exactly as before; characters that do
+not fit, width 0 (marks) and pending wrap go through `aer_grid_print`. First version wrote ASCII
+one cell at a time after a multibyte character: holdout −6.6 % (rejected); ASCII runs of >= 8
+bytes now go to the bulk writer.
+Verification: differential test (300 random documents of 42 hostile pieces incl. insert mode,
+DEC graphics, autowrap off, invalid/truncated UTF-8, random chunking; fast path vs disabled must
+match in cells, cursor, pending wrap and history) — mutation check: dropping the WIDE flag fails
+300/300. New libFuzzer differential target `fuzz_text_diff` 120 s, 1.13 M runs, no divergence;
+`fuzz_term` 60 s, 195 k runs, clean. Gate: gcc/clang debug/ASan+UBSan/release, 12/12.
+A/B (`docs/benchmarks/v2/ab-h1-utf8-text-run.json`, 11 rounds, pinned cpu 2): unicode **+14.5 %
+[1.141, 1.152]**, mixed **+9.7 % [1.091, 1.101]**, holdout +3.6 % [1.027, 1.040], sgr +2.3 %,
+scroll +1.0 %, ascii +0.5 % — no workload regressed.
+Remaining gap to the goal's stretch targets (absolute numbers drift; see method note): unicode
+≈ 103 vs 250 MiB/s, sgr ≈ 189 vs 350, ascii 195–430 vs 500.

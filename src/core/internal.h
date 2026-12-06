@@ -135,6 +135,10 @@ int aer_grid_alloc(aer_grid *g, uint16_t cols, uint16_t rows);
 void aer_grid_free(aer_grid *g);
 void aer_grid_print_ascii(aer_term *t, const uint8_t *s, size_t n);
 void aer_grid_print(aer_term *t, uint32_t cp);
+/* Ground-state fast path: prints the longest prefix of s made of printable ASCII and complete,
+ * valid UTF-8 sequences (same validity rules as the parser's decoder), exactly as feeding it
+ * through the state machine would. Returns the bytes consumed (0 if the fast path does not apply). */
+size_t aer_grid_print_text(aer_term *t, const uint8_t *s, size_t n);
 void aer_marks_free(aer_marks *m);
 uint32_t aer_dec_graphics(uint8_t c); /* DEC special graphics -> Unicode (identity outside 0x5f..0x7e) */
 void aer_grid_linefeed(aer_term *t);   /* IND */
@@ -153,6 +157,7 @@ void aer_sb_reset(aer_scrollback *sb); /* drop history, keep storage */
 const aer_cell *aer_sb_line(const aer_scrollback *sb, size_t idx, uint16_t *len); /* idx < count */
 int aer_grid_resize(aer_term *t, uint16_t cols, uint16_t rows);
 void aer_tabs_reset(aer_term *t);
+extern bool aer_test_no_text_fastpath; /* test hook: differential testing of aer_grid_print_text */
 extern unsigned aer_test_fail_alloc; /* test hook: fail the Nth setup/resize allocation (0 = off) */
 
 /* term.c */

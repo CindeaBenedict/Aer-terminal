@@ -442,6 +442,59 @@ void aer_grid_print(aer_term *t, uint32_t cp)
     }
 }
 
+bool aer_test_no_text_fastpath;
+
+size_t aer_grid_print_text(aer_term *t, const uint8_t *s, size_t n)
+{
+    if (aer_test_no_text_fastpath || t->g[t->gl] || (t->modes & AER_MODE_INSERT)) return 0;
+    const uint32_t fg = t->pen_fg, bg = t->pen_bg;
+    const uint16_t attrs = t->pen_attrs, cols = t->cols;
+    size_t i = 0;
+    while (i < n) {
+        uint32_t c = s[i], cp;
+        size_t len;
+        if (c - 0x20u < 0x5fu) {
+            size_t j = i + 1;
+            while (j < n && s[j] - 0x20u < 0x5fu) j++;
+            if (j - i >= 8) { aer_grid_print_ascii(t, s + i, j - i); i = j; continue; } /* bulk row writes */
+            cp = c;
+            len = 1;
+        } else if (c - 0xc2u <= 0x1du) {
+            if (n - i < 2 || (s[i + 1] & 0xc0) != 0x80) break;
+            cp = (c & 0x1fu) << 6 | (s[i + 1] & 0x3fu);
+            len = 2;
+        } else if (c - 0xe0u <= 0x0fu) {
+            if (n - i < 3) break;
+            uint8_t lo = c == 0xe0 ? 0xa0 : 0x80, hi = c == 0xed ? 0x9f : 0xbf;
+            if (s[i + 1] < lo || s[i + 1] > hi || (s[i + 2] & 0xc0) != 0x80) break;
+            cp = (c & 0x0fu) << 12 | (s[i + 1] & 0x3fu) << 6 | (s[i + 2] & 0x3fu);
+            len = 3;
+        } else if (c - 0xf0u <= 0x04u) {
+            if (n - i < 4) break;
+            uint8_t lo = c == 0xf0 ? 0x90 : 0x80, hi = c == 0xf4 ? 0x8f : 0xbf;
+            if (s[i + 1] < lo || s[i + 1] > hi || (s[i + 2] & 0xc0) != 0x80 || (s[i + 3] & 0xc0) != 0x80) break;
+            cp = (c & 0x07u) << 18 | (s[i + 1] & 0x3fu) << 12 | (s[i + 2] & 0x3fu) << 6 | (s[i + 3] & 0x3fu);
+            len = 4;
+        } else {
+            break; /* C0, DEL, invalid lead byte: the state machine handles it */
+        }
+        i += len;
+        int w = len == 1 ? 1 : aer_wcwidth(cp);
+        if (w <= 0 || t->pending_wrap || t->cx + w > cols) { aer_grid_print(t, cp); continue; }
+        /* Same effect as aer_grid_print for a character that fits without wrapping. */
+        aer_cell *row = cur_rows(t)[t->cy];
+        uint16_t x = t->cx;
+        fix_halves(t, row, x, (uint16_t)w);
+        row[x] = (aer_cell){ cp, fg, bg, attrs, (uint16_t)(w == 2 ? AER_CELL_WIDE : 0) };
+        if (w == 2) row[x + 1] = (aer_cell){ 0, fg, bg, attrs, AER_CELL_WIDE_SPACER };
+        t->dirty[t->cy] = 1;
+        x = (uint16_t)(x + w);
+        if (x >= cols) { x = (uint16_t)(cols - 1); t->pending_wrap = true; }
+        t->cx = x;
+    }
+    return i;
+}
+
 uint32_t aer_dec_graphics(uint8_t c)
 {
     static const uint16_t map[32] = {

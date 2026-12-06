@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Interleaved A/B throughput comparison of two bench_core binaries over a workload set.
-Usage: python3 -I tools/bench/ab.py BASE_BIN CAND_BIN OUT.json WORKLOAD... [--runs N] [--seed S]
+Usage: python3 -I tools/bench/ab.py BASE_BIN CAND_BIN OUT.json WORKLOAD... [--runs N] [--seed S] [--cpu C]
+
+--cpu C pins both binaries to CPU C (taskset). On hybrid CPUs (this machine: P-cores 0-5, E-cores
+6-13, LP-E 14-15) unpinned runs mix core types and produce bimodal samples (~2x apart for ascii).
 
 Per workload: N rounds; each round runs BASE and CAND once in random order (controls drift,
 thermal and frequency effects). Metric: MiB/s reported by bench_core. Reports median, mean,
@@ -19,17 +22,19 @@ import sys
 MIN_EFFECT = 0.05  # predefined minimum meaningful improvement (5 %)
 
 args = [a for a in sys.argv[1:]]
-runs, seed = 21, 1
+runs, seed, cpu = 21, 1, None
 if "--runs" in args:
     i = args.index("--runs"); runs = int(args[i + 1]); del args[i:i + 2]
 if "--seed" in args:
     i = args.index("--seed"); seed = int(args[i + 1]); del args[i:i + 2]
+if "--cpu" in args:
+    i = args.index("--cpu"); cpu = args[i + 1]; del args[i:i + 2]
 base, cand, out, workloads = args[0], args[1], args[2], args[3:]
 rng = random.Random(seed)
 
 
 def run(binary, w):
-    o = subprocess.run([binary, w], check=True, capture_output=True, text=True).stdout
+    o = subprocess.run((["taskset", "-c", cpu] if cpu else []) + [binary, w], check=True, capture_output=True, text=True).stdout
     return float(o.split("MiB/s=")[1].split()[0])
 
 
@@ -47,7 +52,7 @@ def sign_test_p(diffs):
     return min(1.0, 2 * tail) if n else 1.0
 
 
-report = {"base": base, "cand": cand, "runs": runs, "seed": seed, "min_effect": MIN_EFFECT, "workloads": {}}
+report = {"base": base, "cand": cand, "runs": runs, "seed": seed, "cpu": cpu, "min_effect": MIN_EFFECT, "workloads": {}}
 for w in workloads:
     a, b = [], []
     run(base, w); run(cand, w)  # warm page cache, not recorded

@@ -141,7 +141,9 @@ void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
                 aer_grid_print_ascii(t, s + i, j - i);
                 i = j;
             } else if (c >= 0x80) {
-                utf8_start(t, c);
+                size_t k = aer_grid_print_text(t, s + i, n - i);
+                if (k) { i += k; break; }
+                utf8_start(t, c); /* invalid, incomplete at the end of s, or fast path off */
                 i++;
             } else {
                 if (c != 0x7f) c0(t, c);

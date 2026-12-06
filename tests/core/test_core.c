@@ -1052,6 +1052,63 @@ static void test_mouse_modes(void)
 }
 
 /* A3: OSC 52 clipboard write: decode, refusals, heap growth beyond AER_OSC_MAX, cap, splits. */
+/* Differential: aer_grid_print_text (ground-state UTF-8/ASCII fast path) must leave exactly the
+ * state the byte-at-a-time decoder leaves, for any input and any chunking. */
+static bool same_term(const aer_term *a, const aer_term *b)
+{
+    aer_cursor ca = aer_term_get_cursor(a), cb = aer_term_get_cursor(b);
+    if (memcmp(&ca, &cb, sizeof ca) || a->pending_wrap != b->pending_wrap) return false;
+    for (uint16_t y = 0; y < a->rows; y++)
+        if (memcmp(aer_term_row((aer_term *)a, y), aer_term_row((aer_term *)b, y), a->cols * sizeof(aer_cell))) return false;
+    size_t h = aer_term_history_lines(a);
+    if (h != aer_term_history_lines(b)) return false;
+    for (size_t i = 0; i < h; i++) {
+        uint16_t la, lb;
+        const aer_cell *ra = aer_term_history_row(a, i, &la), *rb = aer_term_history_row(b, i, &lb);
+        if (la != lb || (la && memcmp(ra, rb, la * sizeof *ra))) return false;
+    }
+    return true;
+}
+
+static void test_text_fastpath_differential(void)
+{
+    static const char *const pieces[] = {
+        "hello world, plain ascii run ", "a", " ", "\xc3\xa9", "\xce\xa9\xce\xbc", "\xe4\xb8\xad\xe6\x96\x87", /* CJK wide */
+        "\xf0\x9f\x98\x80", "e\xcc\x81", "\xcc\x88", "\xe2\x80\x8b", /* combining, ZWSP */ "\xc0\xaf", "\xe0\x80\x80",
+        "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf5", "\x80", "\xe4\xb8", "\xf0\x9f", /* invalid / truncated */
+        "\r", "\n", "\b", "\t", "\x1b[4h", "\x1b[4l", "\x1b(0", "\x1b(B", "\x0e", "\x0f", "\x1b[?7l", "\x1b[?7h",
+        "\x1b[1;31m", "\x1b[0m", "\x1b[5G", "\x1b[3D", "\x1b[2;30H", "\x1b[K", "\x1b[2@", "\x1b[P", "\x7f",
+        "\xef\xbf\xbd", "\xe3\x80\x80\xe3\x80\x80", "lqqk", "\xea\xb0\x80\xea\xb0\x81"};
+    uint32_t seed = 12345;
+    for (int round = 0; round < 300; round++) {
+        aer_term *a = mk(31, 6), *b = mk(31, 6);
+        char buf[4096];
+        size_t n = 0;
+        while (n < sizeof buf - 64) {
+            seed = seed * 1103515245u + 12345u;
+            const char *pc = pieces[(seed >> 16) % (sizeof pieces / sizeof pieces[0])];
+            size_t l = strlen(pc);
+            memcpy(buf + n, pc, l);
+            n += l;
+        }
+        size_t off = 0;
+        while (off < n) { /* identical random chunking for both */
+            seed = seed * 1103515245u + 12345u;
+            size_t k = 1 + (seed >> 16) % 97;
+            if (k > n - off) k = n - off;
+            aer_test_no_text_fastpath = false;
+            aer_term_feed(a, (const uint8_t *)buf + off, k);
+            aer_test_no_text_fastpath = true;
+            aer_term_feed(b, (const uint8_t *)buf + off, k);
+            aer_test_no_text_fastpath = false;
+            off += k;
+        }
+        CHECK(same_term(a, b));
+        aer_term_free(a);
+        aer_term_free(b);
+    }
+}
+
 #define AER_TEST_OSC7_BIG 2000
 static void test_osc7(void)
 {
@@ -1199,6 +1256,7 @@ int main(void)
     test_split_exact_utf8_and_osc();
     test_hostile();
     test_mouse_modes();
+    test_text_fastpath_differential();
     test_osc7();
     test_osc52();
     test_soft_reset();
