@@ -4,6 +4,7 @@
 #include "win.h"
 
 #include <errno.h>
+#include <malloc.h>
 #include <fcntl.h>
 #include <locale.h>
 #include <math.h>
@@ -932,7 +933,10 @@ int aer_win_prepare(aer_win *w)
 {
     /* Compose table (~3-6 ms) loads after the first frame was sent and before the loop next
      * blocks, so it is ready before any key event is dispatched. */
-    if (!w->compose_tried && w->committed) ensure_compose(w);
+    if (!w->compose_tried && w->committed) {
+        ensure_compose(w);
+        malloc_trim(0); /* startup work is done: return freed fontconfig/xkb scratch to the OS (E14) */
+    }
     while (wl_display_prepare_read(w->dpy) != 0)
         if (wl_display_dispatch_pending(w->dpy) < 0) return -1;
     w->read_prepared = true;

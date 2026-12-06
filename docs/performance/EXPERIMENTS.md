@@ -258,3 +258,17 @@ fontconfig work moves to first use. Verified: bold, italic, bold-italic render (
 screenshot), 12/12 suites. Idle PSS, 6 interleaved rounds
 (`docs/benchmarks/v2/pss-e13-lazy-styles.txt`): **5 212 → 4 545 kB median (−667 kB, −12.8 %)**.
 Cost: the first bold glyph pays one FT_New_Face (sub-millisecond, once).
+
+## E14 — malloc_trim once after startup — ACCEPTED (small)
+heaptrack (idle, SIGKILL snapshot): peak heap 1.73 MB during startup (fontconfig resolution,
+xkb keymap/Compose), 1.44 MB live at idle by allocation size: glyph arena chunk 256 kB and PTY
+write queue 256 kB (large mallocs, mostly non-resident), fontconfig state 248 kB, font object +
+glyph table ~200 kB (mostly untouched calloc), Compose 138 kB, xkb keymap 132 kB, grids 96 kB.
+Change: `malloc_trim(0)` once in `aer_win_prepare` after the first frame and Compose load.
+Idle PSS (6 interleaved rounds, `docs/benchmarks/v2/pss-e14-malloc-trim.txt`): 4 555 → 4 487 kB
+median (−68 kB, −1.5 %, all rounds); [heap] RSS unchanged at 980 kB (the released memory was in
+the secondary malloc arena of the font validation thread). No runtime cost after startup.
+PSS composition now: shm window buffer ≈ 1.9 MiB (half of 3.8 MiB, shared with the compositor;
+inherent to CPU rendering at this window size: 1265×764 device px), heap ≈ 1 MiB live, libraries
+≈ 0.6 MiB, regular font ≈ 0.1 MiB. The < 2 MiB stretch target is not reachable with a CPU-rendered
+buffer of this size counted in PSS; core excluding the window buffer ≈ 2.6 MiB.
