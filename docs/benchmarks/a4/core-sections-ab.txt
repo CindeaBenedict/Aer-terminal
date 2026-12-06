@@ -1,4 +1,4 @@
-# core A/B: base 9ce9014 (no -ffunction-sections) vs A4 tree (with -ffunction-sections -fdata-sections), gcc Release, frozen suite v1, interleaved 4 rounds
+# core A/B: base aab3e7c (no -ffunction-sections) vs A4 tree (with -ffunction-sections -fdata-sections), gcc Release, frozen suite v1, interleaved 4 rounds
 ascii base 348.5
 ascii new 343.3
 ascii base 342.3

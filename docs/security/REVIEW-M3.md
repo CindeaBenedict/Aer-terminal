@@ -1,6 +1,6 @@
 # Security review — M3 changes (scrollback arena, combining marks, font cache, startup overlap)
 
-Reviewer: nt-security agent (read-only, code reading only, no tools run), base 6edfcca.
+Reviewer: nt-security agent (read-only, code reading only, no tools run), base ef880a0.
 Lead verification: fixes below built with gcc/clang debug + ASan/UBSan (all tests pass), 60 s
 fuzz_term clean, font-cache tamper test run by hand.
 

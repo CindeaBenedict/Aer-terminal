@@ -1,4 +1,4 @@
-# idle PSS kB after 4 s; interleaved; base=9babb08 (E13), cand=+malloc_trim after startup
+# idle PSS kB after 4 s; interleaved; base=0df9907 (E13), cand=+malloc_trim after startup
 base 4556 heap_rss 980
 cand 4487 heap_rss 980
 base 4559 heap_rss 980

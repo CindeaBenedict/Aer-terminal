@@ -1,7 +1,7 @@
 {
   "request": "You are an independent reviewer of an early-stage native Linux terminal emulator. Using only the facts below, list (1) required capabilities for a production terminal that are missing or under-specified, (2) security or correctness risks not covered by the listed reviews and tests, (3) weaknesses in the benchmark methodology or claims, (4) roadmap ordering problems. For each item give severity (high/medium/low), rationale and a concrete acceptance test. Do not assume anything marked planned or missing is implemented.",
   "report_date": "2026-12-06",
-  "commit": "51f2b3d",
+  "commit": "4632561",
   "project": {
     "name": "nt (Native Terminal, working name)",
     "language": "C17",

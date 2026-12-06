@@ -1,9 +1,9 @@
-# Competitors, 2026-12-06 (aer 8ec35a7, gcc release)
+# Competitors, 2026-12-06 (aer 59d2a29, gcc release)
 
 ## Builds (scratch folder, no system packages installed)
 | Terminal | Source / version | Licence | Build | Stripped size |
 |---|---|---|---|---|
-| aer | 8ec35a7 | (project) | gcc 15 Release | 240 440 B |
+| aer | 59d2a29 | (project) | gcc 15 Release | 240 440 B |
 | zt | github.com/midasdf/zt v0.11.0 (85f5b526a34a) | MIT | Zig 0.17.0 (sha256 1cbe9df9…2026), `-Dbackend=wayland -Doptimize=ReleaseFast` | 4 640 864 B (embeds fonts) |
 | TildaZ | github.com/ensky0/tildaz d7227011aa6f (2026-12-06) | **AGPL-3.0-or-later**: study only, nothing copied | Zig 0.17.0, `-Doptimize=ReleaseFast` | 3 575 432 B |
 | kitty | distro 0.45.0 | GPL-3.0 | packaged | — |

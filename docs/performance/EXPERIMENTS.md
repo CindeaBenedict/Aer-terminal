@@ -175,7 +175,7 @@ seen in A3/A4 was scheduler placement, not code. Even pinned, absolute numbers d
 platform power state (same base binary: 430 then 195 MiB/s on cpu 2, 30 min apart, on AC,
 profile "balanced", which needs root to change). Rule from now on: `tools/bench/ab.py --cpu 2`,
 interleaved random order, decide on paired ratios with CIs only; never compare absolute
-numbers across sessions. Pinned baseline (f5566e1): `docs/benchmarks/v2/core-baseline-pinned.txt`.
+numbers across sessions. Pinned baseline (c1dec00): `docs/benchmarks/v2/core-baseline-pinned.txt`.
 
 ## E10 — ground-state UTF-8 text run — ACCEPTED
 Callgrind (unicode, 4 MB, gcc -O3 -g): 83 instructions/byte; parser 29.6 %, `aer_grid_print`
@@ -242,14 +242,14 @@ loading) not yet measured separately.
 terminal; spawning `/bin/true` between two zsh `date` calls alone measures 5.9 ms. New tools:
 `tools/bench/src/launch_ns.c` (CLOCK_REALTIME immediately before execve) and `stamp_ns.c`
 (static; the command run inside the terminal). Floor without a terminal: 0.36–0.50 ms.
-aer (e9fd553, clang Release, P-cores): launch → command start **median 2.97 ms (2.82–3.25,
+aer (cb2c925, clang Release, P-cores): launch → command start **median 2.97 ms (2.82–3.25,
 n = 15)**; launch → first frame sent median 19.8 ms, best 10.6 ms (compositor-bound).
 kitty 0.45.0, same harness: **median 738 ms** (688–975, n = 10). Raw:
 `docs/benchmarks/v2/command-startup-{aer,kitty}.txt`. The 11.6 ms "command startup" baseline
 was mostly harness overhead.
 
 ## E13 — open bold/italic faces lazily — ACCEPTED
-Per-mapping idle PSS audit (`docs/benchmarks/v2/pss-audit-e9fd553.txt`, total 5.2 MiB): shm
+Per-mapping idle PSS audit (`docs/benchmarks/v2/pss-audit-cb2c925.txt`, total 5.2 MiB): shm
 window buffer 1.9 MiB (shared with the compositor), heap + anon 1.6 MiB, font files 0.76 MiB of
 which bold/bold-italic/italic 0.65 MiB although only regular text was shown. Change: regular
 face opens at startup; the resolved bold/italic/bold-italic descriptors open on the first glyph
@@ -305,7 +305,7 @@ differential tests unchanged; `fuzz_term` 120 s 932 k runs, `fuzz_text_diff` 120
 clean; `bench_render` checksum identical (29c031666dc8a1b5); GUI screenshot md5 identical
 base vs candidate; stripped binary 240 440 B both.
 A/B (`docs/benchmarks/v2/ab-c12-12byte-cell.json`, 11 rounds, pinned cpu 2, gcc release, base
-6ad5e6e): ascii **+7.4 % [1.067, 1.083]**, holdout **+7.2 % [1.064, 1.080]**, unicode +3.3 %,
+56c1f91): ascii **+7.4 % [1.067, 1.083]**, holdout **+7.2 % [1.064, 1.080]**, unicode +3.3 %,
 scroll +3.0 %, sgr +1.8 %, mixed +1.2 % (all CIs above 1, below the 5 % bar) — no regression.
 
 ## E17 — SSE2 printable-ASCII scan — REJECTED (reverted)
@@ -316,14 +316,14 @@ Hypothesis: a 16-byte SSE2 scan (baseline x86-64, no -march) removes most of the
 Verification: exhaustive `test_ascii_run` (every byte value × position × length 0..47; mutant
 bound 0x5f -> 901 failures), gate 12/12 gcc/clang × 3 modes, fuzz_term 60 s 391 k runs,
 fuzz_text_diff 60 s 532 k runs, clean.
-A/B (`docs/benchmarks/v2/ab-e17-simd-ascii-scan.json`, 11 rounds, cpu 2, base 3b0a8ef): ascii
+A/B (`docs/benchmarks/v2/ab-e17-simd-ascii-scan.json`, 11 rounds, cpu 2, base e2bc37e): ascii
 +2.9 % [1.024, 1.037], holdout +2.1 %, **sgr −2.8 % [0.960, 0.978], scroll −2.9 %
 [0.965, 0.977]** (short runs between escapes pay the vector setup). Rejected. Lesson: Ir share is
 not cycle share for well-predicted byte loops; without perf, test hypotheses on cycles (A/B) or
 cachegrind/branch-sim before implementing.
 
 ## What-if probes (2026-12-06) — where ascii time goes, without perf
-Temporary, deliberately incorrect builds of `bench_core` (scratch copies of 3b0a8ef; never
+Temporary, deliberately incorrect builds of `bench_core` (scratch copies of e2bc37e; never
 committed), each paired against the unmodified build, cpu 2, 7 rounds, ratio = speed-up upper
 bound for removing that cost entirely (raw: scratchpad probes/ab-p*.json):
 | probe | change | ascii | holdout |
@@ -339,7 +339,7 @@ Reading: pushing lines into history is ~45 % of ascii time. Per line the copy wr
 Hypothesis: testing 96 bytes per step (6 × 16-byte loads, OR, compare) speeds the trim scan.
 Verification: new `test_row_trim_single_bit` (one set bit at every bit/byte/cell, lengths 0..67;
 mutant "stop only if all bytes non-zero" -> 4 failures), gate 12/12 × 6.
-A/B (`ab-e18-simd-trim.json`, 11 rounds, cpu 2, base 3b0a8ef): **ascii −4.6 % [0.946, 0.966]**,
+A/B (`ab-e18-simd-trim.json`, 11 rounds, cpu 2, base e2bc37e): **ascii −4.6 % [0.946, 0.966]**,
 holdout −2.5 %, sgr −2.0 %, unicode −1.1 %, mixed −0.8 %, scroll ±0. Rejected: the scalar u64
 ORs were already efficient; the trim cost is more likely the unpredictable loop exits (variable
 line lengths) than load/OR work.
@@ -362,14 +362,14 @@ usual: differential tests vs the cell format, fuzz, A/B ≥ 5 %, no workload reg
 search unchanged.
 
 ## E19 — compact plain-text history, push-time detection — REJECTED (iterating as E19b)
-Owner-approved format change (ADR-0003 amendment d2788dc). nt-terminal worktree:
+Owner-approved format change (ADR-0003 amendment 424af20). nt-terminal worktree:
 - 8-byte index entries; compact lines are fg + bg words + 1 byte per cell;
 - detection is fused with encoding at push (~12 Ir per cell);
 - copy-out readers.
 Gate 12/12 × 6; fuzz_term 120 s 927 k runs and fuzz_text_diff 120 s 467 k runs (incl. a
 compact-vs-forced-full pair), clean; differential and kind-boundary tests, 7 mutants all caught;
 retention for 44-column lines 9.4× (16 384 vs 1 737 lines at 1 MiB).
-A/B (`ab-e19-compact-history.json`, 11 rounds, cpu 2, base d2788dc): **ascii −8.9 %
+A/B (`ab-e19-compact-history.json`, 11 rounds, cpu 2, base 424af20): **ascii −8.9 %
 [0.907, 0.919], holdout −9.3 % [0.901, 0.908], unicode −2.5 %**, sgr −0.7 %, scroll and mixed ±0.
 At the default 8 MiB budget the arena is L3-resident; per-cell detection costs more than the
 writes it saves. Not integrated.

@@ -1,12 +1,12 @@
 # Security review — M1 untrusted-input paths (M1.4 gate)
 
-- Date: 2026-12-06. Base: ca5658d. Reviewer: nt-security (read-only, independent of the code's
+- Date: 2026-12-06. Base: 87e88dc. Reviewer: nt-security (read-only, independent of the code's
   author). The reviewer read code only and ran nothing. Lead verified the findings, fixed them and
   ran the checks. QA negative tests: see STATUS (nt-qa, separate report).
 - Scope: `src/pty/pty.c`; `src/core/parser.c dispatch.c grid.c term.c`; clipboard, paste and key input
   (`src/wl/wayland.c`, `src/app/gui.c`, `src/app/input.c`); `nt --headless`. Items in REVIEW-M3.md
   are not repeated here.
-- Re-review of fixes 30f26cb (nt-security, read-only): accept with changes; changes applied.
+- Re-review of fixes 460e31a (nt-security, read-only): accept with changes; changes applied.
 - Verdict: no Critical or High findings. PTY, parser, dispatch and grid were found sound by reading:
   memory safety, parameter clamps, the response allowlist and title sanitization.
 

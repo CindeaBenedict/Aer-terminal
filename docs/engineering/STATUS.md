@@ -1,18 +1,18 @@
 # Engineering status
 - Current goal: owner goal 2026-12-06 #2 "fastest and lightest fully capable native Linux terminal" (performance/verification loop; stretch targets are not stopping conditions). Previous goal "aer" phases A1–A4 landed; A5+ UI work continues later. Measurement rules changed 2026-12-06: see docs/performance/EXPERIMENTS.md (pin core benchmarks to cpu 2; startup on P-cores 0-5; launch_ns/stamp_ns harness).
 - Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
-- Base commits: 3ca1835 (M0), 03d9fe8 (interface), HEAD on `main` (see `git log`)
+- Base commits: 75faf58 (M0), 9d6d9be (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
 
 ## Phase B (premium native interface) — B1–B3 DONE 2026-12-06 (owner /goal)
-- **B1 `6271dcd`:** design system (`docs/design/DESIGN_SYSTEM.md`): the owner's exact palettes for
+- **B1 `e820b41`:** design system (`docs/design/DESIGN_SYSTEM.md`): the owner's exact palettes for
   both themes, metrics, states, materials and a surface-status table. The dark accent's ink is
   #101114 so text on #FF3038 meets AA (white is 3.7:1).
-- **B2a `4718b3a`:** the aer app icon in the title bar (generated header, `tools/gen_icon.py`).
-- **B2 `087ea53`:** tab drag-reorder; move-tab keys (ctrl+shift+Page_Up/Down); tab context menu
+- **B2a `23dc402`:** the aer app icon in the title bar (generated header, `tools/gen_icon.py`).
+- **B2 `6ed9e97`:** tab drag-reorder; move-tab keys (ctrl+shift+Page_Up/Down); tab context menu
   (new, move, close others, close); pane context menu on right-click (copy, paste, splits, zoom,
   close); keyboard menu (Menu / shift+F10, arrows, Return, Escape).
-- **B3 `34eef2f`:** Settings as an in-window tab (`src/app/settings_ui.c`, headless test
+- **B3 `4456e90`:** Settings as an in-window tab (`src/app/settings_ui.c`, headless test
   `tests/app/test_settings_ui.c`). Pages: General, Appearance, Typography, Keybindings,
   Performance, Privacy, About. Search, validated live edits (comments preserved), chord
   validation, per-row reset, two-step Reset all, Reload, Open config file.
@@ -78,7 +78,7 @@
 
 ## Phase A6b (rename back to aer) — DONE 2026-12-06 (owner request)
 - **A6 reverted.** The product name is **aer** again: binary `aer`, `aer_`/`AER_`, `include/aer/`, `dev.aer.terminal`, `tools/aer-check.sh`, `AER_*` debug env.
-- **Code:** identical to d70e31b (pre-A6) except the config fallback, which is now `aer/aer.conf`, else `air/air.conf`, else `nt/nt.conf` (tested).
+- **Code:** identical to 4748095 (pre-A6) except the config fallback, which is now `aer/aer.conf`, else `air/air.conf`, else `nt/nt.conf` (tested).
 - **Gate:** gcc/clang × 3 modes, 12/12, 0 warnings.
 - **Install:** the `air` binary, launcher entry, icons and Desktop shortcut were removed. Installed `~/.local/bin/aer`, `dev.aer.terminal.desktop` (absolute Exec), icons and a trusted `~/Desktop/aer.desktop`. Launch verified with a screenshot.
 - **Logs:** EXPERIMENTS entries E17/E18 and probes P1–P6 were written during A6 and use `air_*` identifiers; they stay as recorded. They correspond to the `aer_*` functions.
@@ -98,32 +98,32 @@
 - **Worktrees:** the four merged agent worktrees were removed with owner approval; each was verified merged or superseded first.
 
 ## Phase A3 (terminal protocols) — IN PROGRESS 2026-12-06
-- **Done in 816d0f7:**
+- **Done in 2a698d4:**
   - mouse tracking 9/1000/1002/1003 (one at a time), SGR 1006 and SGR-pixels 1016 encodings, legacy X10 bytes limited to cell 222. Shift bypasses tracking so local selection still works.
   - wheel reports as buttons 4/5; focus events 1004; alt-scroll 1007 (on by default, so the alt-screen wheel can be turned off).
   - synchronized output 2026: presentation is held while the mode is set, capped at 150 ms by a lazily created one-shot timerfd.
   - DECRQM answers all of these.
 - **Tests:** `aer_mouse_encode` exact bytes for every mode and encoding, plus an exhaustive cap/bounds sweep (`tests/app/test_input.c`). Mode exclusivity, DECRQM and RIS in `tests/core/test_core.c`.
 - **Not verified:** GUI mouse reporting in vim/htop/tmux needs the owner (no input injection on GNOME). Add this to the owner interactive check.
-- **5365e27 OSC 52:** clipboard write only (read requests are never answered), strict base64, a heap buffer for OSC 52 only (at most 4 MiB, freed at the terminator or on CAN), and the `terminal.clipboard-write = allow|deny` setting.
+- **de9cd36 OSC 52:** clipboard write only (read requests are never answered), strict base64, a heap buffer for OSC 52 only (at most 4 MiB, freed at the terminator or on CAN), and the `terminal.clipboard-write = allow|deny` setting.
   - Verified with unit tests, fuzz_term (91 s, 539k runs, clean) and a live Wayland round trip under ASan: allow sets the clipboard, deny leaves it unchanged. The owner's clipboard was restored afterwards.
-- **a056516 terminfo:** `data/terminfo/aer.terminfo` is built with tic and installed under share/terminfo. CTest `terminfo` feeds every non-key string capability to the core: 93 checked, 0 unsupported.
+- **dff51d2 terminfo:** `data/terminfo/aer.terminfo` is built with tic and installed under share/terminfo. CTest `terminfo` feeds every non-key string capability to the core: 93 checked, 0 unsupported.
   - The probe found 13 mismatches in the inherited xterm-256color entry. Fixed by implementing DECSTR, ?12, the ?3/?4 reset no-ops and XTVERSION, and by cancelling rep and the title-stack parts of smcup/rmcup. QA's reply allowlist was updated for XTVERSION and DECRQM state 4.
   - The default TERM stays xterm-256color, because ssh hosts lack the aer entry.
-- **1bc4610 search (Ctrl+Shift+F):**
+- **529de00 search (Ctrl+Shift+F):**
   - Searches logical lines across soft wraps, skips wide-char padding, uses smart case (Latin-1, Greek, Cyrillic) and counts overlapping matches as "n of N".
   - The current match becomes the selection, drawn with a new `match` token plus an accent underline. Contrast is enforced by tests.
   - `AER_DEBUG_KEYS` replays keys for UI screenshots (debug aid, off by default).
   - Screenshots in dark and light; ASan GUI runs over all key paths.
-- **4191e47 A4 configurable shortcuts:** a `[keybindings]` section with type `AER_CFG_KEYS`. The defaults equal the previous fixed keys. Unknown key names and conflicts are reported, and the keymap is rebuilt live on reload. Tests: test_keymap, config syntax, fuzz_config (31 s, 3.3M runs).
-- **0959baa:** an intermittent pty test assertion fixed (a zero-length write may let the flush drain bytes).
-- **Binary growth (never hidden):** stripped gcc Release went from 187,192 B at A1 to 207,672 B at 1bc4610 (`.text` +20.8 KB):
+- **331ab4c A4 configurable shortcuts:** a `[keybindings]` section with type `AER_CFG_KEYS`. The defaults equal the previous fixed keys. Unknown key names and conflicts are reported, and the keymap is rebuilt live on reload. Tests: test_keymap, config syntax, fuzz_config (31 s, 3.3M runs).
+- **454125f:** an intermittent pty test assertion fixed (a zero-length write may let the flush drain bytes).
+- **Binary growth (never hidden):** stripped gcc Release went from 187,192 B at A1 to 207,672 B at 529de00 (`.text` +20.8 KB):
   - async clipboard and input queue: +5.2 KB;
   - mouse, focus and sync: +3.3 KB;
   - OSC 52 and terminfo: +1.4 KB;
   - search: +10.9 KB, mostly -O3 inlining of cold UI code into render_frame and on_key.
   - The 183,000 B baseline was measured with clang. Candidate E9: `cold`/-Os for UI-only paths (measure first).
-- **Reflow (merge 32d83a5, integration 01bb67d):** done by nt-terminal in worktree `agent-a8ad4c085ea6a1e8e`, then reviewed and merged by the lead.
+- **Reflow (merge a9dfd52, integration a6f4e64):** done by nt-terminal in worktree `agent-a8ad4c085ea6a1e8e`, then reviewed and merged by the lead.
   - **Algorithm:** two streaming passes over logical lines spanning scrollback and screen, in O(old cells + new rows).
   - **Atomic:** all allocations happen before the commit point, and the alloc-fail hook is tested at every allocation.
   - **Anchoring:**
@@ -158,7 +158,7 @@
   | E12 | MAP_POPULATE shm | configure→frame-sent 5.00→4.23 ms [0.829, 0.885] |
   | E13 | lazy bold/italic faces | idle PSS −667 kB |
   | E14 | malloc_trim after startup | −68 kB |
-  | E16 | 12-byte cell behind accessors (owner-approved; ADR-0003 amended 6ad5e6e; commit 8ec35a7) | ascii +7.4 % [1.067, 1.083], holdout +7.2 % [1.064, 1.080], others +1 to +3 %, no regressions; history 4/3 lines per MiB; render pixel-identical |
+  | E16 | 12-byte cell behind accessors (owner-approved; ADR-0003 amended 56c1f91; commit 59d2a29) | ascii +7.4 % [1.067, 1.083], holdout +7.2 % [1.064, 1.080], others +1 to +3 %, no regressions; history 4/3 lines per MiB; render pixel-identical |
 
 - **Rejected and reverted:**
   - E11: text-run locals, −1 %.
@@ -230,7 +230,7 @@
 - **Evidence:**
   - Gate: gcc/clang × debug/sanitize/release, 12/12 suites, 0 warnings. ASan GUI runs (split/tab/focus/zoom/close/search) were clean.
   - Screenshots: scratchpad `shots/split-{dark,light}.png`, `focus.png`, `zoom.png`, `search-dark-crop.png`.
-  - Startup A/B vs 9ce9014, clang Release, 3 interleaved rounds × 5 (`docs/benchmarks/a4/startup/`):
+  - Startup A/B vs aab3e7c, clang Release, 3 interleaved rounds × 5 (`docs/benchmarks/a4/startup/`):
 
     | Measure | Base (median) | A4 (median) |
     |---|---|---|
@@ -249,7 +249,7 @@
   - No pane resize by keyboard or drag yet; no tab rename, reorder or context menu (A5).
   - Reflow of cursor-positioned output (e.g. fastfetch) in a narrowed pane looks clipped; expected for absolute-positioned output.
 - **Not verified:** real-compositor mouse interaction with tabs and splits (owner check; the screenshots used key replay).
-- **Independent review of 391ee2b** (feature-dev:code-reviewer): no critical or high findings; all four were fixed in the follow-up commit.
+- **Independent review of 5f29911** (feature-dev:code-reviewer): no critical or high findings; all four were fixed in the follow-up commit.
   - Medium: a release in the bar after a press in a pane left `ptr_pane`/selection stuck and could fire bar buttons; it now finishes in the pane.
   - Low: the exit status could come from an earlier pane; a user close now returns 0, and the status is the last removed pane's.
   - Low: the tab × (and a middle-click) now closes the whole tab.
@@ -268,10 +268,10 @@
   3. Next: A5 frame: profile dropdown, menu, settings button, tab rename/reorder, context menus.
 
 ## Phase A2 (stability fixes) — DONE 2026-12-06
-- **48d1512** (F9, F10): spawn plans envp, PATH and argv before fork; the child is async-signal-safe; close fallback bounded by RLIMIT_NOFILE.
-- **9e9e90c** (F1 residual, F8, F11): asynchronous clipboard send (refcounted snapshot, at most 4 transfers, 5 s deadline); paste receive deadline; ordered streaming input queue in `aer_session` (32 MiB bound) used by the GUI and headless.
+- **5b8521a** (F9, F10): spawn plans envp, PATH and argv before fork; the child is async-signal-safe; close fallback bounded by RLIMIT_NOFILE.
+- **5d94261** (F1 residual, F8, F11): asynchronous clipboard send (refcounted snapshot, at most 4 transfers, 5 s deadline); paste receive deadline; ordered streaming input queue in `aer_session` (32 MiB bound) used by the GUI and headless.
 - **Independent review (nt-security):** accept with changes.
-  - Fixed in 43bc086, with negative tests:
+  - Fixed in 8afab3e, with negative tests:
     - M1: a bare command not found on PATH ran `./name` from the cwd; it now exits 127.
     - L1: directory candidates on PATH are skipped.
     - L3: geometric queue growth.
@@ -284,7 +284,7 @@
     - I2: use `getpwuid_r` before threads exist in M2.
     - I3: the close fallback misses fds above a lowered rlimit. close_range needs glibc 2.34 or later.
     - The clipboard deadlines need a compositor, so they are manual or native checks only.
-- **Gate at 816d0f7:** gcc and clang × debug, sanitize and release, 8/8 suites, 0 warnings. New suite `session`: 1 MiB paste streamed and ordered before typed keys; 32 MiB bound.
+- **Gate at 2a698d4:** gcc and clang × debug, sanitize and release, 8/8 suites, 0 warnings. New suite `session`: 1 MiB paste streamed and ordered before typed keys; 32 MiB bound.
 
 ## Phase A1 (rename nt to aer) — DONE 2026-12-06
 - **Renamed:** binary `aer`; C prefixes `aer_`/`AER_`; `include/aer/`; app_id `dev.aer.terminal`; `tools/aer-check.sh` and `tools/aer-env.sh`; build dirs `build/aer-*`; debug env `AER_SCREENSHOT`, `AER_TRACE_STARTUP`, `AER_BENCH_NOWAIT`.
@@ -298,20 +298,20 @@
   - First frame p50 19.3 ms (baseline 23.1).
   - Command start p50 11.9 ms (baseline 11.6; within spread).
   - Stripped binary 183,000 B (unchanged).
-  - **Idle PSS:** today about 5.10 MiB for aer, but the baseline commit 706f6d2 measures 5.16 MiB on today's desktop. So 4.7 MiB was environment-dependent, not a code regression. **USS (private memory, environment-independent) is now tracked: aer 2,640 kB vs 706f6d2 2,636 kB.** PSS is reported against same-session builds only.
+  - **Idle PSS:** today about 5.10 MiB for aer, but the baseline commit 24fef90 measures 5.16 MiB on today's desktop. So 4.7 MiB was environment-dependent, not a code regression. **USS (private memory, environment-independent) is now tracked: aer 2,640 kB vs 24fef90 2,636 kB.** PSS is reported against same-session builds only.
 
 ## Task M1.4/independent-review (2026-12-06) — DONE except owner interactive check
 - Objective: independent review of untrusted-input paths for the M1 gate: PTY lifecycle (`src/pty`), VT parser/dispatch/grid (`src/core`), clipboard + paste + key input (`src/wl/wayland.c`, `src/app/gui.c`, `src/app/input*`).
-- Base: a49b7e7. Reviewers: nt-security (read-only, threat/security review → `docs/security/REVIEW-M1.md` written by lead from its report); nt-qa (writer, worktree, new negative/regression tests only under `tests/` + `fuzz/`; no `src/` edits; findings reported, fixes done by lead).
+- Base: c71748a. Reviewers: nt-security (read-only, threat/security review → `docs/security/REVIEW-M1.md` written by lead from its report); nt-qa (writer, worktree, new negative/regression tests only under `tests/` + `fuzz/`; no `src/` edits; findings reported, fixes done by lead).
 - Acceptance: findings with severity/file:line/evidence; nt-qa tests pass or fail with documented defects under gcc/clang debug + ASan/UBSan (`tools/aer-check.sh`, `CC=clang tools/aer-check.sh sanitize`); no unexecuted test reported as passed.
 - Stop: any change needing `src/`, root CMake or public header edits is returned as a proposal.
 - Results:
   - **Security** (nt-security): no Critical or High findings; 1 Medium (F1), 7 Low, 4 Info. `docs/security/REVIEW-M1.md`.
-    - Fixes F1–F8: 30f26cb. Re-review verdict "accept with changes"; changes applied in c612d93.
+    - Fixes F1–F8: 460e31a. Re-review verdict "accept with changes"; changes applied in 6325407.
     - Open, M2: F1 residual (the 500 ms bound is per receive request; make the send async), F8 timer, F9 (exec after fork), F10, F11.
-  - **QA** (nt-qa, worktree branch `worktree-agent-a00e1057b861c9a94`, f5279b9, cherry-picked as 25b557b): hostile tests for core (CSI sweep of about 79k sequences, OSC/DCS bounds, split differential, random resize), PTY (queue bound, rlimit spawn failure, fd leaks, signal state) and input (paste property, about 900k key combinations), plus fuzz wide-pair invariants.
-    - Found K1 (ALM not stripped from titles), K2 (stale pending wrap restored after a widen) and K3 (Alt key encoding not all-or-nothing), all Low. All fixed in a3589c0, together with paste CRLF→CR.
-  - **Gate on a3589c0:** gcc/clang × debug/sanitize/release all 7 suites pass, 0 warnings. test_core: 7,413,343 checks.
+  - **QA** (nt-qa, worktree branch `worktree-agent-a00e1057b861c9a94`, f5279b9, cherry-picked as 2180f0a): hostile tests for core (CSI sweep of about 79k sequences, OSC/DCS bounds, split differential, random resize), PTY (queue bound, rlimit spawn failure, fd leaks, signal state) and input (paste property, about 900k key combinations), plus fuzz wide-pair invariants.
+    - Found K1 (ALM not stripped from titles), K2 (stale pending wrap restored after a widen) and K3 (Alt key encoding not all-or-nothing), all Low. All fixed in a46545c, together with paste CRLF→CR.
+  - **Gate on a46545c:** gcc/clang × debug/sanitize/release all 7 suites pass, 0 warnings. test_core: 7,413,343 checks.
     - fuzz_term: 60 s, 337 k runs clean with the new invariants. ASan GUI smoke run clean.
     - headless F4/F5 checked by running them (no CPU spin; SIGTERM with a HUP-ignoring child gives rc 143 in 1.04 s).
   - **Remaining for the M1 gate:** the owner's interactive check (typing, vim/htop, resize, selection+copy/paste, a clipboard paste to another app with more than 64 KiB, drag over the window then paste, scroll, close button).
@@ -341,18 +341,18 @@ Holm (`tools/bench/ab.py`, `startup_ab.py`), log `docs/performance/EXPERIMENTS.m
 `docs/performance/COMPETITIVE.md`, raw data `docs/benchmarks/m3/`.
 | Exp | Change | Result | Commit |
 |---|---|---|---|
-| E1 | O(1) two-stage wcwidth table (exhaustively equivalent) | unicode +21.9 %, mixed +12.6 % | 7442728 |
-| E2 | word-wise trailing-blank trim on scrollback push | ascii +11.8 % | 7442728 |
+| E1 | O(1) two-stage wcwidth table (exhaustively equivalent) | unicode +21.9 %, mixed +12.6 % | d25b571 |
+| E2 | word-wise trailing-blank trim on scrollback push | ascii +11.8 % | d25b571 |
 | E3 | SSE2 printable-run scan | +3.7 % n.s. → rejected, reverted | — |
-| E4 | startup: font discovery overlaps compositor configure; lazy Compose; resize w/o re-match | first frame 45.2 → 29.7 ms | 4748968 |
-| E5 | font match cache + background fontconfig re-validation (self-healing, TSan clean) | 29.7 → 18.7 ms (cum. −59 %) | 446299a |
-| C1 | in-window drain vs kitty 0.45 (32 MiB ×4 workloads) | nt time 0.55–0.58× kitty, all CIs < 1 | f87f79e |
+| E4 | startup: font discovery overlaps compositor configure; lazy Compose; resize w/o re-match | first frame 45.2 → 29.7 ms | c78321f |
+| E5 | font match cache + background fontconfig re-validation (self-healing, TSan clean) | 29.7 → 18.7 ms (cum. −59 %) | 832dd73 |
+| C1 | in-window drain vs kitty 0.45 (32 MiB ×4 workloads) | nt time 0.55–0.58× kitty, all CIs < 1 | 34daf56 |
 | — | idle CPU/wakeups nt vs kitty | both 0 / 0 (tie) | (m3/idle.txt) |
 | E6 | circular scrollback arena (exact memory bound, model-tested + mutation-tested) | ascii +22.1 %, holdout +20.5 %; adversarial RSS 12.1 → 6.4 MiB | (see log) |
-| F1 | combining marks (interned table, rendered/copied/dumped) | no detected regression; matched unicode drain vs kitty 0.506× [0.473, 0.538] | 6edfcca |
-| C2 | startup/PSS re-run | nt first frame p50 23.1 ms vs ≥144 ms others; idle PSS 4.7 MiB (target <5 MiB met) vs 26–78 MiB | 706f6d2 |
-| — | bench_render: warm full frame 0.27–0.30 ms (P-core 0.32, E 0.46, LP-E 1.53 ms); cold unicode cost = glyph rasterisation | | 8596cff..e7fefa5 |
-| R1 | independent nt-security review of M3 changes: 1 High (copy overflow), 1 Medium (mark-hash DoS), 4 Low — all fixed except L5/I4 (info) | `docs/security/REVIEW-M3.md` | 9405827 |
+| F1 | combining marks (interned table, rendered/copied/dumped) | no detected regression; matched unicode drain vs kitty 0.506× [0.473, 0.538] | ef880a0 |
+| C2 | startup/PSS re-run | nt first frame p50 23.1 ms vs ≥144 ms others; idle PSS 4.7 MiB (target <5 MiB met) vs 26–78 MiB | 24fef90 |
+| — | bench_render: warm full frame 0.27–0.30 ms (P-core 0.32, E 0.46, LP-E 1.53 ms); cold unicode cost = glyph rasterisation | | c55b8ba..12058b0 |
+| R1 | independent nt-security review of M3 changes: 1 High (copy overflow), 1 Medium (mark-hash DoS), 4 Low — all fixed except L5/I4 (info) | `docs/security/REVIEW-M3.md` | 184fb86 |
 Findings: in-process parse ≈ 270 MiB/s steady state, short runs page-fault/frequency bound;
 in-window 88–126 MiB/s (pump ≈ 85 %, render ≈ 15 % of nt CPU time). Formal verification not
 started: tools absent (blocker 5).
@@ -380,13 +380,13 @@ Combining marks stored/rendered without shaping (stacked marks overlap, Mc not r
 2. Unblocked meanwhile: M2 core items (combining marks, reflow, mouse modes, OSC 8/52/133, search API), M5 agent adapter core (process/worktree management, verified with Claude Code), M9 plugin C ABI (dlopen).
 
 ## Work log
-- 2026-12-05 M0 (lead): environment inventory, ADR-0001..0005, PTY ceiling baseline. Commit 3ca1835.
-- 2026-12-05 M1 (lead + nt-terminal worktree): interface 03d9fe8; pty/headless 386ed76; config 2191b96; render b3c191d; layout c61c442; core merged 9ce5523 after lead review (parser state machine reviewed line-by-line); integration fixes (inherited-fd leak found by CTest, dash printf escapes); DEC graphics charset. Reviewer verdict: lead review only; independent nt-qa/nt-security review pending for M1 gate.
-- 2026-12-05 M3 (lead): E1–E5 + kitty drain comparison, commits 7442728..f87f79e; gates gcc/clang debug+ASan/UBSan green each commit, fuzz 60 s clean after grid change, TSan GUI clean after E5.
-- 2026-12-05 M1.3 (lead): GUI 49a74d2; owner installed Wayland/font dev packages; bugs found+fixed during bring-up: configure-before-assign crash, oversized colour emoji, monochrome emoji preference, Wayland global leaks (ASan). Baselines in docs/benchmarks/m1/RESULTS.md.
-- 2026-12-06 M3 (lead + nt-security reviewer): E6 arena, F1 combining marks, startup/PSS re-run, bench_render + core-type methodology, skills nt-benchmark/nt-optimize/nt-prove, review fixes 9405827. Gates gcc/clang debug+ASan/UBSan green; fuzz 60–90 s clean after each grid change.
+- 2026-12-05 M0 (lead): environment inventory, ADR-0001..0005, PTY ceiling baseline. Commit 75faf58.
+- 2026-12-05 M1 (lead + nt-terminal worktree): interface 9d6d9be; pty/headless 297783d; config c9b9a5a; render cba0bdf; layout 0966a81; core merged c9720a7 after lead review (parser state machine reviewed line-by-line); integration fixes (inherited-fd leak found by CTest, dash printf escapes); DEC graphics charset. Reviewer verdict: lead review only; independent nt-qa/nt-security review pending for M1 gate.
+- 2026-12-05 M3 (lead): E1–E5 + kitty drain comparison, commits d25b571..34daf56; gates gcc/clang debug+ASan/UBSan green each commit, fuzz 60 s clean after grid change, TSan GUI clean after E5.
+- 2026-12-05 M1.3 (lead): GUI d8b575d; owner installed Wayland/font dev packages; bugs found+fixed during bring-up: configure-before-assign crash, oversized colour emoji, monochrome emoji preference, Wayland global leaks (ASan). Baselines in docs/benchmarks/m1/RESULTS.md.
+- 2026-12-06 M3 (lead + nt-security reviewer): E6 arena, F1 combining marks, startup/PSS re-run, bench_render + core-type methodology, skills nt-benchmark/nt-optimize/nt-prove, review fixes 184fb86. Gates gcc/clang debug+ASan/UBSan green; fuzz 60–90 s clean after each grid change.
 - 2026-12-06 (lead): E7 fuzz clean; L5 (`nt_font_quiesce` before re-open) and I4 (inline validation if thread creation fails) fixed. Gate: gcc/clang debug, sanitize, release all 7 tests, 0 warnings; TSan bench_render with CJK+emoji fallback clean.
-- 2026-12-06 M1.4 (lead + nt-security + nt-qa worktree): independent review, fixes 30f26cb, c612d93, a3589c0; QA tests 25b557b. The QA worktree `.claude/worktrees/agent-a00e1057b861c9a94` is merged and can be removed (owner approval).
-- 2026-12-06 A2/A3 (lead + nt-security review): 9e9e90c, 43bc086 (review fixes), 816d0f7 (mouse/focus/sync). Gates green at each commit.
-- 2026-12-06 A3/A4 (lead): 5365e27 OSC 52, a056516 terminfo, 1bc4610 search, 4191e47 keybindings, 0959baa test fix; gates green (11 suites) at each.
-- 2026-12-06 A3 reflow (nt-terminal worktree + lead review): merge 32d83a5, integration 01bb67d; gate green, fuzz clean, core A/B neutral.
+- 2026-12-06 M1.4 (lead + nt-security + nt-qa worktree): independent review, fixes 460e31a, 6325407, a46545c; QA tests 2180f0a. The QA worktree `.claude/worktrees/agent-a00e1057b861c9a94` is merged and can be removed (owner approval).
+- 2026-12-06 A2/A3 (lead + nt-security review): 5d94261, 8afab3e (review fixes), 2a698d4 (mouse/focus/sync). Gates green at each commit.
+- 2026-12-06 A3/A4 (lead): de9cd36 OSC 52, dff51d2 terminfo, 529de00 search, 331ab4c keybindings, 454125f test fix; gates green (11 suites) at each.
+- 2026-12-06 A3 reflow (nt-terminal worktree + lead review): merge a9dfd52, integration a6f4e64; gate green, fuzz clean, core A/B neutral.

@@ -1,4 +1,4 @@
-# f5566e1 gcc Release bench_core pinned taskset -c 2 (P-core), 7 runs; governor powersave
+# c1dec00 gcc Release bench_core pinned taskset -c 2 (P-core), 7 runs; governor powersave
 ascii 415.4
 ascii 429.8
 ascii 430.0

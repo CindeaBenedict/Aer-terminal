@@ -1,4 +1,4 @@
-# idle PSS kB (aer process only) after 4 s, -e sleep; interleaved; base=e9fd553 (aer-e12), cand=lazy style faces
+# idle PSS kB (aer process only) after 4 s, -e sleep; interleaved; base=cb2c925 (aer-e12), cand=lazy style faces
 base 5211
 cand 4566
 base 5225

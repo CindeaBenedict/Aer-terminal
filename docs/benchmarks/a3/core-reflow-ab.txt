@@ -1,4 +1,4 @@
-# core A/B: base 5921da7 (pre-reflow) vs merged reflow tree (32d83a5 + clamp), gcc Release, frozen suite v1, interleaved, governor powersave
+# core A/B: base 0575182 (pre-reflow) vs merged reflow tree (a9dfd52 + clamp), gcc Release, frozen suite v1, interleaved, governor powersave
 ascii base 337.7
 ascii new 340.1
 ascii base 342.2
