@@ -66,7 +66,8 @@ static void h_test_write_queue_bound(void)
     static uint8_t huge[AER_PTY_WQ_CAP + 1];
     CHECK(aer_pty_write(&p, huge, sizeof huge) == -1);
     size_t pend = aer_pty_pending(&p);
-    CHECK(aer_pty_write(&p, chunk, 0) == 0 && aer_pty_pending(&p) == pend);
+    CHECK(aer_pty_write(&p, chunk, 0) == 0 && aer_pty_pending(&p) <= pend); /* queues nothing; the flush may
+                                                                         drain what the tty freed */
     aer_pty_flush(&p); /* still blocked: must return promptly with the queue intact */
     CHECK(aer_pty_pending(&p) <= AER_PTY_WQ_CAP);
     /* close while the queue is full and the child is alive */
