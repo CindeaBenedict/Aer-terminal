@@ -36,6 +36,7 @@
 #include "search.h"
 #include "session.h"
 #include "win.h"
+#include "icon_data.h"
 
 #define TITLEBAR_LOGICAL 36
 #define EDGE_LOGICAL 6
@@ -48,6 +49,8 @@
 #define NEWTAB_LOGICAL 36
 #define BTN_LOGICAL 40
 #define MENU_LOGICAL 36
+#define ICON_LOGICAL 18 /* app icon in the title bar */
+#define ICON_SLOT_LOGICAL 34
 #define SIDEBAR_LOGICAL 240
 
 typedef struct sel_pt { int x; long line; } sel_pt; /* line: absolute (history index space) */
@@ -101,6 +104,8 @@ struct gui {
     bool configured, focused, ssd, csd;
     bool side_open;         /* menu sidebar shown (docked left of the panes) */
     int side_w;             /* its width in device px, 0 when closed */
+    unsigned char *icon_px; /* app icon scaled to icon_sz device px (premultiplied BGRA), cached */
+    int icon_sz;
 
     /* damage tracking */
     uint64_t frame;         /* id of the last committed frame */
@@ -471,7 +476,7 @@ enum { HIT_NONE = 0, HIT_MIN = 1, HIT_MAX = 2, HIT_CLOSE = 3, HIT_NEW = 4, HIT_M
        HIT_SIDE = 300 /* + sidebar item index */ };
 
 typedef struct bar_geo {
-    int menu_x, menu_w, tab_x, tab_w, new_x, new_w, btn_w, nbtn;
+    int icon_x, menu_x, menu_w, tab_x, tab_w, new_x, new_w, btn_w, nbtn;
 } bar_geo;
 
 static bar_geo bar_layout(gui *g)
@@ -480,7 +485,8 @@ static bar_geo bar_layout(gui *g)
     b.btn_w = scaled(g, BTN_LOGICAL);
     b.nbtn = g->csd ? 3 : 0;
     b.new_w = scaled(g, NEWTAB_LOGICAL);
-    b.menu_x = scaled(g, 6);
+    b.icon_x = scaled(g, 10);
+    b.menu_x = scaled(g, ICON_SLOT_LOGICAL);
     b.menu_w = scaled(g, MENU_LOGICAL);
     b.tab_x = b.menu_x + b.menu_w + scaled(g, 4);
     int avail = g->dev_w - b.tab_x - b.new_w - b.nbtn * b.btn_w - scaled(g, 48); /* keep a drag area */
@@ -558,6 +564,39 @@ static void draw_x(aer_canvas *cv, int cx, int cy, double hi, double lw, uint32_
     aer_stroke_line(cv, cx + hi, cy - hi, cx - hi, cy + hi, lw, c);
 }
 
+/* The app icon at n x n device px: area average of the 36 px premultiplied source, cached. */
+static const unsigned char *icon_at(gui *g, int n)
+{
+    if (n <= 0 || n > 4 * AER_ICON_SIZE) return NULL;
+    if (g->icon_px && g->icon_sz == n) return g->icon_px;
+    unsigned char *px = malloc((size_t)n * (size_t)n * 4);
+    if (!px) return NULL;
+    const int S = AER_ICON_SIZE;
+    for (int oy = 0; oy < n; oy++)
+        for (int ox = 0; ox < n; ox++) {
+            /* source span [ox*S/n, (ox+1)*S/n) in fixed point (1/n units) */
+            unsigned acc[4] = { 0, 0, 0, 0 }, tot = 0;
+            int x0 = ox * S, x1 = (ox + 1) * S, y0 = oy * S, y1 = (oy + 1) * S; /* scaled by n */
+            for (int sy = y0 / n; sy * n < y1 && sy < S; sy++) {
+                int wy = (sy + 1) * n < y1 ? (sy + 1) * n : y1;
+                wy -= sy * n > y0 ? sy * n : y0;
+                for (int sx = x0 / n; sx * n < x1 && sx < S; sx++) {
+                    int wx = (sx + 1) * n < x1 ? (sx + 1) * n : x1;
+                    wx -= sx * n > x0 ? sx * n : x0;
+                    unsigned k = (unsigned)(wx * wy);
+                    const unsigned char *q = aer_icon_bgra + ((size_t)sy * (size_t)S + (size_t)sx) * 4;
+                    for (int c = 0; c < 4; c++) acc[c] += k * q[c];
+                    tot += k;
+                }
+            }
+            for (int c = 0; c < 4; c++) px[((size_t)oy * (size_t)n + (size_t)ox) * 4 + (size_t)c] = (unsigned char)(tot ? (acc[c] + tot / 2) / tot : 0);
+        }
+    free(g->icon_px);
+    g->icon_px = px;
+    g->icon_sz = n;
+    return px;
+}
+
 static void draw_titlebar(gui *g, aer_canvas *cv)
 {
     int h = g->bar_h, w = g->dev_w;
@@ -601,6 +640,15 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
             if (g->hover == HIT_TAB_CLOSE + i)
                 aer_fill_rounded(cv, c.x, c.y, c.w, c.h, scaled(g, 4), g->pal.border, 255);
             draw_x(cv, c.x + c.w / 2, c.y + c.h / 2, scaled(g, 4), lw, active ? fg : g->pal.text_muted);
+        }
+    }
+    /* App icon. */
+    {
+        int n = scaled(g, ICON_LOGICAL);
+        const unsigned char *ic = icon_at(g, n);
+        if (ic) {
+            aer_glyph gl = { .left = 0, .top = 0, .w = n, .h = n, .pitch = n * 4, .alpha = ic, .color = true };
+            aer_blend_mask(cv, b.icon_x, (h - n) / 2, &gl, 0);
         }
     }
     /* Menu button: three bars; raised while the sidebar is open or hovered. */
@@ -1920,6 +1968,7 @@ int aer_gui_main(const char *const *cmd)
     waitpid(-1, NULL, WNOHANG);
     aer_win_destroy(g->win);
     aer_font_close(g->font);
+    free(g->icon_px);
     aer_config_free(&g->cfg);
     if (g->ino >= 0) close(g->ino);
     close(g->sfd);
