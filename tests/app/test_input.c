@@ -13,6 +13,8 @@ static int failures;
         fprintf(stderr, "%s:%d: key %#x mods %u: got %zu bytes\n", __FILE__, __LINE__, (unsigned)(ks), (unsigned)(mods), n); \
         failures++; } } while (0)
 
+#include "input_hostile.inc"
+
 int main(void)
 {
     EXPECT(XKB_KEY_a, "a", 0, 0, "a");
@@ -51,6 +53,7 @@ int main(void)
     if (n != 3 || memcmp(o, "a\rb", 3)) { fprintf(stderr, "paste plain\n"); failures++; }
     if (nt_paste_encode("abc", 3, 0, o, 10) != 0) { fprintf(stderr, "paste cap\n"); failures++; }
 
+    input_hostile();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("input: all tests passed");
     return 0;

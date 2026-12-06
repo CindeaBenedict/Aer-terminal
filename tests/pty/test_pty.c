@@ -1,7 +1,9 @@
 /* PTY lifecycle tests: output, exit status, resize, write path, fd hygiene, hangup. */
 #include "nt/pty.h"
 
+#include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +125,8 @@ static void test_bad_exec(void)
     nt_pty_close(&p);
 }
 
+#include "pty_hostile.inc"
+
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -133,6 +137,7 @@ int main(void)
     test_no_fd_leak();
     test_hangup_on_close();
     test_bad_exec();
+    test_pty_hostile();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     puts("pty: all tests passed");
     return 0;

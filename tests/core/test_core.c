@@ -1018,6 +1018,8 @@ static void test_dec_graphics(void)
     nt_term_free(t);
 }
 
+#include "hostile.inc"
+
 int main(void)
 {
     test_dec_graphics();
@@ -1045,6 +1047,7 @@ int main(void)
     test_robustness();
     test_split_equivalence();
     test_split_exact_utf8_and_osc();
+    test_hostile();
     printf("%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

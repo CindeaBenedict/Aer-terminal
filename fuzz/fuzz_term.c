@@ -13,7 +13,13 @@ static void touch(nt_term *t)
     volatile uint32_t sink = 0;
     for (uint16_t y = 0; y < rows; y++) {
         const nt_cell *r = nt_term_row(t, y);
-        for (uint16_t x = 0; x < cols; x++) sink += r[x].cp;
+        for (uint16_t x = 0; x < cols; x++) {
+            sink += r[x].cp;
+            /* wide-cell pairing invariant: lead is followed by its spacer, spacer follows a lead */
+            if ((r[x].flags & NT_CELL_WIDE) && (x + 1 >= cols || !(r[x + 1].flags & NT_CELL_WIDE_SPACER))) abort();
+            if ((r[x].flags & NT_CELL_WIDE_SPACER) && (x == 0 || !(r[x - 1].flags & NT_CELL_WIDE) || r[x].cp)) abort();
+            if (r[x].cp >= 0x110000 || (r[x].cp >= 0xd800 && r[x].cp <= 0xdfff)) abort();
+        }
         (void)nt_term_row_dirty(t, y);
     }
     nt_cursor c = nt_term_get_cursor(t);
