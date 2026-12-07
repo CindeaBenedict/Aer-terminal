@@ -41,6 +41,10 @@ typedef struct aer_win_handler {
     /* Window needs fd polled for AER_WATCH_IN/OUT, or no longer (events 0); call
      * aer_win_fd_ready when it is ready. May be called again for the same fd to change events. */
     void (*watch_fd)(void *ud, int fd, unsigned events);
+    /* Input method: text to type (no control characters), and the composition shown at the
+     * cursor (len 0 = none; cursor = byte offset of the caret or -1). Both may be NULL. */
+    void (*ime_commit)(void *ud, const char *text, size_t len);
+    void (*ime_preedit)(void *ud, const char *text, size_t len, int cursor);
 } aer_win_handler;
 
 /* Connect and create a toplevel. w/h: initial logical size. NULL on failure (no compositor). */
@@ -84,5 +88,8 @@ void aer_win_minimize(aer_win *w);
 enum aer_sel { AER_SEL_CLIPBOARD = 0, AER_SEL_PRIMARY = 1 };
 void aer_win_set_selection(aer_win *w, enum aer_sel which, const char *text, size_t len);
 void aer_win_request_paste(aer_win *w, enum aer_sel which);
+
+/* Where the text cursor is (surface-local logical px), so the input method places its popup. */
+void aer_win_set_ime_rect(aer_win *w, int x, int y, int width, int height);
 
 #endif

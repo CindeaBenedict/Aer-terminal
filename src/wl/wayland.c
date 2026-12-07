@@ -1,7 +1,7 @@
 /* Wayland implementation of win.h: xdg-shell toplevel, wl_shm CPU buffers, fractional scale
  * (wp_fractional_scale_v1 + wp_viewporter) with integer fallback, xdg-decoration when offered,
  * xkbcommon keyboard with compose and repeat, cursor-shape-v1, wl_data_device clipboard and
- * zwp_primary_selection_v1 primary selection. */
+ * zwp_primary_selection_v1 primary selection, zwp_text_input_v3 input methods. */
 #include "win.h"
 
 #include <errno.h>
@@ -24,6 +24,7 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
 #include "primary-selection-unstable-v1-client-protocol.h"
+#include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -33,6 +34,7 @@
 #define MAX_SENDS 4                /* concurrent clipboard transfers to other clients */
 #define SEND_DEADLINE_MS 5000      /* a receiver must take our selection within this time */
 #define PASTE_DEADLINE_MS 5000     /* a source must deliver (and close) within this time */
+#define IME_MAX 1024               /* bytes of preedit or commit text kept from the input method */
 
 typedef struct wbuf {
     struct wl_buffer *b;
@@ -58,6 +60,12 @@ struct aer_win {
     struct wl_data_device *ddev;
     struct zwp_primary_selection_device_manager_v1 *psm;
     struct zwp_primary_selection_device_v1 *pdev;
+    struct zwp_text_input_manager_v3 *tim;
+    struct zwp_text_input_v3 *ti;
+    bool ti_on;                      /* enabled: our surface has text-input focus */
+    int ime_rect[4];                 /* cursor rectangle, surface-local logical px */
+    char *ime_pre, *ime_cm;          /* pending preedit / commit (applied on done) */
+    int ime_pre_cur;
     struct zxdg_decoration_manager_v1 *decoman;
     struct zxdg_toplevel_decoration_v1 *deco;
     struct wp_fractional_scale_manager_v1 *fsm;
@@ -860,6 +868,108 @@ void aer_win_fd_ready(aer_win *w, int fd)
     }
 }
 
+/* ---- input method (text-input-v3) ---- */
+
+/* Copy of input-method text: at most IME_MAX bytes cut on a UTF-8 boundary, C0, DEL and C1
+ * controls removed (it is typed into a terminal, so it must not carry control sequences). */
+static char *ime_dup(const char *s)
+{
+    size_t n = strnlen(s, IME_MAX + 1);
+    if (n > IME_MAX) { n = IME_MAX; while (n > 0 && ((unsigned char)s[n] & 0xc0) == 0x80) n--; }
+    char *o = malloc(n + 1);
+    if (!o) return NULL;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c == 0x7f) continue;
+        if (c == 0xc2 && i + 1 < n && (unsigned char)s[i + 1] >= 0x80 && (unsigned char)s[i + 1] < 0xa0) { i++; continue; }
+        o[k++] = (char)c;
+    }
+    o[k] = 0;
+    return o;
+}
+
+static void ime_send_rect(aer_win *w)
+{
+    zwp_text_input_v3_set_cursor_rectangle(w->ti, w->ime_rect[0], w->ime_rect[1], w->ime_rect[2], w->ime_rect[3]);
+}
+
+static void ime_clear(aer_win *w)
+{
+    free(w->ime_pre);
+    free(w->ime_cm);
+    w->ime_pre = w->ime_cm = NULL;
+}
+
+static void ti_enter(void *data, struct zwp_text_input_v3 *ti, struct wl_surface *sf)
+{
+    aer_win *w = data;
+    if (sf != w->surf) return;
+    w->ti_on = true;
+    zwp_text_input_v3_enable(ti);
+    zwp_text_input_v3_set_content_type(ti, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL);
+    ime_send_rect(w);
+    zwp_text_input_v3_commit(ti);
+}
+static void ti_leave(void *data, struct zwp_text_input_v3 *ti, struct wl_surface *sf)
+{
+    (void)sf;
+    aer_win *w = data;
+    if (!w->ti_on) return;
+    w->ti_on = false;
+    zwp_text_input_v3_disable(ti);
+    zwp_text_input_v3_commit(ti);
+    ime_clear(w);
+    if (w->h.ime_preedit) w->h.ime_preedit(w->h.ud, "", 0, -1);
+}
+static void ti_preedit(void *data, struct zwp_text_input_v3 *ti, const char *text, int32_t begin, int32_t end)
+{
+    (void)ti; (void)end;
+    aer_win *w = data;
+    free(w->ime_pre);
+    w->ime_pre = text && *text ? ime_dup(text) : NULL;
+    w->ime_pre_cur = begin; /* byte offset; -1 hides the caret */
+}
+static void ti_commit(void *data, struct zwp_text_input_v3 *ti, const char *text)
+{
+    (void)ti;
+    aer_win *w = data;
+    free(w->ime_cm);
+    w->ime_cm = text && *text ? ime_dup(text) : NULL;
+}
+static void ti_delete(void *d, struct zwp_text_input_v3 *ti, uint32_t before, uint32_t after)
+{
+    (void)d; (void)ti; (void)before; (void)after; /* no surrounding text is ever sent */
+}
+/* Applies the double-buffered state: commit text first, then the new preedit (empty unless one
+ * arrived in this batch). A serial mismatch only means our own state is stale; the text events
+ * still apply. */
+static void ti_done(void *data, struct zwp_text_input_v3 *ti, uint32_t serial)
+{
+    (void)ti; (void)serial;
+    aer_win *w = data;
+    char *cm = w->ime_cm, *pre = w->ime_pre;
+    int cur = w->ime_pre_cur;
+    w->ime_cm = w->ime_pre = NULL;
+    if (cm && *cm && w->h.ime_commit) w->h.ime_commit(w->h.ud, cm, strlen(cm));
+    size_t pl = pre ? strlen(pre) : 0;
+    if (cur < 0 || (size_t)cur > pl) cur = -1;
+    if (w->h.ime_preedit) w->h.ime_preedit(w->h.ud, pre ? pre : "", pl, cur);
+    free(cm);
+    free(pre);
+}
+static const struct zwp_text_input_v3_listener ti_listener = { ti_enter, ti_leave, ti_preedit, ti_commit, ti_delete, ti_done };
+
+void aer_win_set_ime_rect(aer_win *w, int x, int y, int width, int height)
+{
+    int r[4] = { x, y, width, height };
+    if (!memcmp(r, w->ime_rect, sizeof r)) return;
+    memcpy(w->ime_rect, r, sizeof r);
+    if (!w->ti || !w->ti_on) return;
+    ime_send_rect(w);
+    zwp_text_input_v3_commit(w->ti);
+}
+
 /* ---- seat / registry ---- */
 
 static void seat_caps(void *data, struct wl_seat *s, uint32_t caps)
@@ -894,6 +1004,7 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
         wl_seat_add_listener(w->seat, &seat_listener, w);
     } else if (!strcmp(iface, wl_data_device_manager_interface.name)) w->ddm = BIND(wl_data_device_manager_interface, 3);
     else if (!strcmp(iface, zwp_primary_selection_device_manager_v1_interface.name)) w->psm = BIND(zwp_primary_selection_device_manager_v1_interface, 1);
+    else if (!strcmp(iface, zwp_text_input_manager_v3_interface.name)) w->tim = BIND(zwp_text_input_manager_v3_interface, 1);
     else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) w->decoman = BIND(zxdg_decoration_manager_v1_interface, 1);
     else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name)) w->fsm = BIND(wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(iface, wp_viewporter_interface.name)) w->vpr = BIND(wp_viewporter_interface, 1);
@@ -944,6 +1055,10 @@ aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char 
         w->pdev = zwp_primary_selection_device_manager_v1_get_device(w->psm, w->seat);
         zwp_primary_selection_device_v1_add_listener(w->pdev, &pd_listener, w);
     }
+    if (w->seat && w->tim) {
+        w->ti = zwp_text_input_manager_v3_get_text_input(w->tim, w->seat);
+        zwp_text_input_v3_add_listener(w->ti, &ti_listener, w);
+    }
     w->surf = wl_compositor_create_surface(w->comp);
     wl_surface_add_listener(w->surf, &surf_listener, w);
     if (w->fsm && w->vpr) {
@@ -990,6 +1105,9 @@ void aer_win_destroy(aer_win *w)
     }
     if (w->ddev) wl_data_device_destroy(w->ddev);
     if (w->pdev) zwp_primary_selection_device_v1_destroy(w->pdev);
+    if (w->ti) zwp_text_input_v3_destroy(w->ti);
+    if (w->tim) zwp_text_input_manager_v3_destroy(w->tim);
+    ime_clear(w);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->top) xdg_toplevel_destroy(w->top);
     if (w->xsurf) xdg_surface_destroy(w->xsurf);

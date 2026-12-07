@@ -111,9 +111,30 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       - stripped size +80 B.
     - The clipboard path was not re-tested live (doing so would overwrite the owner's
       clipboard); its code is now the shared path that the primary test exercised.
+  - **P2b input methods, text-input-v3 (lead, done):**
+    - On enter aer sends enable, `content_type(none, terminal)`, the cursor rectangle and commit;
+      on leave, disable and commit, which also clears the composition.
+    - Commit text goes wherever typed text goes (pane, search bar or Settings field).
+    - Commit and preedit text are capped at 1 KiB, cut on a UTF-8 boundary, with C0/DEL/C1
+      removed (`ime_dup`), so an input method cannot inject control sequences.
+    - Preedit is drawn at the focused cursor (underlined, with a caret, shifted left at the right
+      edge). The cursor rectangle is sent only when it changes.
+    - Replay tokens `pre:TEXT` and `cm:TEXT` were added to `AER_DEBUG_KEYS`.
+    - Evidence:
+      - gate 6 builds 15/15, 0 warnings;
+      - `WAYLAND_DEBUG` on GNOME shows enter → enable/content_type(0,13)/rect/commit → done(1);
+      - ASan replay: the preedit `にほんご` was drawn (screenshot), and the commit `日本語`
+        reached the PTY, after which the composition cleared;
+      - standalone ASan/UBSan check of `ime_dup` (controls, C1 CSI, NBSP kept, 1 KiB boundary
+        cut).
+    - Cost: text +7.0 KB, data +0.7 KB; stripped file 351,368 → 363,736 B (the rest is page
+      alignment).
+    - **Not verified:** typing through a real IME engine (no engine is configured here, and keys
+      cannot be injected through the compositor). With text-input enabled, ibus on Mutter sees
+      keys first. Other terminals such as foot and kitty use the same model. The owner should type
+      normally and with an IME (for example ibus-anthy) once.
   - **Next:**
     - P1c underline/OSC 8/OSC 133 design (nt-architect re-run in flight, read-only);
-    - P2b text-input-v3 IME;
     - P2c xdg-activation (urgency/focus requests).
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.

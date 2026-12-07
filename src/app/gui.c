@@ -118,6 +118,9 @@ struct gui {
     uint64_t title_mod;     /* title bar */
     uint64_t bg_mod;        /* content area: gaps, padding, all panes */
     uint32_t theme_epoch;   /* bumped when the palette is rebuilt from the configuration */
+    char ime[1025];         /* input-method composition shown at the focused cursor */
+    size_t ime_len;
+    int ime_cur;            /* caret byte offset, -1 hidden */
     aer_dbus *dbus;         /* session bus, created on first use (notification, system theme) */
     int dbus_fd;            /* fd registered in the loop, -1 none */
     int sys_scheme;         /* AER_SCHEME_* from the portal (theme = system) */
@@ -594,6 +597,23 @@ static int draw_text(gui *g, aer_canvas *cv, int x, int baseline, const char *s,
     return pen - x;
 }
 
+/* Cells a UTF-8 string takes when drawn by draw_text (wide characters count 2). */
+static int text_cells(const char *s, size_t len)
+{
+    const unsigned char *p = (const unsigned char *)s, *e = p + len;
+    int n = 0;
+    while (p < e) {
+        uint32_t cp = *p++;
+        if (cp >= 0xc0) {
+            int k = cp >= 0xf0 ? 3 : cp >= 0xe0 ? 2 : 1;
+            cp &= 0x3fu >> k;
+            while (k-- && p < e && (*p & 0xc0) == 0x80) cp = cp << 6 | (*p++ & 0x3fu);
+        }
+        n += aer_wcwidth(cp) == 2 ? 2 : 1;
+    }
+    return n;
+}
+
 /* Text that does not fit ends with an ellipsis. */
 static void draw_text_fit(gui *g, aer_canvas *cv, int x, int baseline, const char *s, uint32_t rgb, int max_w)
 {
@@ -1066,6 +1086,26 @@ static void render(gui *g)
     }
 }
 
+/* Input-method composition over the cursor cell: underlined with a caret, kept within the row
+ * (shifted left when it would run past the right edge). */
+static void draw_preedit(gui *g, pane *p, aer_canvas *cv, const aer_palette *pal, int ox, int oy, int cx, int cy, uint8_t alpha)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    int cells = text_cells(g->ime, g->ime_len);
+    if (cells > p->cols) cells = p->cols;
+    if (cx + cells > p->cols) cx = p->cols - cells;
+    if (cx < 0) cx = 0;
+    int x = ox + cx * m->cw, y = oy + cy * m->ch, w = cells * m->cw;
+    aer_fill(cv, x, y, w, m->ch, pal->bg, alpha);
+    draw_text(g, cv, x, y + m->ascent, g->ime, pal->fg, w);
+    aer_fill(cv, x, y + m->underline_y, w, m->line, pal->fg, 255);
+    if (g->ime_cur >= 0) {
+        int cxp = x + text_cells(g->ime, (size_t)g->ime_cur) * m->cw;
+        if (cxp > ox + p->cols * m->cw - m->line) cxp = ox + p->cols * m->cw - m->line;
+        aer_fill(cv, cxp, y, m->line, m->ch, pal->fg, 255);
+    }
+}
+
 static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t alpha, bool multi)
 {
     const aer_metrics *m = aer_font_metrics(g->font);
@@ -1108,6 +1148,8 @@ static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t 
         aer_render_row(&rc, y, view_row(p, y), p->cols, &sp, ns, y == cur.y ? cur.x : -1, cur, focus);
         aer_win_damage(g->win, ox, oy + y * m->ch, grid_w, m->ch);
     }
+    if (focus && g->ime_len && p->view_off == 0 && cur.y < p->rows && (last == 0 || p->row_mod[cur.y] > last))
+        draw_preedit(g, p, cv, pal, ox, oy, cur.x, cur.y, alpha); /* that row was just redrawn */
     if (match_shown(p)) { /* accent underline marks the current match */
         long top = history_lines(p) - p->view_off;
         int t = scaled(g, 2) > 1 ? scaled(g, 2) : 1;
@@ -1151,6 +1193,14 @@ static void render_frame(gui *g)
         for (size_t i = 0; i < n; i++) render_pane(g, g->panes[rs[i].pane], cv, last, alpha, n > 1);
     }
     if (g->menu.open) draw_menu(g, cv); /* small; redrawn whole on every frame while open */
+    pane *fp = focused(g);
+    if (fp && !g->set_active) { /* input-method popups go next to the cursor */
+        const aer_metrics *m = aer_font_metrics(g->font);
+        aer_cursor c = aer_term_get_cursor(fp->s.term);
+        double sc = g->wst.scale > 0 ? g->wst.scale : 1;
+        int cx = fp->box.x + g->pad + c.x * m->cw, cy = fp->box.y + g->pad + c.y * m->ch;
+        aer_win_set_ime_rect(g->win, (int)(cx / sc), (int)(cy / sc), (int)ceil(m->cw / sc), (int)ceil(m->ch / sc));
+    }
 
     /* Debug aid for visual verification: AER_SCREENSHOT=path.ppm dumps every committed frame
      * exactly as rendered (device pixels). Off unless the variable is set. */
@@ -1816,6 +1866,35 @@ static void key_to_pane(gui *g, pane *p, const aer_key_event *ev)
     }
 }
 
+/* Text from the input method goes wherever typed text goes. It has no control characters. */
+static void on_ime_commit(void *ud, const char *text, size_t len)
+{
+    gui *g = ud;
+    if (g->set_active) {
+        sui_env e = settings_env(g);
+        settings_do(g, sui_key(g->set, &e, 0, text, len, 0));
+        return;
+    }
+    if (g->search_p) { search_key(g, 0, text, len, 0); return; }
+    pane *p = focused(g);
+    if (!p) return;
+    set_view(p, 0);
+    send_bytes(p, text, len);
+}
+
+static void on_ime_preedit(void *ud, const char *text, size_t len, int cursor)
+{
+    gui *g = ud;
+    if (len > sizeof g->ime - 1) len = sizeof g->ime - 1;
+    if (len == g->ime_len && cursor == g->ime_cur && !memcmp(text, g->ime, len)) return;
+    memcpy(g->ime, text, len);
+    g->ime[len] = 0;
+    g->ime_len = len;
+    g->ime_cur = cursor;
+    pane *p = focused(g);
+    if (p) mark_pane(p); /* shown, moved or removed: repaint under it */
+}
+
 static void on_paste(void *ud, const char *data, size_t len)
 {
     gui *g = ud;
@@ -2479,7 +2558,8 @@ static void on_watch(void *ud, int fd, unsigned events)
 /* Debug aid for visual verification of interactions (no input injection exists on some
  * compositors): AER_DEBUG_KEYS="ctrl+shift+f f o o Return @500 Escape" replays keys through
  * on_key, one every 120 ms after the first frame; "@ms" waits; "mv:X,Y", "dn:X,Y", "up:X,Y"
- * (left button) and "mid:X,Y" (middle click) replay pointer events at logical coordinates.
+ * (left button) and "mid:X,Y" (middle click) replay pointer events at logical coordinates;
+ * "pre:TEXT" / "cm:TEXT" replay an input-method composition / commit ("pre:" clears).
  * Off unless the variable is set. */
 static void keys_arm(gui *g, long ms)
 {
@@ -2488,6 +2568,8 @@ static void keys_arm(gui *g, long ms)
 }
 
 static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int button, unsigned mods);
+static void on_ime_commit(void *ud, const char *text, size_t len);
+static void on_ime_preedit(void *ud, const char *text, size_t len, int cursor);
 
 static void on_keys_timer(void *ctx, int fd, uint32_t ev)
 {
@@ -2504,6 +2586,14 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
     tok[k] = 0;
     g->keys_next = p + k;
     if (tok[0] == '@') { keys_arm(g, strtol(tok + 1, NULL, 10)); return; }
+    if (!strncmp(tok, "pre:", 4) || !strncmp(tok, "cm:", 3)) {
+        bool pre = tok[0] == 'p';
+        const char *t = tok + (pre ? 4 : 3);
+        if (pre) on_ime_preedit(g, t, strlen(t), (int)strlen(t));
+        else on_ime_commit(g, t, strlen(t));
+        if (g->keys_next) keys_arm(g, 120);
+        return;
+    }
     double px, py;
     char kind[4];
     if (sscanf(tok, "%3[a-z]:%lf,%lf", kind, &px, &py) == 3) { /* pointer, logical px */
@@ -2653,7 +2743,7 @@ int aer_gui_main(const char *const *cmd)
     trace("session started");
 
     aer_win_handler hd = { g, on_configure, on_close, on_key, on_focus, on_pointer, on_scroll,
-                          on_frame, on_paste, on_watch };
+                          on_frame, on_paste, on_watch, on_ime_commit, on_ime_preedit };
     g->win = aer_win_open(&hd, "dev.aer.terminal", "aer", 800, 600, aer_cfg_n(&g->cfg, AER_SET_OPACITY) < 1.0);
     if (!g->win) { fprintf(stderr, "aer: cannot connect to a Wayland compositor\n"); aer_session_stop(&focused(g)->s); return 1; }
     trace("window requested");
