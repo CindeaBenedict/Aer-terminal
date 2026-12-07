@@ -184,6 +184,20 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       - ASan replays: `spl` → the 3 split actions with their shortcuts (screenshot);
         `new tab` + Return opened tab 2 (screenshot);
       - the context menu still renders and navigates (screenshot).
+  - **P4c quick select (lead, done):** `keybindings.quick-select` defaults to ctrl+shift+e.
+    - Scans the visible rows (soft-wrapped lines joined) for URLs (`scheme://`), IPv4 with an
+      optional port, hex hashes (7–64 chars with both digits and a–f) and paths containing `/`.
+      Trailing `.:!?` are trimmed. Up to 26 matches, labelled from the bottom up (a s d f …).
+      Each label overlays the match's first cell, and the match is underlined in the accent colour.
+    - A label copies the match to the clipboard and primary; any other key cancels. Lone modifier
+      presses are ignored. Search, copy mode and the palette close it, and so do a focus change
+      or closing the pane.
+    - Evidence: gate 6 builds 15/15, 0 warnings. ASan replay: screenshot of the 4 labels after a
+      Shift press; `f` copied `https://example.org/a_b?x=1` (trailing dot trimmed). LSan: the
+      fontconfig suppression only. The owner's clipboard was empty before and was cleared again.
+    - Stripped gcc release: 380,184 B.
+    - Known limit: matches use absolute line numbers. When the history ring is full, new output
+      while quick select is open can shift the labels by a line.
   - **SEC-P1P2 security review (nt-security, read-only, a5f09db..4143ca5):** no memory-safety
     defects; 2 medium, 3 low, 6 info. Lead fixes:
     - **M1 notification flood:** a per-pane token bucket (burst 3, then 1 per 5 s). Live: 20
@@ -211,7 +225,7 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       - I6: fuzz the D-Bus state machine over a socketpair (nt-qa).
     - Evidence: gate 6 builds 15/15, 0 warnings (after a clang enum-float fix); fuzz_dbus 91 s /
       4.87 M runs clean.
-  - **Next:** integrate P1c-1/2; GUI prompt navigation and copy-last-output; shell integration
+  - **Next:** integrate P1c-1/2 (worktree agent-a034f40c7fe9ebec8 has uncommitted agent work, unreviewed; its agent session ended); GUI prompt navigation and copy-last-output; shell integration
     scripts; then P1c-3 underlines and P1c-4 OSC 8 (threat review first); P3 graphics.
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.

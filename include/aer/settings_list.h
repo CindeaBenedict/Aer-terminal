@@ -35,6 +35,8 @@
       "Find", "Search the scrollback; Enter: older match, Shift+Enter: newer, Escape: close.") \
     X(KEY_PALETTE, "keybindings", "command-palette", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+p", AER_APPLY_LIVE, \
       "Command palette", "Run any action by name: type to filter, Up/Down to choose, Enter to run.") \
+    X(KEY_QUICK_SELECT, "keybindings", "quick-select", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+e", AER_APPLY_LIVE, \
+      "Quick select", "Label the URLs, paths, hashes and IP addresses on screen; type a label to copy it.") \
     X(KEY_COPY_MODE, "keybindings", "copy-mode", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+space", AER_APPLY_LIVE, \
       "Copy mode", "Select with the keyboard: hjkl w b e 0 ^ $ g G H M L move, v/V select, y or Enter copies, Escape or q leaves.") \
     X(KEY_FONT_BIGGER, "keybindings", "font-bigger", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+plus ctrl+shift+equal", \

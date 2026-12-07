@@ -124,6 +124,10 @@ struct gui {
     pane *copy_p;           /* pane in copy mode, or NULL */
     sel_pt copy_c, copy_a;  /* copy-mode cursor and visual anchor (absolute lines) */
     int copy_vis;           /* 0 none, 1 characters, 2 lines */
+    pane *qs_p;             /* pane in quick select, or NULL */
+    struct qs_match { long line0, line1; int x0, x1; uint32_t off, len; } qs[26]; /* bottom first */
+    int qs_n;
+    char *qs_text;          /* the matches' text, owned while quick select is on */
     char ime[1025];         /* input-method composition shown at the focused cursor */
     size_t ime_len;
     int ime_cur;            /* caret byte offset, -1 hidden */
@@ -478,6 +482,14 @@ static const aer_cell *abs_row(pane *p, long line, uint16_t *len)
     return line >= 0 ? aer_term_history_row(p->s.term, (size_t)line, len) : NULL;
 }
 
+/* The line continues on the next one (soft wrap). */
+static bool line_wrapped(pane *p, long line)
+{
+    uint16_t len = 0;
+    const aer_cell *r = abs_row(p, line, &len);
+    return r && len > 0 && len == p->cols && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
+}
+
 static void copy_selection(pane *p, enum aer_sel which)
 {
     sel_pt a, b;
@@ -504,7 +516,7 @@ static void copy_selection(pane *p, enum aer_sel which)
             for (size_t i = 0; i < nm && i < AER_MAX_MARKS; i++) n += aer_utf8_encode(mk[i], out + n);
             if (cp != ' ' || nm) keep = n;
         }
-        bool wrapped = r && len > 0 && len == p->cols && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
+        bool wrapped = line_wrapped(p, line);
         if (line != b.line && !wrapped) { n = keep; out[n++] = '\n'; }
         else if (line == b.line) n = keep > start || n == start || b.x >= p->cols ? keep : n; /* to the line end: no trailing blanks */
     }
@@ -1047,6 +1059,7 @@ static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsi
 enum { SYNC_MAX_MS = 150 }; /* an application cannot freeze the display longer than this */
 
 static void on_sync_timer(void *ctx, int fd, uint32_t ev);
+static void qs_draw(gui *g, pane *p, aer_canvas *cv, int ox, int oy, uint64_t last);
 static void on_keys_timer(void *ctx, int fd, uint32_t ev);
 static void keys_arm(gui *g, long ms);
 
@@ -1161,6 +1174,7 @@ static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t 
     }
     if (focus && g->ime_len && p->view_off == 0 && cur.y < p->rows && (last == 0 || p->row_mod[cur.y] > last))
         draw_preedit(g, p, cv, pal, ox, oy, cur.x, cur.y, alpha); /* that row was just redrawn */
+    if (g->qs_p == p) qs_draw(g, p, cv, ox, oy, last);
     if (g->copy_p == p) { /* copy-mode cursor (hollow) and a mode label at the top right */
         long top = history_lines(p) - p->view_off;
         int y = (int)(g->copy_c.line - top), t = m->line;
@@ -1556,6 +1570,7 @@ static pane *pane_new(gui *g, aer_rect box, const char *const *cmd, const char *
 
 static void search_close(gui *g);
 static void copy_close(gui *g);
+static void qs_close(gui *g);
 
 /* Focus moved (pane or tab): focus reports, title, borders, blink. */
 static void focus_changed(gui *g, pane *old)
@@ -1565,6 +1580,7 @@ static void focus_changed(gui *g, pane *old)
     if (old == p) return;
     if (g->search_p && g->search_p != p) search_close(g);
     if (g->copy_p && g->copy_p != p) copy_close(g);
+    if (g->qs_p && g->qs_p != p) qs_close(g);
     if (g->focused) {
         if (old && g->panes[old->id] == old && (aer_term_modes(old->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(old, "\x1b[O", 3);
         if (p && (aer_term_modes(p->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(p, "\x1b[I", 3);
@@ -1651,6 +1667,7 @@ static void pane_remove(gui *g, pane *p)
     g->drag_node = -1; /* node indices change */
     if (g->search_p == p) search_close(g);
     if (g->copy_p == p) g->copy_p = NULL;
+    if (g->qs_p == p) qs_close(g);
     if (g->ptr_pane == p) g->ptr_pane = NULL;
     int ti = -1;
     for (int i = 0; i < g->ntabs && ti < 0; i++) {
@@ -1968,6 +1985,175 @@ static void copy_key(gui *g, uint32_t ks, unsigned mods)
     copy_sync(g, p);
 }
 
+/* ---- quick select: label URLs, paths, hashes and addresses in view; a label copies one ---- */
+
+typedef struct qs_cell { uint32_t cp; long line; int x; } qs_cell;
+
+static void qs_close(gui *g)
+{
+    if (!g->qs_p) return;
+    mark_pane(g->qs_p);
+    g->qs_p = NULL;
+    free(g->qs_text);
+    g->qs_text = NULL;
+    g->qs_n = 0;
+}
+
+static bool qs_url(const char *t)
+{
+    const char *c = strstr(t, "://");
+    if (!c || c == t || !c[3] || !isalpha((unsigned char)t[0])) return false;
+    for (const char *s = t; s < c; s++)
+        if (!isalnum((unsigned char)*s) && !strchr("+.-", *s)) return false;
+    return true;
+}
+
+static bool qs_hash(const char *t, size_t n)
+{
+    bool dig = false, let = false;
+    if (n < 7 || n > 64) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (isdigit((unsigned char)t[i])) dig = true;
+        else if (t[i] >= 'a' && t[i] <= 'f') let = true;
+        else return false;
+    }
+    return dig && let;
+}
+
+static bool qs_ip(const char *t)
+{
+    int parts = 0, digits = 0;
+    for (; *t && *t != ':'; t++) {
+        if (isdigit((unsigned char)*t)) { if (++digits > 3) return false; }
+        else if (*t == '.' && digits) { parts++; digits = 0; }
+        else return false;
+    }
+    if (parts != 3 || !digits) return false;
+    if (*t == ':') { /* port */
+        if (!t[1]) return false;
+        for (t++; *t; t++) if (!isdigit((unsigned char)*t)) return false;
+    }
+    return true;
+}
+
+static bool qs_path(const char *t, size_t n)
+{
+    if (n < 2 || !strchr(t, '/')) return false;
+    for (size_t i = 0; i < n; i++) if (t[i] != '/' && t[i] != '.') return true; /* not just slashes/dots */
+    return false;
+}
+
+/* Tokens of one logical line (soft-wrapped rows joined); matches are appended to all/nall. */
+static void qs_line(const qs_cell *c, size_t n, struct qs_match *all, int *nall, int cap, char *pool, size_t *pn, size_t pcap)
+{
+    static const char delim[] = " \t\"'`<>()[]{}|,;";
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && (c[i].cp < 128 && strchr(delim, (int)c[i].cp))) i++;
+        size_t a = i;
+        while (i < n && !(c[i].cp < 128 && strchr(delim, (int)c[i].cp))) i++;
+        size_t b = i; /* token [a, b) */
+        while (b > a && c[b - 1].cp < 128 && strchr(".:!?", (int)c[b - 1].cp)) b--;
+        if (b <= a) continue;
+        char t[1024];
+        size_t tn = 0;
+        bool ok = true;
+        for (size_t k = a; k < b && ok; k++) {
+            if (tn + 4 >= sizeof t) ok = false;
+            else tn += aer_utf8_encode(c[k].cp, t + tn);
+        }
+        if (!ok) continue;
+        t[tn] = 0;
+        if (!(qs_url(t) || qs_ip(t) || qs_hash(t, tn) || qs_path(t, tn))) continue;
+        if (*pn + tn > pcap) return;
+        struct qs_match m = { c[a].line, c[b - 1].line, c[a].x, c[b - 1].x + (aer_wcwidth(c[b - 1].cp) == 2 ? 2 : 1),
+                              (uint32_t)*pn, (uint32_t)tn };
+        memcpy(pool + *pn, t, tn);
+        *pn += tn;
+        if (*nall == cap) { memmove(all, all + 1, sizeof *all * (size_t)(cap - 1)); (*nall)--; } /* keep the newest */
+        all[(*nall)++] = m;
+    }
+}
+
+static void qs_open(gui *g, pane *p)
+{
+    qs_close(g);
+    if (g->copy_p) copy_close(g);
+    if (g->search_p) search_close(g);
+    long top = history_lines(p) - p->view_off;
+    size_t cells = (size_t)p->cols * p->rows, pcap = cells * 4;
+    qs_cell *c = malloc(sizeof *c * cells);
+    char *pool = malloc(pcap + 1);
+    enum { CAP = 256 };
+    struct qs_match *all = malloc(sizeof *all * CAP);
+    if (!c || !pool || !all) { free(c); free(pool); free(all); return; }
+    int nall = 0;
+    size_t pn = 0;
+    for (int y = 0; y < p->rows;) {
+        size_t n = 0;
+        for (;;) {
+            long line = top + y;
+            uint16_t len = 0;
+            const aer_cell *r = abs_row(p, line, &len);
+            if (len > p->cols) len = (uint16_t)p->cols;
+            for (int x = 0; r && x < len; x++) {
+                if (aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) continue;
+                uint32_t cp = aer_cell_cp(&r[x]);
+                c[n++] = (qs_cell){ cp ? cp : ' ', line, x };
+            }
+            bool w = line_wrapped(p, line);
+            y++;
+            if (!w || y >= p->rows) break;
+        }
+        qs_line(c, n, all, &nall, CAP, pool, &pn, pcap);
+    }
+    free(c);
+    /* The bottom-most matches get the labels, nearest first. */
+    g->qs_n = 0;
+    for (int i = nall - 1; i >= 0 && g->qs_n < 26; i--) g->qs[g->qs_n++] = all[i];
+    free(all);
+    if (!g->qs_n) { free(pool); return; }
+    g->qs_text = pool;
+    g->qs_p = p;
+    mark_pane(p);
+}
+
+static const char qs_labels[] = "asdfghjklqwertyuiopzxcvbnm";
+
+static void qs_key(gui *g, uint32_t ks, const char *text, size_t len)
+{
+    if (ks >= XKB_KEY_Shift_L && ks <= XKB_KEY_Hyper_R) return; /* a lone modifier press */
+    if (ks == XKB_KEY_ISO_Level3_Shift || ks == XKB_KEY_ISO_Level5_Shift) return;
+    const char *l = len == 1 ? strchr(qs_labels, text[0]) : NULL;
+    if (l && text[0] && l - qs_labels < g->qs_n) {
+        const struct qs_match *m = &g->qs[l - qs_labels];
+        aer_win_set_selection(g->win, AER_SEL_CLIPBOARD, g->qs_text + m->off, m->len);
+        aer_win_set_selection(g->win, AER_SEL_PRIMARY, g->qs_text + m->off, m->len);
+    }
+    qs_close(g); /* a label copies; any other key cancels */
+}
+
+static void qs_draw(gui *g, pane *p, aer_canvas *cv, int ox, int oy, uint64_t last)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    long top = history_lines(p) - p->view_off;
+    for (int i = 0; i < g->qs_n; i++) {
+        const struct qs_match *q = &g->qs[i];
+        for (long line = q->line0; line <= q->line1; line++) { /* accent underline over the match */
+            int y = (int)(line - top);
+            if (y < 0 || y >= p->rows || (last != 0 && p->row_mod[y] <= last)) continue;
+            int x0 = line == q->line0 ? q->x0 : 0, x1 = line == q->line1 ? q->x1 : p->cols;
+            aer_fill(cv, ox + x0 * m->cw, oy + (y + 1) * m->ch - m->line, (x1 - x0) * m->cw, m->line, g->pal.accent, 255);
+        }
+        int y = (int)(q->line0 - top);
+        if (y < 0 || y >= p->rows || (last != 0 && p->row_mod[y] <= last)) continue;
+        char lb[2] = { qs_labels[i], 0 };
+        int x = ox + q->x0 * m->cw, yy = oy + y * m->ch;
+        aer_fill(cv, x, yy, m->cw, m->ch, g->pal.accent, 255);
+        draw_text(g, cv, x, yy + m->ascent, lb, g->pal.accent_text, m->cw);
+    }
+}
+
 static void side_toggle(gui *g);
 static void focus_mode_toggle(gui *g);
 static void arrange(gui *g, int mode);
@@ -1984,9 +2170,10 @@ static bool run_action(gui *g, pane *p, int id)
     switch (id) {
     case AER_SET_KEY_COPY: copy_selection(p, AER_SEL_CLIPBOARD); return true;
     case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); return true; /* swallowed while searching */
-    case AER_SET_KEY_SEARCH: copy_close(g); search_toggle(g, p); return true;
-    case AER_SET_KEY_COPY_MODE: copy_toggle(g, p); return true;
-    case AER_SET_KEY_PALETTE: palette_open(g); return true;
+    case AER_SET_KEY_SEARCH: copy_close(g); qs_close(g); search_toggle(g, p); return true;
+    case AER_SET_KEY_COPY_MODE: qs_close(g); copy_toggle(g, p); return true;
+    case AER_SET_KEY_PALETTE: qs_close(g); palette_open(g); return true;
+    case AER_SET_KEY_QUICK_SELECT: if (g->qs_p) qs_close(g); else qs_open(g, p); return true;
     case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return true;
     case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return true;
     case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return true;
@@ -2057,6 +2244,7 @@ static void on_key(void *ud, const aer_key_event *ev)
     if (g->set_active) { settings_key(g, ks, text, len, mods); return; }
     int id = aer_keymap_lookup(&g->keymap, ks, mods);
     if (id >= 0 && run_action(g, p, id)) return;
+    if (g->qs_p) { qs_key(g, ks, text, len); return; }
     if (g->copy_p) { copy_key(g, ks, mods); return; }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }
     key_to_pane(g, p, ev);
@@ -2095,6 +2283,7 @@ static void on_ime_commit(void *ud, const char *text, size_t len)
     }
     if (g->search_p) { search_key(g, 0, text, len, 0); return; }
     if (g->copy_p) return;
+    if (g->qs_p) { qs_key(g, 0, text, len); return; }
     pane *p = focused(g);
     if (!p) return;
     set_view(p, 0);
