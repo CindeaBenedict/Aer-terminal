@@ -14,7 +14,8 @@
 
 const char *const aer_choice_cursor[] = { "block", "underline", "bar", NULL };
 const char *const aer_choice_allow[] = { "allow", "deny", NULL };
-const char *const aer_choice_theme[] = { "dark", "light", NULL }; /* "system" returns with portal support */
+const char *const aer_choice_theme[] = { "dark", "light", "system", NULL }; /* system: XDG Settings portal */
+const char *const aer_choice_notify[] = { "unfocused", "always", "never", NULL };
 
 const aer_setting_def aer_settings[] = {
 #define AER_X_DEF(id, sec, k, ty, mn, mx, ch, df, ap, lb, hp) \

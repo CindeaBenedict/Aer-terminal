@@ -38,6 +38,7 @@ add_subdirectory(src/layout)
 add_subdirectory(src/font)
 add_subdirectory(src/wl)
 add_subdirectory(src/pty)
+add_subdirectory(src/dbus)
 add_subdirectory(src/app)
 
 include(GNUInstallDirs)

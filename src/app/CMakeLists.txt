@@ -15,7 +15,7 @@ target_link_libraries(aer_sui PUBLIC aer_app aer_config aer_layout aer_render ae
 
 add_executable(aer main.c gui.c)
 target_compile_definitions(aer PRIVATE AER_VERSION="${PROJECT_VERSION}")
-target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_wl aer_warnings)
+target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_wl aer_dbus aer_warnings)
 
 add_executable(test_input ${PROJECT_SOURCE_DIR}/tests/app/test_input.c)
 target_link_libraries(test_input PRIVATE aer_app aer_warnings)

@@ -48,6 +48,7 @@ void aer_term_free(aer_term *t)
     aer_marks_free(&t->marks);
     aer_osc_end(&t->p);
     free(t->clip);
+    free(t->note);
     free(t->dirty);
     free(t->tabs);
     free(t);
@@ -87,6 +88,33 @@ void aer_term_set_base_colors(aer_term *t, const uint32_t base[AER_COLOR_SLOTS],
     t->col_dark = dark;
 }
 uint32_t aer_term_color_gen(const aer_term *t) { return t->col_gen; }
+
+static void copy_cap(char *dst, size_t cap, const char *src, size_t len)
+{
+    if (!cap) return;
+    if (len >= cap) { /* truncate at a UTF-8 boundary */
+        len = cap - 1;
+        while (len > 0 && ((unsigned char)src[len] & 0xc0) == 0x80) len--;
+    }
+    memcpy(dst, src, len);
+    dst[len] = 0;
+}
+
+bool aer_term_take_notification(aer_term *t, char *title, size_t tcap, char *body, size_t bcap)
+{
+    if (!t->note || !t->note->ready) return false;
+    copy_cap(title, tcap, t->note->title, t->note->tlen);
+    copy_cap(body, bcap, t->note->body, t->note->blen);
+    t->note->ready = false;
+    return true;
+}
+
+unsigned aer_term_progress(aer_term *t, unsigned *percent, bool *changed)
+{
+    *percent = t->prog_value;
+    if (changed) { *changed = t->prog_changed; t->prog_changed = false; }
+    return t->prog_state;
+}
 bool aer_term_color_override(const aer_term *t, unsigned slot, uint32_t *rgb)
 {
     if (slot >= AER_COLOR_SLOTS || !(t->col_set[slot / 32] & (1u << (slot % 32)))) return false;

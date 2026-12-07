@@ -53,7 +53,7 @@ enum sui_page sui_page_of(size_t idx)
     case AER_SET_CURSOR_STYLE: case AER_SET_CURSOR_BLINK: return SUI_APPEARANCE;
     case AER_SET_FONT_FAMILY: case AER_SET_FONT_SIZE: return SUI_TYPOGRAPHY;
     case AER_SET_SCROLLBACK_MIB: return SUI_PERFORMANCE;
-    case AER_SET_CLIPBOARD_WRITE: return SUI_PRIVACY;
+    case AER_SET_CLIPBOARD_WRITE: case AER_SET_NOTIFICATIONS: return SUI_PRIVACY;
     default: return SUI_GENERAL;
     }
 }

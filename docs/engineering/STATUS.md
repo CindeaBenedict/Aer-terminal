@@ -47,17 +47,55 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       silently consumed.
     - Evidence: test_dcs (exact replies, CAN abort, overlong, no echo); hostile allowlist extended
       by the two constant DCS replies; gate 6 builds 13/13, 0 warnings; fuzz_term 91 s / 423,124 runs clean.
-  - **P1e task card: minimal D-Bus client (nt-linux, worktree, base = the DCS commit):**
-    - Goal: desktop notifications (org.freedesktop.Notifications.Notify) and the system
-      dark/light setting (org.freedesktop.portal.Settings `org.freedesktop.appearance
-      color-scheme`, Read plus SettingChanged), without libdbus.
-    - Files: new `src/dbus/{dbus.c,dbus.h,CMakeLists.txt}` and `tests/dbus/test_dbus.c`. The root
-      CMake line is a proposal for the lead.
-    - Constraints: lazy connection (never on the startup path); non-blocking and driven by the
-      event loop; SASL EXTERNAL; bounded messages; every incoming field validated; no daemon.
-    - Acceptance: marshalling round-trip and malformed-input tests, a fuzz target, a live
-      read-only bus test that skips without a bus, and gcc/clang debug/ASan builds.
-    - Stop: anything needing gui.c or a public header outside `src/dbus`.
+  - **P1e minimal D-Bus client (nt-linux wrote it in worktree `agent-a162d5c375af2a2d5`; lead
+    built, fixed, reviewed and integrated):**
+    - `src/dbus/`, no libdbus. Lazy, non-blocking, driven by the event loop. SASL EXTERNAL then
+      Hello; Notify (NO_REPLY_EXPECTED); portal `ReadOne`, falling back to `Read`; `AddMatch`
+      for `SettingChanged`.
+    - Bounds: 1 MiB messages, 64 KiB header fields, nesting depth 16, 8 pending and 8 queued
+      calls, 256 KiB send buffer. Reconnects are rate-limited to one per 5 s.
+    - The agent could not build anything (permission-classifier outage), so the code arrived
+      untested. Its worktree base was an older ancestor (6e6c9af); the new files were copied onto
+      main with no conflicts.
+    - **Module defect the lead fixed:** the `a{..}` array skip measured the element signature on
+      its own, so every `a{sv}` failed validation, including our own Notify.
+    - Test defects fixed: a buffer reused after a deliberately failed build, a memmem over-read,
+      hand-computed Notify bytes with misplaced padding (checked against the D-Bus alignment
+      rules), and a FIFO-order expectation.
+    - Known gaps (from the agent, checked by reading the code):
+      - no handshake timeout (a silent bus leaves the connection waiting, without spinning);
+      - notification body markup is not escaped (a server with markup support may render tags);
+      - replies are not checked against the sender;
+      - ignored messages get header validation only.
+  - **P1f notifications and progress (lead):**
+    - Core: OSC 9 (ConEmu codes 1–12 excluded), OSC 777;notify and OSC 99 (i/d/p/e, chunked by
+      id, base64). Text is sanitized like titles and capped at 256/1024 B
+      (`aer_term_take_notification`). OSC 9;4 progress (`aer_term_progress`; RIS clears).
+    - GUI: a progress hairline on the tab pill. On the active red pill it is drawn in the pill's
+      ink, and an error there is a solid line: a screenshot showed red-on-red was invisible.
+    - Settings:
+      - `terminal.notifications` = unfocused (default) | always | never, on the Privacy page;
+      - `appearance.theme` gains `system`: it starts dark and follows the portal (watch started
+        after the first frame, never on the startup path), with live repaint, mode 2031 reports
+        and base colours updated.
+    - **Evidence:**
+      - gcc/clang × debug/sanitize/release 15/15 (new `dbus` and `dbus_live`), 0 warnings.
+      - fuzz_dbus 121 s / 12.38 M runs (seeded with built messages, 599 edges) and fuzz_term
+        91 s / 388,603 runs, both clean.
+      - Live session bus under ASan, captured with dbus-monitor: `ReadOne(appearance,
+        color-scheme)` after the first frame, and `Notify("aer", 0, "dev.aer.terminal", "aer
+        test", body, [], {desktop-entry, urgency}, -1)` forwarded by GNOME Shell.
+      - Tab screenshots: inactive 60% (red) and error 30% (danger) bars both visible, and so is
+        the active pill.
+    - **Not verified live:** switching the desktop to light (the owner's setting was not
+      changed; the fake-server tests cover parsing and the callback). A `NotificationClosed`
+      came about 1.5 s later, close to when the test process exited; the cause is not
+      established.
+    - **Cost:** stripped gcc release 322,360 → 351,288 B (+28.9 KB; dbus.c compiled `-Os`, its
+      .text is 15 KB). The default config does no new startup work; startup and PSS were not
+      re-measured.
+  - **Next:** P1c underline/OSC 8/OSC 133 design (the nt-architect run failed with API 529;
+    re-run), then P2 Wayland gaps (text-input-v3, primary selection, xdg-activation).
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.
 - **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`

@@ -11,12 +11,14 @@
       "Scrollback budget (MiB)", "Memory budget for history per session; 0 disables scrollback.") \
     X(CLIPBOARD_WRITE, "terminal", "clipboard-write", AER_CFG_ENUM, 0, 0, aer_choice_allow, "allow", AER_APPLY_LIVE, \
       "Programs may set the clipboard", "OSC 52 copy requests (e.g. from tmux or vim over SSH). Reading the clipboard is never allowed.") \
+    X(NOTIFICATIONS, "terminal", "notifications", AER_CFG_ENUM, 0, 0, aer_choice_notify, "unfocused", AER_APPLY_LIVE, \
+      "Desktop notifications", "Programs may post notifications (OSC 9, 99, 777): when aer is not focused, always, or never.") \
     X(CURSOR_STYLE, "terminal", "cursor-style", AER_CFG_ENUM, 0, 0, aer_choice_cursor, "block", AER_APPLY_RENDER, \
       "Cursor style", "Default cursor shape; programs may change it.") \
     X(CURSOR_BLINK, "terminal", "cursor-blink", AER_CFG_BOOL, 0, 0, NULL, "false", AER_APPLY_RENDER, \
       "Blinking cursor", "Blinking costs a wakeup every 500 ms while focused.") \
     X(THEME, "appearance", "theme", AER_CFG_ENUM, 0, 0, aer_choice_theme, "dark", AER_APPLY_RENDER, \
-      "Theme", "Colour theme for terminal and interface.") \
+      "Theme", "Colour theme for terminal and interface; system follows the desktop's dark/light setting.") \
     X(OPACITY, "appearance", "background-opacity", AER_CFG_NUM, 0.1, 1.0, NULL, "1.0", AER_APPLY_RENDER, \
       "Background opacity", "1.0 is opaque. Below 1.0 the compositor blends the background.") \
     X(PADDING, "appearance", "padding", AER_CFG_INT, 0, 64, NULL, "8", AER_APPLY_LAYOUT, \

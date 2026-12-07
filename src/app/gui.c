@@ -29,6 +29,7 @@
 #include "input.h"
 #include "keymap.h"
 #include "loop.h"
+#include "dbus.h"
 #include "aer/config.h"
 #include "aer/layout.h"
 #include "aer/render.h"
@@ -117,6 +118,10 @@ struct gui {
     uint64_t title_mod;     /* title bar */
     uint64_t bg_mod;        /* content area: gaps, padding, all panes */
     uint32_t theme_epoch;   /* bumped when the palette is rebuilt from the configuration */
+    aer_dbus *dbus;         /* session bus, created on first use (notification, system theme) */
+    int dbus_fd;            /* fd registered in the loop, -1 none */
+    int sys_scheme;         /* AER_SCHEME_* from the portal (theme = system) */
+    bool scheme_watched;
     bool want_draw;
 
     double click_time;
@@ -281,11 +286,21 @@ static bool open_font(gui *g, double scale)
 
 static void pane_theme(gui *g, pane *p);
 static const aer_palette *pane_pal(gui *g, pane *p, bool *changed);
+static void watch_scheme(gui *g);
+static void notify(gui *g, pane *p, const char *title, const char *body);
+
+/* Light palette: configured light, or system with the desktop preferring light. */
+static bool theme_light(const gui *g)
+{
+    int t = aer_cfg_e(&g->cfg, AER_SET_THEME);
+    return t == 1 || (t == 2 && g->sys_scheme == AER_SCHEME_LIGHT);
+}
 
 static void apply_config(gui *g, bool initial)
 {
-    aer_palette_init(&g->pal, aer_cfg_e(&g->cfg, AER_SET_THEME) == 1 ? AER_THEME_LIGHT : AER_THEME_DARK);
+    aer_palette_init(&g->pal, theme_light(g) ? AER_THEME_LIGHT : AER_THEME_DARK);
     g->theme_epoch++;
+    if (aer_cfg_e(&g->cfg, AER_SET_THEME) == 2 && g->frame > 0) watch_scheme(g); /* switched at run time */
     for (int i = 0; i < MAX_PANES; i++)
         if (g->panes[i]) pane_theme(g, g->panes[i]);
     double opacity = aer_cfg_n(&g->cfg, AER_SET_OPACITY);
@@ -663,6 +678,20 @@ static void draw_titlebar(gui *g, aer_canvas *cv)
             tw -= (int)strlen(nb) * m->cw;
         }
         draw_text_fit(g, cv, tx, base, title, ink, tw);
+        if (t) { /* OSC 9;4 progress: a hairline along the bottom of the pill, no animation */
+            unsigned pct;
+            unsigned st = aer_term_progress(g->panes[aer_layout_focused(&t->lay)]->s.term, &pct, NULL);
+            if (st != AER_PROGRESS_NONE) {
+                int bh = scaled(g, 2) > 1 ? scaled(g, 2) : 1, bx = x + pr / 2, bw = pw - pr;
+                /* On the red active pill everything is drawn in its ink (red would vanish); an
+                 * error there is a solid full line. Elsewhere an error is drawn in danger red. */
+                int fw = st == AER_PROGRESS_INDETERMINATE || (active && st == AER_PROGRESS_ERROR) ? bw : bw * (int)pct / 100;
+                uint32_t col = active ? g->pal.accent_text : st == AER_PROGRESS_ERROR ? g->pal.danger :
+                               st == AER_PROGRESS_NORMAL ? g->pal.accent : g->pal.text_muted;
+                aer_fill(cv, bx, py + ph - bh - scaled(g, 2), bw, bh, active ? g->pal.accent_text : g->pal.border, active ? 70 : 255);
+                if (fw > 0) aer_fill(cv, bx, py + ph - bh - scaled(g, 2), fw, bh, col, 255);
+            }
+        }
         if (active || hov) {
             if (g->hover == HIT_TAB_CLOSE + i)
                 aer_fill_rounded(cv, c.x, c.y, c.w, c.h, c.w / 2, active ? g->pal.accent_text : g->pal.border, active ? 60 : 255);
@@ -1140,6 +1169,7 @@ static void render_frame(gui *g)
     }
     aer_win_commit(g->win, ++g->frame);
     if (g->frame == 1) trace("first frame committed");
+    if (g->frame == 1 && aer_cfg_e(&g->cfg, AER_SET_THEME) == 2) watch_scheme(g); /* off the startup path */
     if (g->frame == 1 && getenv("AER_DEBUG_KEYS")) {
         g->keys_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
         if (g->keys_fd >= 0 && aer_loop_add(&g->loop, g->keys_fd, EPOLLIN, on_keys_timer, g) == 0) {
@@ -1200,6 +1230,11 @@ static void after_output(pane *p)
         }
         update_title(g);
     }
+    unsigned pct;
+    aer_term_progress(t, &pct, &changed);
+    if (changed) mark_title(g); /* the tab shows the focused pane's progress */
+    char nt[AER_DBUS_MAX_SUMMARY + 1], nb[AER_DBUS_MAX_BODY + 1];
+    if (aer_term_take_notification(t, nt, sizeof nt, nb, sizeof nb)) notify(g, p, nt, nb);
     aer_term_take_bell(t); /* visual bell: later */
     size_t clen;
     uint8_t *clip = aer_term_take_clipboard(t, &clen);
@@ -1229,6 +1264,73 @@ static void activity(gui *g)
     if (p && !g->blink_on) { g->blink_on = true; mark_row(p, p->last_cur.y); }
     arm_blink(g);
 }
+
+/* ---- session bus: notifications and the system dark/light preference ---- */
+
+static void on_dbus(void *ctx, int fd, uint32_t ev);
+
+/* Keeps the loop registration in step with the bus connection (it can open or close inside
+ * any aer_dbus call). */
+static void dbus_sync(gui *g)
+{
+    int fd = g->dbus ? aer_dbus_fd(g->dbus) : -1;
+    if (fd != g->dbus_fd && g->dbus_fd >= 0) aer_loop_del(&g->loop, g->dbus_fd);
+    if (fd >= 0) {
+        uint32_t ev = aer_dbus_events(g->dbus);
+        if (fd != g->dbus_fd || aer_loop_mod(&g->loop, fd, ev) < 0) {
+            if (aer_loop_add(&g->loop, fd, ev, on_dbus, g) < 0) fd = -1; /* fd table full: bus unused */
+        }
+    }
+    g->dbus_fd = fd;
+}
+
+static void on_scheme(void *ud, int scheme)
+{
+    gui *g = ud;
+    if (scheme == g->sys_scheme) return;
+    g->sys_scheme = scheme;
+    if (aer_cfg_e(&g->cfg, AER_SET_THEME) != 2) return;
+    aer_palette_init(&g->pal, theme_light(g) ? AER_THEME_LIGHT : AER_THEME_DARK);
+    g->theme_epoch++;
+    for (int i = 0; i < MAX_PANES; i++)
+        if (g->panes[i]) pane_theme(g, g->panes[i]);
+    mark_bg(g);
+    mark_set(g);
+    mark_title(g);
+}
+
+static void on_dbus(void *ctx, int fd, uint32_t ev)
+{
+    gui *g = ctx;
+    (void)fd;
+    aer_dbus_dispatch(g->dbus, ev);
+    dbus_sync(g);
+}
+
+static bool dbus_ready(gui *g)
+{
+    if (!g->dbus && !(g->dbus = aer_dbus_new(on_scheme, g))) return false;
+    return true;
+}
+
+static void watch_scheme(gui *g)
+{
+    if (g->scheme_watched || !dbus_ready(g)) return;
+    if (aer_dbus_watch_scheme(g->dbus) == 0) g->scheme_watched = true;
+    dbus_sync(g);
+}
+
+/* Desktop notification from a program (OSC 9/99/777), subject to the notifications setting. */
+static void notify(gui *g, pane *p, const char *title, const char *body)
+{
+    int policy = aer_cfg_e(&g->cfg, AER_SET_NOTIFICATIONS);
+    if (policy == 2) return;
+    if (policy == 0 && g->focused && p == focused(g)) return; /* the user is looking at it */
+    if (!dbus_ready(g)) return;
+    aer_dbus_notify(g->dbus, title[0] ? title : p->title[0] ? p->title : "aer", body);
+    dbus_sync(g);
+}
+
 
 static void on_pty(void *ctx, int fd, uint32_t ev)
 {
@@ -1291,7 +1393,7 @@ static void pane_theme(gui *g, pane *p)
     base[AER_COLOR_SLOT_FG] = g->pal.fg;
     base[AER_COLOR_SLOT_BG] = g->pal.bg;
     base[AER_COLOR_SLOT_CURSOR] = g->pal.cursor;
-    aer_term_set_base_colors(p->s.term, base, aer_cfg_e(&g->cfg, AER_SET_THEME) != 1);
+    aer_term_set_base_colors(p->s.term, base, !theme_light(g));
 }
 
 /* Palette for drawing the pane: the theme, or a private copy with the program's overrides.
@@ -2516,7 +2618,7 @@ int aer_gui_main(const char *const *cmd)
 {
     static gui G;
     gui *g = &G;
-    g->sfd = g->ino = g->blink_fd = g->sync_fd = g->keys_fd = g->drag_node = -1;
+    g->sfd = g->ino = g->blink_fd = g->sync_fd = g->keys_fd = g->drag_node = g->dbus_fd = -1;
     g->blink_on = true;
     g->cmd = cmd;
     snprintf(g->title, sizeof g->title, "aer");
@@ -2597,6 +2699,7 @@ int aer_gui_main(const char *const *cmd)
     close(g->blink_fd);
     if (g->sync_fd >= 0) close(g->sync_fd);
     if (g->keys_fd >= 0) close(g->keys_fd);
+    aer_dbus_free(g->dbus); /* closes its socket */
     aer_loop_fini(&g->loop);
     int st = g->exit_status;
     return g->any_exited && WIFEXITED(st) ? WEXITSTATUS(st) : 0;

@@ -1472,8 +1472,68 @@ static void test_dcs(void)
     aer_term_free(t);
 }
 
+static void test_notify(void)
+{
+    aer_term *t = mk(20, 4);
+    char ti[300], bo[1100];
+    bool ch;
+    unsigned pct;
+    CHECK(!aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo));
+    feed(t, "\x1b]9;build done\x07");
+    CHECK(aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo) && !strcmp(ti, "") && !strcmp(bo, "build done"));
+    CHECK(!aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo));            /* once */
+    feed(t, "\x1b]777;notify;Title;Body;with;semis\x1b\\");
+    CHECK(aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo) && !strcmp(ti, "Title") && !strcmp(bo, "Body;with;semis"));
+    feed(t, "\x1b]777;other;x;y\x07\x1b]9;1;100\x07\x1b]9;12\x07");            /* not notifications */
+    CHECK(!aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo));
+    /* sanitized: controls, bidi overrides dropped; newest wins */
+    feed(t, "\x1b]9;first\x07\x1b]9;a\xc2\x9b" "b\xe2\x80\xae" "c\x07");
+    CHECK(aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo) && !strcmp(bo, "abc"));
+    /* kitty OSC 99: chunks by id, title/body, base64 */
+    feed(t, "\x1b]99;i=1:d=0;Hel\x1b\\\x1b]99;i=1:d=0;lo\x1b\\");
+    CHECK(!aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo));
+    feed(t, "\x1b]99;i=1:p=body:e=1;d29ybGQ=\x1b\\");                             /* "world" */
+    CHECK(aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo) && !strcmp(ti, "Hello") && !strcmp(bo, "world"));
+    feed(t, "\x1b]99;i=a:d=0;old\x1b\\\x1b]99;i=b;new\x1b\\");                    /* other id discards */
+    CHECK(aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo) && !strcmp(ti, "new") && !strcmp(bo, ""));
+    feed(t, "\x1b]99;p=?;x\x1b\\\x1b]99;;\x1b\\\x1b]99;e=1;@@@\x1b\\\x1b]99;nometa\x1b\\");   /* query, empty, bad b64, no ';' */
+    CHECK(!aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo));
+    /* bounds: caller caps truncate at UTF-8 boundaries; stored caps hold */
+    feed(t, "\x1b]9;\xc3\xa9\xc3\xa9\xc3\xa9\x07");
+    char small[4];
+    CHECK(aer_term_take_notification(t, ti, sizeof ti, small, sizeof small) && !strcmp(small, "\xc3\xa9"));
+    {
+        char big[3000] = "\x1b]99;p=body;";
+        size_t l = strlen(big);
+        memset(big + l, 'x', 2000);
+        strcpy(big + l + 2000, "\x1b\\");
+        feed(t, big);
+        CHECK(aer_term_take_notification(t, ti, sizeof ti, bo, sizeof bo) && strlen(bo) == AER_NOTE_BODY_MAX);
+    }
+    /* progress */
+    CHECK(aer_term_progress(t, &pct, &ch) == AER_PROGRESS_NONE && !ch);
+    feed(t, "\x1b]9;4;1;42\x07");
+    CHECK(aer_term_progress(t, &pct, &ch) == AER_PROGRESS_NORMAL && pct == 42 && ch);
+    CHECK(aer_term_progress(t, &pct, &ch) == AER_PROGRESS_NORMAL && !ch);
+    feed(t, "\x1b]9;4;2\x07");                                                   /* error keeps value */
+    CHECK(aer_term_progress(t, &pct, &ch) == AER_PROGRESS_ERROR && pct == 42 && ch);
+    feed(t, "\x1b]9;4;1;250\x07");
+    CHECK(aer_term_progress(t, &pct, NULL) == AER_PROGRESS_NORMAL && pct == 100);
+    feed(t, "\x1b]9;4;3\x07");
+    CHECK(aer_term_progress(t, &pct, NULL) == AER_PROGRESS_INDETERMINATE);
+    feed(t, "\x1b]9;4;5;1\x07\x1b]9;4;x\x07\x1b]9;4;1;2;3\x07\x1b]9;4;\x07");   /* malformed: unchanged */
+    CHECK(aer_term_progress(t, &pct, &ch) == AER_PROGRESS_INDETERMINATE);
+    feed(t, "\x1b]9;4;0\x07");
+    CHECK(aer_term_progress(t, &pct, &ch) == AER_PROGRESS_NONE && pct == 0 && ch);
+    feed(t, "\x1b]9;4;4;7\x07\x1b" "c");                                          /* RIS clears */
+    CHECK(aer_term_progress(t, &pct, &ch) == AER_PROGRESS_NONE && ch);
+    CHECK(resp(t, ti, sizeof ti) == 0);                                          /* never answered */
+    aer_term_free(t);
+}
+
 int main(void)
 {
+    test_notify();
     test_dcs();
     test_colors();
     test_kitty_keyboard();

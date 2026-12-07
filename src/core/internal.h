@@ -39,7 +39,9 @@ static inline void aer_cell_set_mark_id(aer_cell *c, unsigned id) /* id <= AER_M
 #define AER_TITLE_MAX 256u /* bytes, excluding NUL */
 #define AER_CWD_MAX 1024u  /* OSC 7 path bytes, excluding NUL */
 #define AER_HOST_MAX 255u  /* OSC 7 host bytes, excluding NUL */
-#define AER_KKP_DEPTH 16u  /* kitty keyboard flag stack entries per screen */
+#define AER_KKP_DEPTH 16u
+#define AER_NOTE_TITLE_MAX 256u /* notification summary bytes, excluding NUL */
+#define AER_NOTE_BODY_MAX 1024u  /* notification body bytes, excluding NUL */  /* kitty keyboard flag stack entries per screen */
 
 typedef struct aer_grid {
     aer_cell *cells; /* rows*cols */
@@ -159,7 +161,18 @@ struct aer_term {
     uint32_t col_set[(AER_COLOR_SLOTS + 31) / 32];
     uint32_t col_gen; /* bumped on every override change */
     bool col_dark;    /* theme is dark (mode 2031 / CSI ? 996 n) */
+    struct aer_note *note; /* desktop notification being assembled / waiting; NULL until first use */
+    uint8_t prog_state, prog_value; /* OSC 9;4 progress (enum aer_progress, 0..100) */
+    bool prog_changed;
 };
+
+typedef struct aer_note {
+    char title[AER_NOTE_TITLE_MAX + 1], body[AER_NOTE_BODY_MAX + 1];
+    size_t tlen, blen;
+    char id[33];  /* OSC 99 i= of the notification being assembled */
+    bool open;    /* OSC 99 chunks pending (d=0 seen) */
+    bool ready;   /* complete, waiting for aer_term_take_notification */
+} aer_note;
 
 /* parser.c */
 void aer_parser_feed(aer_term *t, const uint8_t *p, size_t n);

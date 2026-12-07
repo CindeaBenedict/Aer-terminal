@@ -133,6 +133,8 @@ void aer_reset_state(aer_term *t)
     memset(t->kkp_flags, 0, sizeof t->kkp_flags);
     memset(t->kkp_n, 0, sizeof t->kkp_n);
     t->modify_other_keys = 0;
+    if (t->prog_state) t->prog_changed = true;
+    t->prog_state = t->prog_value = 0;
     for (unsigned k = 0; k < AER_COLOR_SLOTS; k++) col_put(t, k, false, 0);
     for (int s = 0; s < 2; s++) memset(t->grid[s].cells, 0, (size_t)t->cols * t->rows * sizeof(aer_cell));
     aer_tabs_reset(t);
@@ -910,6 +912,10 @@ static void osc_color_reset(aer_term *t, unsigned ps, const uint8_t *s, size_t n
     }
 }
 
+static void osc9(aer_term *t, const uint8_t *s, size_t n);
+static void osc777(aer_term *t, const uint8_t *s, size_t n);
+static void osc99(aer_term *t, const uint8_t *s, size_t n);
+
 void aer_do_osc(aer_term *t)
 {
     aer_parser *p = &t->p;
@@ -930,6 +936,9 @@ void aer_do_osc(aer_term *t)
     if (ps == 52) { osc52(t, osc + i, n - i); return; }
     if (ps == 7) { osc7(t, osc + i, n - i); return; }
     if (ps == 4 || (ps >= 10 && ps <= 12)) { osc_color(t, ps, osc + i, n - i); return; }
+    if (ps == 9) { osc9(t, osc + i, n - i); return; }
+    if (ps == 777) { osc777(t, osc + i, n - i); return; }
+    if (ps == 99) { osc99(t, osc + i, n - i); return; }
     if (ps != 0 && ps != 2) {
         aer_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
         return;
@@ -949,6 +958,159 @@ void aer_do_osc(aer_term *t)
     if (strcmp(clean, t->title) != 0) {
         memcpy(t->title, clean, len + 1);
         t->title_changed = true;
+    }
+}
+
+/* ---- notifications (OSC 9 / 777 / 99) and progress (OSC 9;4) ---- */
+
+static aer_note *note_get(aer_term *t)
+{
+    if (!t->note) t->note = calloc(1, sizeof *t->note); /* NULL on failure: the request is dropped */
+    return t->note;
+}
+
+/* Appends s[0..n) to dst (sanitized like titles), keeping *len <= cap. */
+static void note_add(char *dst, size_t *len, size_t cap, const uint8_t *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        uint32_t cp = utf8_next(s, n, &i);
+        if (title_forbidden(cp)) continue;
+        char enc[4];
+        size_t el = utf8_put(enc, cp);
+        if (*len + el > cap) break;
+        memcpy(dst + *len, enc, el);
+        *len += el;
+    }
+    dst[*len] = 0;
+}
+
+static void note_post(aer_term *t, const uint8_t *title, size_t tn, const uint8_t *body, size_t bn)
+{
+    aer_note *nt = note_get(t);
+    if (!nt) return;
+    nt->tlen = nt->blen = 0;
+    nt->open = false;
+    note_add(nt->title, &nt->tlen, AER_NOTE_TITLE_MAX, title, tn);
+    note_add(nt->body, &nt->blen, AER_NOTE_BODY_MAX, body, bn);
+    nt->ready = nt->tlen || nt->blen;
+}
+
+/* OSC 9 ; 4 ; state [; percent] */
+static void progress(aer_term *t, const uint8_t *s, size_t n)
+{
+    unsigned v[2] = { 0, 0 }, k = 0;
+    bool have[2] = { false, false };
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == ';') { if (++k > 1) return; continue; }
+        if (s[i] < '0' || s[i] > '9' || v[k] > 1000) return;
+        v[k] = v[k] * 10 + (unsigned)(s[i] - '0');
+        have[k] = true;
+    }
+    if (!have[0] || v[0] > 4) return;
+    unsigned pct = have[1] ? (v[1] > 100 ? 100 : v[1]) : (v[0] == AER_PROGRESS_NORMAL ? 0 : t->prog_value);
+    if (v[0] == AER_PROGRESS_NONE) pct = 0;
+    if (t->prog_state != v[0] || t->prog_value != pct) t->prog_changed = true;
+    t->prog_state = (uint8_t)v[0];
+    t->prog_value = (uint8_t)pct;
+}
+
+static void osc9(aer_term *t, const uint8_t *s, size_t n)
+{
+    if (n >= 2 && s[0] == '4' && s[1] == ';') { progress(t, s + 2, n - 2); return; }
+    /* Other ConEmu codes ("N;..." with N in 1..12) are not notifications. */
+    size_t d = 0;
+    while (d < n && d < 2 && s[d] >= '0' && s[d] <= '9') d++;
+    if (d > 0 && (d == n || s[d] == ';')) {
+        unsigned code = (unsigned)(s[0] - '0');
+        if (d == 2) code = code * 10 + (unsigned)(s[1] - '0');
+        if (code >= 1 && code <= 12) return;
+    }
+    note_post(t, NULL, 0, s, n);
+}
+
+/* OSC 777 ; notify ; title ; body */
+static void osc777(aer_term *t, const uint8_t *s, size_t n)
+{
+    static const char kw[] = "notify;";
+    if (n < sizeof kw - 1 || memcmp(s, kw, sizeof kw - 1)) return;
+    s += sizeof kw - 1;
+    n -= sizeof kw - 1;
+    size_t a = 0;
+    while (a < n && s[a] != ';') a++;
+    note_post(t, s, a, a < n ? s + a + 1 : s, a < n ? n - a - 1 : 0);
+}
+
+/* OSC 99 ; metadata ; payload. Keys used: i (id), d (0 = more chunks follow), p (title|body),
+ * e (1 = base64 payload). Other keys are ignored; other p= values (queries, icons, buttons) are
+ * not answered. A chunk with a different id discards an unfinished notification. */
+static void osc99(aer_term *t, const uint8_t *s, size_t n)
+{
+    size_t m = 0;
+    while (m < n && s[m] != ';') m++;
+    if (m == n) return;
+    char id[33] = "";
+    bool done = true, body = false, b64 = false;
+    for (size_t i = 0; i < m;) {
+        size_t a = i;
+        while (i < m && s[i] != ':') i++;
+        const uint8_t *kv = s + a;
+        size_t kl = i - a;
+        if (i < m) i++;
+        if (kl < 2 || kv[1] != '=') continue;
+        const uint8_t *v = kv + 2;
+        size_t vl = kl - 2;
+        switch (kv[0]) {
+        case 'i': {
+            bool ok = vl > 0 && vl < sizeof id;
+            for (size_t j = 0; ok && j < vl; j++)
+                ok = (v[j] >= '0' && v[j] <= '9') || ((v[j] | 0x20) >= 'a' && (v[j] | 0x20) <= 'z') ||
+                     v[j] == '_' || v[j] == '-' || v[j] == '+' || v[j] == '.';
+            if (ok) { memcpy(id, v, vl); id[vl] = 0; }
+            break;
+        }
+        case 'd': done = !(vl == 1 && v[0] == '0'); break;
+        case 'e': b64 = vl == 1 && v[0] == '1'; break;
+        case 'p':
+            if (vl == 5 && !memcmp(v, "title", 5)) body = false;
+            else if (vl == 4 && !memcmp(v, "body", 4)) body = true;
+            else return;
+            break;
+        default: break;
+        }
+    }
+    const uint8_t *pl = s + m + 1;
+    size_t pn = n - m - 1;
+    uint8_t dec[AER_OSC_MAX];
+    if (b64) {
+        size_t o = 0;
+        uint32_t acc = 0;
+        unsigned bits = 0;
+        for (size_t i = 0; i < pn && pl[i] != '='; i++) {
+            int v = b64_val(pl[i]);
+            if (v < 0) return;
+            acc = acc << 6 | (uint32_t)v;
+            bits += 6;
+            if (bits >= 8) { bits -= 8; dec[o++] = (uint8_t)(acc >> bits); }
+        }
+        pl = dec;
+        pn = o;
+    }
+    aer_note *nt = note_get(t);
+    if (!nt) return;
+    if (nt->open && strcmp(nt->id, id) != 0) nt->open = false;
+    if (!nt->open) {
+        nt->tlen = nt->blen = 0;
+        nt->title[0] = nt->body[0] = 0;
+        memcpy(nt->id, id, sizeof id);
+        nt->open = true;
+        nt->ready = false;
+    }
+    if (body) note_add(nt->body, &nt->blen, AER_NOTE_BODY_MAX, pl, pn);
+    else note_add(nt->title, &nt->tlen, AER_NOTE_TITLE_MAX, pl, pn);
+    if (done) {
+        nt->open = false;
+        nt->ready = nt->tlen || nt->blen;
     }
 }
 

@@ -144,6 +144,16 @@ const char *aer_term_cwd(const aer_term *t, const char **host);
  * READ the clipboard (OSC 52 "?") are never answered. The caller applies its own policy. */
 uint8_t *aer_term_take_clipboard(aer_term *t, size_t *len);
 
+/* Desktop notification requested with OSC 9 (iTerm2), OSC 777;notify (rxvt) or OSC 99 (kitty;
+ * keys i/d/p/e, chunked). Copies the newest complete one (sanitized UTF-8, NUL-terminated,
+ * truncated to the caps) and returns true once per request. title may be "" (OSC 9). */
+bool aer_term_take_notification(aer_term *t, char *title, size_t tcap, char *body, size_t bcap);
+/* Progress reported with OSC 9;4 (ConEmu / Windows Terminal). */
+enum aer_progress { AER_PROGRESS_NONE = 0, AER_PROGRESS_NORMAL = 1, AER_PROGRESS_ERROR = 2,
+                    AER_PROGRESS_INDETERMINATE = 3, AER_PROGRESS_PAUSED = 4 };
+/* Returns enum aer_progress; *percent 0..100. *changed is set once after each change. */
+unsigned aer_term_progress(aer_term *t, unsigned *percent, bool *changed);
+
 /* Bell count since last call (BEL in ground state). */
 unsigned aer_term_take_bell(aer_term *t);
 
