@@ -141,8 +141,39 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       the unfocused one, shows leave → two BELs → one get_activation_token/commit → done →
       activate, and no focus change.
     - There is no visual or audible bell yet (by design: nothing unnecessary).
-  - **Next:** P1c underline/OSC 8/OSC 133 implementation after the architect's design (re-run in
-    flight, read-only), then P3 graphics (needs a threat review first).
+  - **P1c design done:** `docs/engineering/P1C-DESIGN.md` (9dd3854).
+    - It uses a row metadata word, the EXT cell bit (23), a decoration slab plus history spans,
+      and an OSC 8 table. The cell stays 12 B and `sbline` 16 B.
+    - Owner decisions remain open in §8. The lead accepted steps 1–2 with the interim choices
+      proposed there. E19b rebases after step 1.
+  - **In flight:**
+    - nt-terminal, P1c steps 1–2 (row metadata, WRAPPED out of the cell, OSC 133), in a worktree
+      from 9dd3854. It owns the core, `term.h` (as specified), `search.c`, render, tests and
+      proofs, but not `gui.c`.
+    - nt-security, read-only review SEC-P1P2 of a5f09db..4143ca5.
+  - **P4a copy mode (lead, done):**
+    - `keybindings.copy-mode` defaults to ctrl+shift+space.
+    - Keys:
+      - movement: hjkl and the arrows; w/b/e (word classes blank/word/other, crossing line
+        ends); 0/Home, ^, $/End; g/G; H/M/L; ctrl+u/d/b/f and PgUp/PgDn;
+      - v and V for character and line visual; y or Enter copies to the clipboard and primary
+        (with no visual selection, the cursor line);
+      - Escape (leaves visual first) and q or ctrl+c leave.
+    - It works over history and the screen (screen only on the alternate screen). The view
+      follows the cursor; a hollow red cursor and a red `COPY` / `VISUAL` / `VISUAL LINE` label
+      mark the pane.
+    - Keys and IME text never reach the program while copy mode is on.
+    - Selection fix: a selection reaching the line end drops trailing blanks, so a line yank on a
+      blank line no longer copies spaces.
+    - Evidence:
+      - gate 6 builds 15/15, 0 warnings;
+      - ASan replays read back through the primary selection: `k k w v e e y` → `beta-gamma (`;
+        `k V j y` → `last line`; `k $ b b v 0 y` → `l`;
+      - screenshots of the copy cursor, the visual-line highlight and the label;
+      - the owner's clipboard was saved and restored byte-identical (text/plain;charset=utf-8).
+    - Cost: text +8.0 KB, including P2c.
+  - **Next:** integrate P1c-1/2; GUI prompt navigation and copy-last-output; shell integration
+    scripts; then P1c-3 underlines and P1c-4 OSC 8 (threat review first); P3 graphics.
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.
 - **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`

@@ -119,6 +119,9 @@ struct gui {
     uint64_t bg_mod;        /* content area: gaps, padding, all panes */
     uint32_t theme_epoch;   /* bumped when the palette is rebuilt from the configuration */
     bool attention;         /* a bell asked for attention since focus was lost */
+    pane *copy_p;           /* pane in copy mode, or NULL */
+    sel_pt copy_c, copy_a;  /* copy-mode cursor and visual anchor (absolute lines) */
+    int copy_vis;           /* 0 none, 1 characters, 2 lines */
     char ime[1025];         /* input-method composition shown at the focused cursor */
     size_t ime_len;
     int ime_cur;            /* caret byte offset, -1 hidden */
@@ -497,7 +500,7 @@ static void copy_selection(pane *p, enum aer_sel which)
         }
         bool wrapped = r && len > 0 && len == p->cols && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
         if (line != b.line && !wrapped) { n = keep; out[n++] = '\n'; }
-        else if (line == b.line) n = keep > start || n == start ? keep : n;
+        else if (line == b.line) n = keep > start || n == start || b.x >= p->cols ? keep : n; /* to the line end: no trailing blanks */
     }
     aer_win_set_selection(p->g->win, which, out, n);
     free(out);
@@ -1151,6 +1154,23 @@ static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t 
     }
     if (focus && g->ime_len && p->view_off == 0 && cur.y < p->rows && (last == 0 || p->row_mod[cur.y] > last))
         draw_preedit(g, p, cv, pal, ox, oy, cur.x, cur.y, alpha); /* that row was just redrawn */
+    if (g->copy_p == p) { /* copy-mode cursor (hollow) and a mode label at the top right */
+        long top = history_lines(p) - p->view_off;
+        int y = (int)(g->copy_c.line - top), t = m->line;
+        if (y >= 0 && y < p->rows && (last == 0 || p->row_mod[y] > last)) {
+            int x = ox + g->copy_c.x * m->cw, yy = oy + y * m->ch;
+            aer_fill(cv, x, yy, m->cw, t, g->pal.accent, 255);
+            aer_fill(cv, x, yy + m->ch - t, m->cw, t, g->pal.accent, 255);
+            aer_fill(cv, x, yy, t, m->ch, g->pal.accent, 255);
+            aer_fill(cv, x + m->cw - t, yy, t, m->ch, g->pal.accent, 255);
+        }
+        if (last == 0 || p->row_mod[0] > last) {
+            const char *lb = g->copy_vis == 2 ? "VISUAL LINE" : g->copy_vis ? "VISUAL" : "COPY";
+            int lw = (int)strlen(lb) * m->cw, px = m->cw / 2;
+            aer_fill(cv, ox + grid_w - lw - 2 * px, oy, lw + 2 * px, m->ch, g->pal.accent, 255);
+            draw_text(g, cv, ox + grid_w - lw - px, oy + m->ascent, lb, g->pal.accent_text, lw);
+        }
+    }
     if (match_shown(p)) { /* accent underline marks the current match */
         long top = history_lines(p) - p->view_off;
         int t = scaled(g, 2) > 1 ? scaled(g, 2) : 1;
@@ -1519,6 +1539,7 @@ static pane *pane_new(gui *g, aer_rect box, const char *const *cmd, const char *
 }
 
 static void search_close(gui *g);
+static void copy_close(gui *g);
 
 /* Focus moved (pane or tab): focus reports, title, borders, blink. */
 static void focus_changed(gui *g, pane *old)
@@ -1527,6 +1548,7 @@ static void focus_changed(gui *g, pane *old)
     g->drag_node = -1; /* tab or tree changed */
     if (old == p) return;
     if (g->search_p && g->search_p != p) search_close(g);
+    if (g->copy_p && g->copy_p != p) copy_close(g);
     if (g->focused) {
         if (old && g->panes[old->id] == old && (aer_term_modes(old->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(old, "\x1b[O", 3);
         if (p && (aer_term_modes(p->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(p, "\x1b[I", 3);
@@ -1612,6 +1634,7 @@ static void pane_remove(gui *g, pane *p)
     pane *old = focused(g);
     g->drag_node = -1; /* node indices change */
     if (g->search_p == p) search_close(g);
+    if (g->copy_p == p) g->copy_p = NULL;
     if (g->ptr_pane == p) g->ptr_pane = NULL;
     int ti = -1;
     for (int i = 0; i < g->ntabs && ti < 0; i++) {
@@ -1766,6 +1789,169 @@ static void search_toggle(gui *g, pane *p)
     mark_pane(p);
 }
 
+/* ---- copy mode: keyboard selection over the screen and history ---- */
+
+static void copy_close(gui *g)
+{
+    if (!g->copy_p) return;
+    mark_pane(g->copy_p);
+    g->copy_p = NULL;
+}
+
+static long copy_first(pane *p) { return (aer_term_modes(p->s.term) & AER_MODE_ALT_SCREEN) ? history_lines(p) : 0; }
+static long copy_last(pane *p) { return history_lines(p) + p->rows - 1; }
+
+/* Word-motion class: 0 blank, 1 word, 2 other (brackets, quotes, separators). */
+static int copy_class(pane *p, sel_pt c)
+{
+    uint16_t len = 0;
+    const aer_cell *r = abs_row(p, c.line, &len);
+    if (len > p->cols) len = (uint16_t)p->cols;
+    int x = c.x;
+    if (!r || x < 0 || x >= len) return 0;
+    if (x > 0 && (aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER)) x--;
+    uint32_t cp = aer_cell_cp(&r[x]);
+    return cp <= ' ' ? 0 : is_word(cp) ? 1 : 2;
+}
+
+/* One cell forward or back, across line ends. False at the first/last cell. */
+static bool copy_step(pane *p, sel_pt *c, int dir)
+{
+    if (dir > 0) {
+        if (c->x + 1 < p->cols) { c->x++; return true; }
+        if (c->line >= copy_last(p)) return false;
+        *c = (sel_pt){ 0, c->line + 1 };
+        return true;
+    }
+    if (c->x > 0) { c->x--; return true; }
+    if (c->line <= copy_first(p)) return false;
+    *c = (sel_pt){ p->cols - 1, c->line - 1 };
+    return true;
+}
+
+/* Selection follows the cursor in visual mode; the view follows the cursor. */
+static void copy_sync(gui *g, pane *p)
+{
+    if (g->copy_vis) {
+        sel_pt a = g->copy_a, b = g->copy_c;
+        if (b.line < a.line || (b.line == a.line && b.x < a.x)) { sel_pt t = a; a = b; b = t; }
+        if (g->copy_vis == 2) { a.x = 0; b.x = p->cols; }
+        else b.x++;
+        p->sel_a = a;
+        p->sel_b = b;
+        p->has_sel = true;
+        p->selecting = false;
+    }
+    long hist = history_lines(p), top = hist - p->view_off;
+    if (g->copy_c.line < top) set_view(p, hist - g->copy_c.line);
+    else if (g->copy_c.line > top + p->rows - 1) set_view(p, hist - (g->copy_c.line - p->rows + 1));
+    mark_pane(p);
+}
+
+static void copy_toggle(gui *g, pane *p)
+{
+    if (g->copy_p) { copy_close(g); return; }
+    if (g->search_p) search_close(g);
+    g->copy_p = p;
+    g->copy_vis = 0;
+    aer_cursor cur = aer_term_get_cursor(p->s.term);
+    long hist = history_lines(p);
+    g->copy_c = p->view_off ? (sel_pt){ 0, hist - p->view_off + p->rows / 2 }
+                            : (sel_pt){ cur.x < p->cols ? cur.x : p->cols - 1, hist + cur.y };
+    copy_sync(g, p);
+}
+
+/* y / Enter: copy the visual selection (or the cursor line) to the clipboard and primary. */
+static void copy_yank(gui *g, pane *p)
+{
+    if (!g->copy_vis) {
+        g->copy_a = g->copy_c;
+        g->copy_vis = 2;
+        copy_sync(g, p);
+    }
+    copy_selection(p, AER_SEL_CLIPBOARD);
+    copy_selection(p, AER_SEL_PRIMARY);
+    copy_close(g);
+}
+
+/* Keys in copy mode never reach the program. */
+static void copy_key(gui *g, uint32_t ks, unsigned mods)
+{
+    pane *p = g->copy_p;
+    sel_pt c = g->copy_c;
+    long top = history_lines(p) - p->view_off, half = p->rows > 1 ? p->rows / 2 : 1, page = p->rows > 1 ? p->rows - 1 : 1;
+    uint16_t len = 0;
+    const aer_cell *r = abs_row(p, c.line, &len);
+    int end = r ? (len < p->cols ? len : p->cols) : 0, k;
+    sel_pt q;
+    if (mods & AER_MOD_CTRL) {
+        switch (ks) {
+        case XKB_KEY_u: c.line -= half; break;
+        case XKB_KEY_d: c.line += half; break;
+        case XKB_KEY_b: c.line -= page; break;
+        case XKB_KEY_f: c.line += page; break;
+        case XKB_KEY_c: copy_close(g); return;
+        default: return;
+        }
+    } else {
+        switch (ks) {
+        case XKB_KEY_Escape:
+            if (!g->copy_vis) { copy_close(g); return; }
+            g->copy_vis = 0;
+            p->has_sel = false;
+            break;
+        case XKB_KEY_q: copy_close(g); return;
+        case XKB_KEY_y: case XKB_KEY_Return: case XKB_KEY_KP_Enter: copy_yank(g, p); return;
+        case XKB_KEY_v: case XKB_KEY_V: {
+            int want = ks == XKB_KEY_v ? 1 : 2;
+            if (g->copy_vis == want) { g->copy_vis = 0; p->has_sel = false; break; }
+            if (!g->copy_vis) g->copy_a = c;
+            g->copy_vis = want;
+            break;
+        }
+        case XKB_KEY_h: case XKB_KEY_Left: if (c.x > 0) c.x--; break;
+        case XKB_KEY_l: case XKB_KEY_Right: if (c.x < p->cols - 1) c.x++; break;
+        case XKB_KEY_k: case XKB_KEY_Up: c.line--; break;
+        case XKB_KEY_j: case XKB_KEY_Down: c.line++; break;
+        case XKB_KEY_Page_Up: c.line -= page; break;
+        case XKB_KEY_Page_Down: c.line += page; break;
+        case XKB_KEY_w: /* start of the next word */
+            if ((k = copy_class(p, c)) != 0) while (copy_step(p, &c, 1) && copy_class(p, c) == k) {}
+            while (copy_class(p, c) == 0 && copy_step(p, &c, 1)) {}
+            break;
+        case XKB_KEY_b: /* start of this or the previous word */
+            copy_step(p, &c, -1);
+            while (copy_class(p, c) == 0 && copy_step(p, &c, -1)) {}
+            k = copy_class(p, c);
+            for (q = c; k && copy_step(p, &q, -1) && copy_class(p, q) == k;) c = q;
+            break;
+        case XKB_KEY_e: /* end of this or the next word */
+            copy_step(p, &c, 1);
+            while (copy_class(p, c) == 0 && copy_step(p, &c, 1)) {}
+            k = copy_class(p, c);
+            for (q = c; k && copy_step(p, &q, 1) && copy_class(p, q) == k;) c = q;
+            break;
+        case XKB_KEY_0: case XKB_KEY_Home: c.x = 0; break;
+        case XKB_KEY_asciicircum:
+            for (c.x = 0; c.x < end - 1 && copy_class(p, c) == 0; c.x++) {}
+            break;
+        case XKB_KEY_dollar: case XKB_KEY_End:
+            for (c.x = end > 0 ? end - 1 : 0; c.x > 0 && copy_class(p, c) == 0; c.x--) {}
+            break;
+        case XKB_KEY_g: c = (sel_pt){ 0, copy_first(p) }; break;
+        case XKB_KEY_G: c = (sel_pt){ 0, copy_last(p) }; break;
+        case XKB_KEY_H: c.line = top; break;
+        case XKB_KEY_M: c.line = top + p->rows / 2; break;
+        case XKB_KEY_L: c.line = top + p->rows - 1; break;
+        default: return;
+        }
+    }
+    if (c.line < copy_first(p)) c.line = copy_first(p);
+    if (c.line > copy_last(p)) c.line = copy_last(p);
+    g->copy_c = c;
+    copy_sync(g, p);
+}
+
 static void side_toggle(gui *g);
 static void focus_mode_toggle(gui *g);
 static void arrange(gui *g, int mode);
@@ -1792,7 +1978,8 @@ static void on_key(void *ud, const aer_key_event *ev)
     switch (aer_keymap_lookup(&g->keymap, ks, mods)) {
     case AER_SET_KEY_COPY: copy_selection(p, AER_SEL_CLIPBOARD); return;
     case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); return;
-    case AER_SET_KEY_SEARCH: search_toggle(g, p); return;
+    case AER_SET_KEY_SEARCH: copy_close(g); search_toggle(g, p); return;
+    case AER_SET_KEY_COPY_MODE: copy_toggle(g, p); return;
     case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
     case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
     case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return;
@@ -1845,6 +2032,7 @@ static void on_key(void *ud, const aer_key_event *ev)
     case AER_SET_KEY_MOVE_TAB_RIGHT: move_tab(g, g->cur + 1); return;
     default: break;
     }
+    if (g->copy_p) { copy_key(g, ks, mods); return; }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }
     key_to_pane(g, p, ev);
 }
@@ -1881,6 +2069,7 @@ static void on_ime_commit(void *ud, const char *text, size_t len)
         return;
     }
     if (g->search_p) { search_key(g, 0, text, len, 0); return; }
+    if (g->copy_p) return;
     pane *p = focused(g);
     if (!p) return;
     set_view(p, 0);
