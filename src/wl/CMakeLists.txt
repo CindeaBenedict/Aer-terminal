@@ -9,6 +9,7 @@ set(protos
   staging/fractional-scale/fractional-scale-v1.xml
   staging/cursor-shape/cursor-shape-v1.xml
   unstable/tablet/tablet-unstable-v2.xml          # referenced by cursor-shape
+  unstable/primary-selection/primary-selection-unstable-v1.xml
   unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
 set(gen_dir ${CMAKE_CURRENT_BINARY_DIR}/proto)
 file(MAKE_DIRECTORY ${gen_dir})

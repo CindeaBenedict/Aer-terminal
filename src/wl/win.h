@@ -78,8 +78,11 @@ void aer_win_begin_resize(aer_win *w, unsigned edges);
 void aer_win_toggle_maximize(aer_win *w);
 void aer_win_minimize(aer_win *w);
 
-/* Clipboard: own the selection with UTF-8 text (copied); request paste (async -> handler.paste). */
-void aer_win_set_clipboard(aer_win *w, const char *text, size_t len);
-void aer_win_request_paste(aer_win *w);
+/* Selections: own one with UTF-8 text (copied; a no-op if the compositor lacks it); request a
+ * paste (async -> handler.paste). A primary paste falls back to the clipboard when the
+ * compositor has no primary selection. */
+enum aer_sel { AER_SEL_CLIPBOARD = 0, AER_SEL_PRIMARY = 1 };
+void aer_win_set_selection(aer_win *w, enum aer_sel which, const char *text, size_t len);
+void aer_win_request_paste(aer_win *w, enum aer_sel which);
 
 #endif

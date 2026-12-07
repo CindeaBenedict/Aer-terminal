@@ -94,8 +94,27 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
     - **Cost:** stripped gcc release 322,360 → 351,288 B (+28.9 KB; dbus.c compiled `-Os`, its
       .text is 15 KB). The default config does no new startup work; startup and PSS were not
       re-measured.
-  - **Next:** P1c underline/OSC 8/OSC 133 design (the nt-architect run failed with API 529;
-    re-run), then P2 Wayland gaps (text-input-v3, primary selection, xdg-activation).
+  - **P2a primary selection (lead, done):**
+    - `zwp_primary_selection_v1` is bound when offered. The clipboard and primary share one
+      selection table, plus the existing blob, bounded-send and paste machinery
+      (`src/wl/wayland.c`).
+    - API: `aer_win_set_selection(w, AER_SEL_CLIPBOARD|PRIMARY, …)` and
+      `aer_win_request_paste(w, which)`. A primary paste falls back to the clipboard when the
+      compositor lacks the protocol (the previous middle-click behaviour).
+    - GUI: a drag release, double-click or triple-click sets primary; middle-click pastes primary;
+      a paste from a stale selection is aborted only for that selection.
+    - Evidence:
+      - gate 6 builds 15/15, 0 warnings;
+      - live on GNOME/Mutter (ASan): a triple-click in aer was read back by `wl-paste --primary`
+        as `alpha beta gamma`, and an external `wl-copy --primary` text reached the PTY on a
+        replayed middle-click;
+      - stripped size +80 B.
+    - The clipboard path was not re-tested live (doing so would overwrite the owner's
+      clipboard); its code is now the shared path that the primary test exercised.
+  - **Next:**
+    - P1c underline/OSC 8/OSC 133 design (nt-architect re-run in flight, read-only);
+    - P2b text-input-v3 IME;
+    - P2c xdg-activation (urgency/focus requests).
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.
 - **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`

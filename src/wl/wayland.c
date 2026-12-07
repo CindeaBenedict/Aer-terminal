@@ -1,6 +1,7 @@
 /* Wayland implementation of win.h: xdg-shell toplevel, wl_shm CPU buffers, fractional scale
  * (wp_fractional_scale_v1 + wp_viewporter) with integer fallback, xdg-decoration when offered,
- * xkbcommon keyboard with compose and repeat, cursor-shape-v1, wl_data_device clipboard. */
+ * xkbcommon keyboard with compose and repeat, cursor-shape-v1, wl_data_device clipboard and
+ * zwp_primary_selection_v1 primary selection. */
 #include "win.h"
 
 #include <errno.h>
@@ -22,6 +23,7 @@
 
 #include "cursor-shape-v1-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "primary-selection-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -54,6 +56,8 @@ struct aer_win {
     struct wl_pointer *ptr;
     struct wl_data_device_manager *ddm;
     struct wl_data_device *ddev;
+    struct zwp_primary_selection_device_manager_v1 *psm;
+    struct zwp_primary_selection_device_v1 *pdev;
     struct zxdg_decoration_manager_v1 *decoman;
     struct zxdg_toplevel_decoration_v1 *deco;
     struct wp_fractional_scale_manager_v1 *fsm;
@@ -94,10 +98,16 @@ struct aer_win {
     double px, py;
     unsigned mods;
 
-    /* clipboard: our selection is an immutable refcounted blob; each pending send to another
-     * client holds a reference, so copying again never disturbs a transfer in flight. */
-    struct wl_data_source *src;
-    struct clip_blob *clip;
+    /* Selections, indexed by enum aer_sel: [CLIPBOARD] wl_data_device, [PRIMARY]
+     * zwp_primary_selection. What we own is an immutable refcounted blob; each pending send to
+     * another client holds a reference, so copying again never disturbs a transfer in flight. */
+    struct selbox {
+        void *src;              /* our source (wl_data_source / zwp_primary_selection_source_v1) */
+        struct clip_blob *clip; /* its contents */
+        void *offer;            /* current selection offer */
+        void *pending;          /* newest offer, not yet known as selection (or drag and drop) */
+        bool offer_utf8, offer_text, pending_utf8, pending_text;
+    } sel[2];
     struct clip_send {
         int fd;
         size_t off;
@@ -106,11 +116,8 @@ struct aer_win {
     } sends[MAX_SENDS];
     int dfd;                         /* deadline timerfd (armed only while transfers pend) */
     int64_t paste_deadline_ms;
-    struct wl_data_offer *offer;     /* current selection offer */
-    bool offer_utf8, offer_text;
-    struct wl_data_offer *pending;   /* newest offer, not yet known as selection or DnD */
-    bool pending_utf8, pending_text;
     int paste_fd;
+    int paste_sel;                   /* which selection the pending paste reads */
     char *paste_buf;
     size_t paste_len;
 };
@@ -618,13 +625,84 @@ static void send_pump(aer_win *w, struct clip_send *cs)
 
 static void paste_abort(aer_win *w);
 
-static void offer_mime(void *data, struct wl_data_offer *o, const char *mime)
+enum { CLIP = 0, PRIM = 1 }; /* index of w->sel */
+
+static void offer_free(int k, void *o)
 {
-    aer_win *w = data;
-    if (o != w->pending) return; /* mime types are announced right after data_offer */
-    if (!strcmp(mime, "text/plain;charset=utf-8")) w->pending_utf8 = true;
-    else if (!strcmp(mime, "text/plain") || !strcmp(mime, "UTF8_STRING")) w->pending_text = true;
+    if (!o) return;
+    if (k == PRIM) zwp_primary_selection_offer_v1_destroy(o);
+    else wl_data_offer_destroy(o);
 }
+
+static void source_free(int k, void *src)
+{
+    if (!src) return;
+    if (k == PRIM) zwp_primary_selection_source_v1_destroy(src);
+    else wl_data_source_destroy(src);
+}
+
+static void sel_mime(aer_win *w, int k, void *o, const char *mime)
+{
+    struct selbox *b = &w->sel[k];
+    if (o != b->pending) return; /* mime types are announced right after the offer */
+    if (!strcmp(mime, "text/plain;charset=utf-8")) b->pending_utf8 = true;
+    else if (!strcmp(mime, "text/plain") || !strcmp(mime, "UTF8_STRING")) b->pending_text = true;
+}
+
+/* A new offer is followed by the selection event (or, for the clipboard, drag-and-drop enter);
+ * until then it must not replace the current offer. */
+static void sel_new_offer(aer_win *w, int k, void *o)
+{
+    struct selbox *b = &w->sel[k];
+    offer_free(k, b->pending);
+    b->pending = o;
+    b->pending_utf8 = b->pending_text = false;
+}
+
+static void sel_changed(aer_win *w, int k, void *o)
+{
+    struct selbox *b = &w->sel[k];
+    if (o == b->offer) return;
+    if (w->paste_sel == k) paste_abort(w); /* a paste from the previous selection is stale */
+    offer_free(k, b->offer);
+    b->offer = NULL;
+    b->offer_utf8 = b->offer_text = false;
+    if (o && o == b->pending) {
+        b->offer = o;
+        b->offer_utf8 = b->pending_utf8;
+        b->offer_text = b->pending_text;
+        b->pending = NULL;
+    } else if (o) {
+        offer_free(k, o); /* not announced by an offer event: protocol violation */
+    }
+}
+
+/* Asynchronous: the receiver's fd is made non-blocking and written from the event loop as it
+ * drains. At most MAX_SENDS concurrent transfers, each bounded by SEND_DEADLINE_MS. */
+static void sel_send(aer_win *w, int k, int fd)
+{
+    struct clip_blob *blob = w->sel[k].clip;
+    struct clip_send *cs = NULL;
+    for (int i = 0; i < MAX_SENDS && !cs; i++) if (w->sends[i].fd < 0) cs = &w->sends[i];
+    int fl = fcntl(fd, F_GETFL);
+    if (!cs || !blob || fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) { close(fd); return; }
+    *cs = (struct clip_send){ .fd = fd, .blob = blob, .deadline_ms = now_ms() + SEND_DEADLINE_MS };
+    blob->refs++;
+    send_pump(w, cs);
+    if (cs->fd >= 0) {
+        if (w->h.watch_fd) w->h.watch_fd(w->h.ud, fd, AER_WATCH_OUT);
+        deadline_rearm(w);
+    }
+}
+
+static void sel_cancelled(aer_win *w, int k, void *src)
+{
+    if (w->sel[k].src == src) w->sel[k].src = NULL;
+    source_free(k, src);
+}
+
+/* wl_data_device (clipboard) */
+static void offer_mime(void *data, struct wl_data_offer *o, const char *mime) { sel_mime(data, CLIP, o, mime); }
 static void offer_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
 static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
 static const struct wl_data_offer_listener offer_listener = { offer_mime, offer_actions, offer_action };
@@ -632,91 +710,73 @@ static const struct wl_data_offer_listener offer_listener = { offer_mime, offer_
 static void dd_offer(void *data, struct wl_data_device *dd, struct wl_data_offer *o)
 {
     (void)dd;
-    aer_win *w = data;
-    /* An offer is followed by either selection (clipboard) or enter (drag and drop); until
-     * then it must not replace the current clipboard offer. */
-    if (w->pending) wl_data_offer_destroy(w->pending);
-    w->pending = o;
-    w->pending_utf8 = w->pending_text = false;
-    wl_data_offer_add_listener(o, &offer_listener, w);
+    sel_new_offer(data, CLIP, o);
+    wl_data_offer_add_listener(o, &offer_listener, data);
 }
 static void dd_enter(void *data, struct wl_data_device *dd, uint32_t s, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *o)
 {
     (void)dd; (void)s; (void)sf; (void)x; (void)y;
     aer_win *w = data;
     /* Drag and drop is not supported: drop the offer (a NULL accept is implied). */
-    if (o && o == w->pending) { wl_data_offer_destroy(o); w->pending = NULL; }
+    if (o && o == w->sel[CLIP].pending) { wl_data_offer_destroy(o); w->sel[CLIP].pending = NULL; }
 }
 static void dd_leave(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
 static void dd_motion(void *d, struct wl_data_device *dd, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dd; (void)t; (void)x; (void)y; }
 static void dd_drop(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
-static void dd_selection(void *data, struct wl_data_device *dd, struct wl_data_offer *o)
-{
-    (void)dd;
-    aer_win *w = data;
-    if (o == w->offer) return;
-    paste_abort(w); /* a paste from the previous selection is stale */
-    if (w->offer) wl_data_offer_destroy(w->offer);
-    w->offer = NULL;
-    w->offer_utf8 = w->offer_text = false;
-    if (o && o == w->pending) {
-        w->offer = o;
-        w->offer_utf8 = w->pending_utf8;
-        w->offer_text = w->pending_text;
-        w->pending = NULL;
-    } else if (o) {
-        wl_data_offer_destroy(o); /* not announced by data_offer: protocol violation */
-    }
-}
+static void dd_selection(void *data, struct wl_data_device *dd, struct wl_data_offer *o) { (void)dd; sel_changed(data, CLIP, o); }
 static const struct wl_data_device_listener dd_listener = { dd_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
 
 static void src_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
-static void src_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd)
-{
-    (void)s; (void)mime;
-    aer_win *w = data;
-    /* Asynchronous: the receiver's fd is made non-blocking and written from the event loop as it
-     * drains. At most MAX_SENDS concurrent transfers, each bounded by SEND_DEADLINE_MS. */
-    struct clip_send *cs = NULL;
-    for (int i = 0; i < MAX_SENDS && !cs; i++) if (w->sends[i].fd < 0) cs = &w->sends[i];
-    int fl = fcntl(fd, F_GETFL);
-    if (!cs || !w->clip || fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) { close(fd); return; }
-    *cs = (struct clip_send){ .fd = fd, .blob = w->clip, .deadline_ms = now_ms() + SEND_DEADLINE_MS };
-    w->clip->refs++;
-    send_pump(w, cs);
-    if (cs->fd >= 0) {
-        if (w->h.watch_fd) w->h.watch_fd(w->h.ud, fd, AER_WATCH_OUT);
-        deadline_rearm(w);
-    }
-}
-static void src_cancelled(void *data, struct wl_data_source *s)
-{
-    aer_win *w = data;
-    if (w->src == s) w->src = NULL;
-    wl_data_source_destroy(s);
-}
+static void src_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd) { (void)s; (void)mime; sel_send(data, CLIP, fd); }
+static void src_cancelled(void *data, struct wl_data_source *s) { sel_cancelled(data, CLIP, s); }
 static void src_dnd_drop(void *d, struct wl_data_source *s) { (void)d; (void)s; }
 static void src_dnd_finished(void *d, struct wl_data_source *s) { (void)d; (void)s; }
 static void src_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
 static const struct wl_data_source_listener src_listener = { src_target, src_send, src_cancelled, src_dnd_drop, src_dnd_finished, src_action };
 
-void aer_win_set_clipboard(aer_win *w, const char *text, size_t len)
+/* zwp_primary_selection_device_v1 (primary) */
+static void poffer_mime(void *data, struct zwp_primary_selection_offer_v1 *o, const char *mime) { sel_mime(data, PRIM, o, mime); }
+static const struct zwp_primary_selection_offer_v1_listener poffer_listener = { poffer_mime };
+static void pd_offer(void *data, struct zwp_primary_selection_device_v1 *d, struct zwp_primary_selection_offer_v1 *o)
 {
-    if (!w->ddm || !w->ddev) return;
+    (void)d;
+    sel_new_offer(data, PRIM, o);
+    zwp_primary_selection_offer_v1_add_listener(o, &poffer_listener, data);
+}
+static void pd_selection(void *data, struct zwp_primary_selection_device_v1 *d, struct zwp_primary_selection_offer_v1 *o) { (void)d; sel_changed(data, PRIM, o); }
+static const struct zwp_primary_selection_device_v1_listener pd_listener = { pd_offer, pd_selection };
+static void psrc_send(void *data, struct zwp_primary_selection_source_v1 *s, const char *mime, int32_t fd) { (void)s; (void)mime; sel_send(data, PRIM, fd); }
+static void psrc_cancelled(void *data, struct zwp_primary_selection_source_v1 *s) { sel_cancelled(data, PRIM, s); }
+static const struct zwp_primary_selection_source_v1_listener psrc_listener = { psrc_send, psrc_cancelled };
+
+static const char *const text_mimes[] = { "text/plain;charset=utf-8", "text/plain", "UTF8_STRING" };
+
+void aer_win_set_selection(aer_win *w, enum aer_sel which, const char *text, size_t len)
+{
+    int k = which == AER_SEL_PRIMARY ? PRIM : CLIP;
+    if (k == PRIM ? !w->psm || !w->pdev : !w->ddm || !w->ddev) return;
     struct clip_blob *b = malloc(sizeof *b + (len ? len : 1));
     if (!b) return;
     b->refs = 1;
     b->len = len;
     memcpy(b->data, text, len);
-    blob_unref(w->clip);
-    w->clip = b;
-    if (w->src) wl_data_source_destroy(w->src);
-    w->src = wl_data_device_manager_create_data_source(w->ddm);
-    wl_data_source_add_listener(w->src, &src_listener, w);
-    wl_data_source_offer(w->src, "text/plain;charset=utf-8");
-    wl_data_source_offer(w->src, "text/plain");
-    wl_data_source_offer(w->src, "UTF8_STRING");
-    wl_data_device_set_selection(w->ddev, w->src, w->last_serial);
+    struct selbox *s = &w->sel[k];
+    blob_unref(s->clip);
+    s->clip = b;
+    source_free(k, s->src);
+    if (k == PRIM) {
+        struct zwp_primary_selection_source_v1 *src = zwp_primary_selection_device_manager_v1_create_source(w->psm);
+        zwp_primary_selection_source_v1_add_listener(src, &psrc_listener, w);
+        for (size_t i = 0; i < sizeof text_mimes / sizeof *text_mimes; i++) zwp_primary_selection_source_v1_offer(src, text_mimes[i]);
+        zwp_primary_selection_device_v1_set_selection(w->pdev, src, w->last_serial);
+        s->src = src;
+    } else {
+        struct wl_data_source *src = wl_data_device_manager_create_data_source(w->ddm);
+        wl_data_source_add_listener(src, &src_listener, w);
+        for (size_t i = 0; i < sizeof text_mimes / sizeof *text_mimes; i++) wl_data_source_offer(src, text_mimes[i]);
+        wl_data_device_set_selection(w->ddev, src, w->last_serial);
+        s->src = src;
+    }
 }
 
 static void paste_finish(aer_win *w)
@@ -744,17 +804,22 @@ static void paste_abort(aer_win *w)
     w->paste_len = 0;
 }
 
-void aer_win_request_paste(aer_win *w)
+void aer_win_request_paste(aer_win *w, enum aer_sel which)
 {
-    if (w->paste_fd >= 0 || !w->offer || !(w->offer_utf8 || w->offer_text)) return;
-    if (w->src && w->clip) { /* we own the selection: no round trip */
-        if (w->h.paste) w->h.paste(w->h.ud, w->clip->data, w->clip->len);
+    int k = which == AER_SEL_PRIMARY && w->pdev ? PRIM : CLIP; /* no primary: the clipboard */
+    struct selbox *s = &w->sel[k];
+    if (w->paste_fd >= 0 || !s->offer || !(s->offer_utf8 || s->offer_text)) return;
+    if (s->src && s->clip) { /* we own the selection: no round trip */
+        if (w->h.paste) w->h.paste(w->h.ud, s->clip->data, s->clip->len);
         return;
     }
     int p[2];
     if (pipe2(p, O_CLOEXEC | O_NONBLOCK) < 0) return;
-    wl_data_offer_receive(w->offer, w->offer_utf8 ? "text/plain;charset=utf-8" : "text/plain", p[1]);
+    const char *mime = s->offer_utf8 ? "text/plain;charset=utf-8" : "text/plain";
+    if (k == PRIM) zwp_primary_selection_offer_v1_receive(s->offer, mime, p[1]);
+    else wl_data_offer_receive(s->offer, mime, p[1]);
     close(p[1]);
+    w->paste_sel = k;
     wl_display_flush(w->dpy);
     w->paste_fd = p[0];
     w->paste_deadline_ms = now_ms() + PASTE_DEADLINE_MS; /* a source that never closes its pipe */
@@ -828,6 +893,7 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
         w->seat = BIND(wl_seat_interface, 7);
         wl_seat_add_listener(w->seat, &seat_listener, w);
     } else if (!strcmp(iface, wl_data_device_manager_interface.name)) w->ddm = BIND(wl_data_device_manager_interface, 3);
+    else if (!strcmp(iface, zwp_primary_selection_device_manager_v1_interface.name)) w->psm = BIND(zwp_primary_selection_device_manager_v1_interface, 1);
     else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) w->decoman = BIND(zxdg_decoration_manager_v1_interface, 1);
     else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name)) w->fsm = BIND(wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(iface, wp_viewporter_interface.name)) w->vpr = BIND(wp_viewporter_interface, 1);
@@ -874,6 +940,10 @@ aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char 
         w->ddev = wl_data_device_manager_get_data_device(w->ddm, w->seat);
         wl_data_device_add_listener(w->ddev, &dd_listener, w);
     }
+    if (w->seat && w->psm) {
+        w->pdev = zwp_primary_selection_device_manager_v1_get_device(w->psm, w->seat);
+        zwp_primary_selection_device_v1_add_listener(w->pdev, &pd_listener, w);
+    }
     w->surf = wl_compositor_create_surface(w->comp);
     wl_surface_add_listener(w->surf, &surf_listener, w);
     if (w->fsm && w->vpr) {
@@ -913,10 +983,13 @@ void aer_win_destroy(aer_win *w)
     paste_abort(w);
     for (int i = 0; i < NBUF; i++) buf_free(&w->buf[i]);
     if (w->frame_cb) wl_callback_destroy(w->frame_cb);
-    if (w->src) wl_data_source_destroy(w->src);
-    if (w->offer) wl_data_offer_destroy(w->offer);
-    if (w->pending) wl_data_offer_destroy(w->pending);
+    for (int k = 0; k < 2; k++) {
+        source_free(k, w->sel[k].src);
+        offer_free(k, w->sel[k].offer);
+        offer_free(k, w->sel[k].pending);
+    }
     if (w->ddev) wl_data_device_destroy(w->ddev);
+    if (w->pdev) zwp_primary_selection_device_v1_destroy(w->pdev);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->top) xdg_toplevel_destroy(w->top);
     if (w->xsurf) xdg_surface_destroy(w->xsurf);
@@ -931,6 +1004,7 @@ void aer_win_destroy(aer_win *w)
     if (w->fsm) wp_fractional_scale_manager_v1_destroy(w->fsm);
     if (w->decoman) zxdg_decoration_manager_v1_destroy(w->decoman);
     if (w->ddm) wl_data_device_manager_destroy(w->ddm);
+    if (w->psm) zwp_primary_selection_device_manager_v1_destroy(w->psm);
     if (w->seat) wl_seat_destroy(w->seat);
     if (w->wm) xdg_wm_base_destroy(w->wm);
     if (w->shm) wl_shm_destroy(w->shm);
@@ -945,7 +1019,8 @@ void aer_win_destroy(aer_win *w)
     if (w->tfd >= 0) close(w->tfd);
     for (int i = 0; i < MAX_SENDS; i++) if (w->sends[i].fd >= 0) send_close(w, &w->sends[i]);
     if (w->dfd >= 0) { if (w->h.watch_fd) w->h.watch_fd(w->h.ud, w->dfd, 0); close(w->dfd); }
-    blob_unref(w->clip);
+    blob_unref(w->sel[CLIP].clip);
+    blob_unref(w->sel[PRIM].clip);
     free(w);
 }
 

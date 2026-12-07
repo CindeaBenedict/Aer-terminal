@@ -465,7 +465,7 @@ static const aer_cell *abs_row(pane *p, long line, uint16_t *len)
     return line >= 0 ? aer_term_history_row(p->s.term, (size_t)line, len) : NULL;
 }
 
-static void copy_selection(pane *p)
+static void copy_selection(pane *p, enum aer_sel which)
 {
     sel_pt a, b;
     if (!sel_norm(p, &a, &b)) return;
@@ -495,7 +495,7 @@ static void copy_selection(pane *p)
         if (line != b.line && !wrapped) { n = keep; out[n++] = '\n'; }
         else if (line == b.line) n = keep > start || n == start ? keep : n;
     }
-    aer_win_set_clipboard(p->g->win, out, n);
+    aer_win_set_selection(p->g->win, which, out, n);
     free(out);
 }
 
@@ -1238,7 +1238,7 @@ static void after_output(pane *p)
     aer_term_take_bell(t); /* visual bell: later */
     size_t clen;
     uint8_t *clip = aer_term_take_clipboard(t, &clen);
-    if (clip && aer_cfg_e(&g->cfg, AER_SET_CLIPBOARD_WRITE) == 0) aer_win_set_clipboard(g->win, (const char *)clip, clen);
+    if (clip && aer_cfg_e(&g->cfg, AER_SET_CLIPBOARD_WRITE) == 0) aer_win_set_selection(g->win, AER_SEL_CLIPBOARD, (const char *)clip, clen);
     free(clip);
 }
 
@@ -1735,8 +1735,8 @@ static void on_key(void *ud, const aer_key_event *ev)
     if (menu_key(g, ks)) return;
     if (g->set_active) { settings_key(g, ks, text, len, mods); return; }
     switch (aer_keymap_lookup(&g->keymap, ks, mods)) {
-    case AER_SET_KEY_COPY: copy_selection(p); return;
-    case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win); return;
+    case AER_SET_KEY_COPY: copy_selection(p, AER_SEL_CLIPBOARD); return;
+    case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); return;
     case AER_SET_KEY_SEARCH: search_toggle(g, p); return;
     case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
     case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
@@ -2072,7 +2072,7 @@ static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsi
     case AER_SET_KEY_FOCUS_MODE: focus_mode_toggle(g); return;
     case AER_SET_KEY_SETTINGS: switch_tab(g, g->cur); return;
     case AER_SET_KEY_CLOSE: settings_close(g); return;
-    case AER_SET_KEY_PASTE: aer_win_request_paste(g->win); return;
+    case AER_SET_KEY_PASTE: aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); return;
     case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
     case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
     case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return;
@@ -2182,8 +2182,8 @@ static void menu_run(gui *g, int i)
         while (g->cur > 0) close_tab(g, 0);
         break;
     case MA_CLOSE_TAB: close_tab(g, g->cur); break;
-    case MA_COPY: if (p) copy_selection(p); break;
-    case MA_PASTE: aer_win_request_paste(g->win); break;
+    case MA_COPY: if (p) copy_selection(p, AER_SEL_CLIPBOARD); break;
+    case MA_PASTE: aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); break;
     case MA_SPLIT_RIGHT: if (p) split(g, p, AER_SPLIT_H); break;
     case MA_SPLIT_DOWN: if (p) split(g, p, AER_SPLIT_V); break;
     case MA_SPLIT_AUTO: if (p) split(g, p, -1); break;
@@ -2400,12 +2400,16 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
         g->click_count = t - g->click_time < 400 ? g->click_count + 1 : 1;
         g->click_time = t;
         sel_pt c = cell_at(p, x, y);
-        if (g->click_count == 2) { select_word(p, c.x, c.line); p->selecting = false; }
-        else if (g->click_count >= 3) {
+        if (g->click_count == 2) {
+            select_word(p, c.x, c.line);
+            p->selecting = false;
+            if (p->has_sel) copy_selection(p, AER_SEL_PRIMARY);
+        } else if (g->click_count >= 3) {
             p->sel_a = (sel_pt){ 0, c.line };
             p->sel_b = (sel_pt){ p->cols, c.line };
             p->has_sel = true;
             p->selecting = false;
+            copy_selection(p, AER_SEL_PRIMARY);
         } else {
             p->sel_a = p->sel_b = c;
             p->has_sel = false;
@@ -2413,9 +2417,10 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
         }
         mark_pane(p);
     } else if (ev == AER_PTR_RELEASE && button == AER_BTN_LEFT) {
+        if (p->selecting && p->has_sel) copy_selection(p, AER_SEL_PRIMARY); /* select to copy */
         p->selecting = false;
     } else if (ev == AER_PTR_PRESS && button == AER_BTN_MIDDLE) {
-        aer_win_request_paste(g->win);
+        aer_win_request_paste(g->win, AER_SEL_PRIMARY);
     }
     if (ev == AER_PTR_RELEASE && !p->selecting && !p->mouse_held) g->ptr_pane = NULL;
 }
