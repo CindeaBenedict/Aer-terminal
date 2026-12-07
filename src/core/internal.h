@@ -88,7 +88,7 @@ typedef struct aer_saved {
 } aer_saved;
 
 enum { PS_GROUND, PS_ESC, PS_ESC_INTER, PS_CSI_ENTRY, PS_CSI_PARAM, PS_CSI_INTER, PS_CSI_IGNORE,
-       PS_OSC, PS_STR_IGNORE };
+       PS_OSC, PS_STR_IGNORE, PS_DCS };
 
 typedef struct aer_parser {
     uint8_t state;
@@ -169,6 +169,7 @@ void aer_do_execute(aer_term *t, uint8_t c);
 void aer_do_esc(aer_term *t, uint8_t inter0, uint8_t ninter, uint8_t final);
 void aer_do_csi(aer_term *t, uint8_t final);
 void aer_do_osc(aer_term *t);
+void aer_do_dcs(aer_term *t); /* DCS payload (after ESC P, before ST) is in p->osc[0..osc_len) */
 void aer_osc_end(aer_parser *p);
 void aer_reset_state(aer_term *t); /* RIS */
 void aer_note_unsupported(aer_term *t, char kind, uint8_t priv, uint8_t inter, uint8_t final, uint16_t p0);

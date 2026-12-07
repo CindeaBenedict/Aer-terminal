@@ -749,7 +749,7 @@ static void test_responses(void)
     while ((n = resp(t, b, sizeof b)) > 0) total += n;
     CHECK(total <= AER_RESP_MAX && total % 4 == 0 && total > 0);
     /* untrusted output cannot cause title/clipboard query echo */
-    feed(t, "\x1b[21t\x1b[20t\x1b]52;c;?\x07\x1bP$qm\x1b\\");
+    feed(t, "\x1b[21t\x1b[20t\x1b]52;c;?\x07");
     CHECK(resp(t, b, sizeof b) == 0);
     aer_term_free(t);
 }
@@ -1440,8 +1440,41 @@ static void test_colors(void)
     aer_term_free(t);
 }
 
+static void test_dcs(void)
+{
+    aer_term *t = mk(20, 10);
+    char r[512];
+#define RQ(in, want) do { feed(t, in); CHECK(resp(t, r, sizeof r) == strlen(want) && strcmp(r, want) == 0); } while (0)
+    RQ("\x1bP$qm\x1b\\", "\x1bP1$r0m\x1b\\");
+    RQ("\x1b[1;3;4;7;31;48;5;200m\x1bP$qm\x1b\\", "\x1bP1$r0;1;3;4;7;31;48:5:200m\x1b\\");
+    RQ("\x1b[0;2;95;48;2;1;2;3m\x1bP$qm\x1b\\", "\x1bP1$r0;2;95;48:2::1:2:3m\x1b\\");
+    RQ("\x1b[3;7r\x1bP$qr\x1b\\", "\x1bP1$r3;7r\x1b\\");
+    RQ("\x1b[4 q\x1bP$q q\x1b\\", "\x1bP1$r4 q\x1b\\");
+    RQ("\x1b[5 q\x1bP$q q\x1b\\", "\x1bP1$r5 q\x1b\\");
+    RQ("\x1bP$q\"p\x1b\\", "\x1bP1$r62;1\"p\x1b\\");
+    RQ("\x1bP$qEVIL\x1b\\", "\x1bP0$r\x1b\\");                       /* not echoed */
+    /* XTGETTCAP: hex names; known values constant; unknown not echoed */
+    RQ("\x1bP+q436f\x1b\\", "\x1bP1+r436F=323536\x1b\\");           /* Co=256 */
+    RQ("\x1bP+q5463;45564c\x1b\\", "\x1bP1+r5463\x1b\\\x1bP0+r\x1b\\"); /* Tc boolean; EVL unknown */
+    RQ("\x1bP+q5\x1b\\", "\x1bP0+r\x1b\\");                          /* odd hex */
+    RQ("\x1bP+qzz\x1b\\", "\x1bP0+r\x1b\\");
+    /* termination: only ST; CAN aborts; C0 inside is dropped; overlong is ignored */
+    RQ("\x1bP$q\x07m\x1b\\", "\x1bP1$r0;2;95;48:2::1:2:3m\x1b\\");               /* BEL inside is dropped */
+    feed(t, "\x1bP$qm\x18");
+    CHECK(resp(t, r, sizeof r) == 0);
+    feed(t, "\x1bP+q");
+    for (int i = 0; i < 3000; i++) feed(t, "436f");
+    feed(t, "\x1b\\");
+    CHECK(resp(t, r, sizeof r) == 0);
+    feed(t, "\x1bPq#0;2;0;0;0~~\x1b\\x");                             /* sixel: consumed, nothing printed but x */
+    CHECK(resp(t, r, sizeof r) == 0);
+#undef RQ
+    aer_term_free(t);
+}
+
 int main(void)
 {
+    test_dcs();
     test_colors();
     test_kitty_keyboard();
     test_dec_graphics();

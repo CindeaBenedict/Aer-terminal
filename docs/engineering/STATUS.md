@@ -38,6 +38,26 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
     terminal. No parser hot-path change (only the OSC terminator is stored).
   - **Not verified:** real key release from a compositor (the replay sends presses only). Needs
     the owner to run `kitten show-key -m kitty` or nvim/Claude Code inside aer.
+  - **P1d DCS (done, lead):**
+    - DCS strings are collected (4 KiB, ST only, CAN/SUB abort; C0 dropped) and dispatched.
+    - DECRQSS answers SGR, DECSTBM, DECSCUSR and DECSCL. XTGETTCAP answers Co/colors/RGB/Tc/Ms/
+      Se/Ss/Sync/BE/BD with constant values.
+    - Unknown requests get `DCS 0 $ r ST` or `DCS 0 + r ST`. **The requested name is never echoed**
+      (xterm does echo it), so no stream bytes reach the child's input. Other DCS (Sixel…) stays
+      silently consumed.
+    - Evidence: test_dcs (exact replies, CAN abort, overlong, no echo); hostile allowlist extended
+      by the two constant DCS replies; gate 6 builds 13/13, 0 warnings; fuzz_term 91 s / 423,124 runs clean.
+  - **P1e task card: minimal D-Bus client (nt-linux, worktree, base = the DCS commit):**
+    - Goal: desktop notifications (org.freedesktop.Notifications.Notify) and the system
+      dark/light setting (org.freedesktop.portal.Settings `org.freedesktop.appearance
+      color-scheme`, Read plus SettingChanged), without libdbus.
+    - Files: new `src/dbus/{dbus.c,dbus.h,CMakeLists.txt}` and `tests/dbus/test_dbus.c`. The root
+      CMake line is a proposal for the lead.
+    - Constraints: lazy connection (never on the startup path); non-blocking and driven by the
+      event loop; SASL EXTERNAL; bounded messages; every incoming field validated; no daemon.
+    - Acceptance: marshalling round-trip and malformed-input tests, a fuzz target, a live
+      read-only bus test that skips without a bus, and gcc/clang debug/ASan builds.
+    - Stop: anything needing gui.c or a public header outside `src/dbus`.
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.
 - **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`

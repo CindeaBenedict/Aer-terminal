@@ -586,11 +586,16 @@ static void h_test_scrollback_budgets(void)
 
 /* ---- responses ---- */
 
-/* Accepts only complete replies from the permission surface: DSR 5, CPR, DA1, DA2, DECRQM. */
+/* Accepts only complete replies from the permission surface: DSR 5, CPR, DA1, DA2, DECRQM, and
+ * the constant "not recognised" DECRQSS/XTGETTCAP replies. */
 static bool h_reply_ok(const uint8_t *b, size_t n)
 {
     size_t i = 0;
     while (i < n) {
+        if (n - i >= 7 && (memcmp(b + i, "\x1bP0$r\x1b\\", 7) == 0 || memcmp(b + i, "\x1bP0+r\x1b\\", 7) == 0)) {
+            i += 7;
+            continue;
+        }
         if (n - i < 4 || b[i] != 0x1b || b[i + 1] != '[') return false;
         i += 2;
         if (b[i] == '0' && b[i + 1] == 'n') { i += 2; continue; }
@@ -672,7 +677,7 @@ static void h_test_responses(void)
     static const char *const silent[] = {
         "\x1b[?6n", "\x1b[?15n", "\x1b[=c", "\x1b[1c", "\x1b[>1c", "\x1b[18t", "\x1b[14t", "\x1b[16t",
         "\x1b[19t", "\x1b[21t", "\x1b[?1;1;0S", "\x1b[>1q", "\x1b[?1;2S",
-        "\x1bP$qm\x1b\\", "\x1bP$q\"p\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP+q\x1b\\", "\x1b]52;c;?\x07", ("\x1b" "Z"), "\x05", "\x1b[0x", "\x1b[1x",
+        "\x1bP+q\x1b\\", "\x1b]52;c;?\x07", ("\x1b" "Z"), "\x05", "\x1b[0x", "\x1b[1x",
         "\x1b[?2026$q", "\x1b[?$q", "\x1b[8;24;80t", "\x1b[?25;1$y",
     };
     for (size_t i = 0; i < sizeof silent / sizeof *silent; i++) {

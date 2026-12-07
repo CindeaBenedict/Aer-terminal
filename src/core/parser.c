@@ -169,7 +169,11 @@ void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
                     p->osc_len = 0;
                     p->osc_overflow = false;
                     p->state = PS_OSC;
-                } else if (p->state == PS_ESC && (c == 'P' || c == 'X' || c == '^' || c == '_')) {
+                } else if (p->state == PS_ESC && c == 'P') {
+                    p->osc_len = 0; /* DCS shares the OSC buffer: the two never overlap */
+                    p->osc_overflow = false;
+                    p->state = PS_DCS;
+                } else if (p->state == PS_ESC && (c == 'X' || c == '^' || c == '_')) {
                     p->state = PS_STR_IGNORE;
                 } else {
                     if (p->ninter <= 2) aer_do_esc(t, p->inter[0], p->ninter, c);
@@ -288,6 +292,19 @@ void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
                 }
                 i++;
             }
+            break;
+
+        case PS_DCS: /* ends only at ST; CAN/SUB abort; other C0 and DEL are dropped */
+            if (c == 0x1b) {
+                if (!p->osc_overflow) aer_do_dcs(t);
+                esc_enter(p);
+            } else if (c == 0x18 || c == 0x1a) {
+                p->state = PS_GROUND;
+            } else if (c >= 0x20 && c != 0x7f) {
+                if (p->osc_len < AER_OSC_MAX) p->osc[p->osc_len++] = c;
+                else p->osc_overflow = true;
+            }
+            i++;
             break;
 
         case PS_STR_IGNORE:

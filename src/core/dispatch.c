@@ -951,3 +951,110 @@ void aer_do_osc(aer_term *t)
         t->title_changed = true;
     }
 }
+
+/* ---- DCS: DECRQSS ($q) and XTGETTCAP (+q) ---- */
+
+/* SGR state of the pen as a parameter string ("0;1;38:2::r:g:bm" style, always starting 0). */
+static size_t pen_sgr(const aer_term *t, char *b, size_t cap)
+{
+    static const struct { uint16_t bit; uint8_t code; } at[] = {
+        { AER_ATTR_BOLD, 1 }, { AER_ATTR_DIM, 2 }, { AER_ATTR_ITALIC, 3 }, { AER_ATTR_UNDERLINE, 4 },
+        { AER_ATTR_BLINK, 5 }, { AER_ATTR_INVERSE, 7 }, { AER_ATTR_HIDDEN, 8 }, { AER_ATTR_STRIKE, 9 },
+    };
+    size_t n = 0;
+    int k = snprintf(b, cap, "0");
+    if (k < 0 || (size_t)k >= cap) return 0;
+    n = (size_t)k;
+    for (size_t i = 0; i < sizeof at / sizeof *at; i++) {
+        if (!(t->pen_attrs & at[i].bit)) continue;
+        k = snprintf(b + n, cap - n, ";%u", at[i].code);
+        if (k < 0 || (size_t)k >= cap - n) return 0;
+        n += (size_t)k;
+    }
+    for (int bg = 0; bg < 2; bg++) {
+        uint32_t c = bg ? t->pen_bg : t->pen_fg, v = c & 0xffffffu;
+        unsigned base = bg ? 40u : 30u;
+        if (AER_COLOR_KIND(c) == AER_COLOR_KIND_PALETTE && v < 8) k = snprintf(b + n, cap - n, ";%u", base + v);
+        else if (AER_COLOR_KIND(c) == AER_COLOR_KIND_PALETTE && v < 16) k = snprintf(b + n, cap - n, ";%u", base + 60u + v - 8u);
+        else if (AER_COLOR_KIND(c) == AER_COLOR_KIND_PALETTE) k = snprintf(b + n, cap - n, ";%u:5:%u", base + 8u, v);
+        else if (AER_COLOR_KIND(c) == AER_COLOR_KIND_RGB)
+            k = snprintf(b + n, cap - n, ";%u:2::%u:%u:%u", base + 8u, v >> 16, v >> 8 & 0xffu, v & 0xffu);
+        else continue;
+        if (k < 0 || (size_t)k >= cap - n) return 0;
+        n += (size_t)k;
+    }
+    return n;
+}
+
+static void decrqss(aer_term *t, const uint8_t *s, size_t n)
+{
+    char v[160], out[200];
+    int k = -1;
+    if (n == 1 && s[0] == 'm') {
+        size_t l = pen_sgr(t, v, sizeof v);
+        if (l) k = snprintf(out, sizeof out, "\x1bP1$r%sm\x1b\\", v);
+    } else if (n == 1 && s[0] == 'r') {
+        k = snprintf(out, sizeof out, "\x1bP1$r%u;%ur\x1b\\", t->top + 1u, t->bot + 1u);
+    } else if (n == 2 && s[0] == ' ' && s[1] == 'q') {
+        unsigned st = t->cursor_style * 2u + 1u + (t->cursor_blink ? 0u : 1u); /* block 1/2, underline 3/4, bar 5/6 */
+        k = snprintf(out, sizeof out, "\x1bP1$r%u q\x1b\\", st);
+    } else if (n == 2 && s[0] == '"' && s[1] == 'p') {
+        k = snprintf(out, sizeof out, "\x1bP1$r62;1\"p\x1b\\"); /* VT220 level, 7-bit controls */
+    }
+    if (k > 0 && (size_t)k < sizeof out) aer_resp_push(t, out, (size_t)k);
+    else aer_resp_push(t, "\x1bP0$r\x1b\\", 7); /* not recognised (the request is not echoed) */
+}
+
+/* XTGETTCAP: capability names arrive hex-encoded, ';'-separated. Known names are answered with
+ * constant values; an unknown name gets "DCS 0 + r ST" without echoing it (no stream bytes are
+ * ever reflected into the child's input). */
+static void xtgettcap(aer_term *t, const uint8_t *s, size_t n)
+{
+    static const struct { const char *name, *val; } caps[] = { /* val NULL: boolean */
+        { "Co", "256" }, { "colors", "256" }, { "RGB", "8/8/8" },
+        { "Tc", NULL }, { "Ms", "\x1b]52;%p1%s;%p2%s\a" }, { "Se", "\x1b[2 q" }, { "Ss", "\x1b[%p1%d q" },
+        { "Sync", "\x1b[?2026%?%p1%{1}%-%tl%eh%;" }, { "BE", "\x1b[?2004h" }, { "BD", "\x1b[?2004l" },
+    };
+    size_t i = 0;
+    while (i < n) {
+        size_t a = i;
+        while (i < n && s[i] != ';') i++;
+        size_t hl = i - a;
+        if (i < n) i++;
+        char name[33];
+        size_t nl = 0;
+        bool ok = hl > 0 && hl % 2 == 0 && hl / 2 < sizeof name;
+        for (size_t j = 0; ok && j < hl; j += 2) {
+            int h = hex_val(s[a + j]), l = hex_val(s[a + j + 1]);
+            ok = h >= 0 && l >= 0;
+            if (ok) name[nl++] = (char)(h << 4 | l);
+        }
+        name[nl] = 0;
+        size_t c = sizeof caps / sizeof *caps;
+        if (ok)
+            for (c = 0; c < sizeof caps / sizeof *caps; c++)
+                if (strcmp(caps[c].name, name) == 0) break;
+        if (c == sizeof caps / sizeof *caps) { aer_resp_push(t, "\x1bP0+r\x1b\\", 7); continue; }
+        char out[160];
+        size_t o = 0;
+        int k = snprintf(out, sizeof out, "\x1bP1+r");
+        o = (size_t)k;
+        for (const char *q = caps[c].name; *q && o + 2 < sizeof out; q++) o += (size_t)snprintf(out + o, sizeof out - o, "%02X", (unsigned char)*q);
+        if (caps[c].val) {
+            out[o++] = '=';
+            for (const char *q = caps[c].val; *q && o + 2 < sizeof out; q++)
+                o += (size_t)snprintf(out + o, sizeof out - o, "%02X", (unsigned char)*q);
+        }
+        if (o + 2 < sizeof out) { out[o++] = 0x1b; out[o++] = '\\'; aer_resp_push(t, out, o); }
+    }
+}
+
+void aer_do_dcs(aer_term *t)
+{
+    const uint8_t *s = t->p.osc;
+    size_t n = t->p.osc_len;
+    if (n >= 2 && s[0] == '$' && s[1] == 'q') decrqss(t, s + 2, n - 2);
+    else if (n >= 2 && s[0] == '+' && s[1] == 'q') xtgettcap(t, s + 2, n - 2);
+    /* Other DCS strings (Sixel, tmux passthrough, reply-shaped strings) are consumed silently, as
+     * before DCS dispatch existed. */
+}
