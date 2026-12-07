@@ -8,3 +8,4 @@ crash-*
 leak-*
 timeout-*
 .claude/worktrees/
+__pycache__/

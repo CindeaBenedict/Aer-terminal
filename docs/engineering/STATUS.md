@@ -1,5 +1,13 @@
 # Engineering status
-- Current goal: owner goal 2026-12-06 #2 "fastest and lightest fully capable native Linux terminal" (performance/verification loop; stretch targets are not stopping conditions). Previous goal "aer" phases A1–A4 landed; A5+ UI work continues later. Measurement rules changed 2026-12-06: see docs/performance/EXPERIMENTS.md (pin core benchmarks to cpu 2; startup on P-cores 0-5; launch_ns/stamp_ns harness).
+## Goal 2026-12-07 (owner /goal): production-ready aer for Linux and macOS, terminal only
+Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
+`docs/engineering/AUDIT-2026-12-07.md` (feature matrix, blockers, work order P1–P5).
+- **Current phase P1 (core protocols, no new dependencies).**
+- **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`
+  headers (runtime libs present); KDE/Hyprland/Sway sessions; perf_event_paranoid; Frama-C;
+  WezTerm; publishing.
+
+- Previous goal: owner goal 2026-12-06 #2 "fastest and lightest fully capable native Linux terminal" (performance/verification loop; stretch targets are not stopping conditions). Previous goal "aer" phases A1–A4 landed; A5+ UI work continues later. Measurement rules changed 2026-12-06: see docs/performance/EXPERIMENTS.md (pin core benchmarks to cpu 2; startup on P-cores 0-5; launch_ns/stamp_ns harness).
 - Architecture approval: given via owner goal 2026-12-05 (ADRs 0001–0005; local commits authorized)
 - Base commits: 75faf58 (M0), 9d6d9be (interface), HEAD on `main` (see `git log`)
 - Active agents/worktrees: none. Merged worktrees that can be removed with owner approval: agent-adf9ba02d5f0860fd (M1.1), agent-a00e1057b861c9a94 (QA), agent-a8ad4c085ea6a1e8e (reflow).
@@ -16,6 +24,33 @@ R6 packaging, R7 public docs, R8 readiness report and proposed tag. Publishing n
   4.13.3, htop, fish. zt rebuilt at 85f5b52 with Zig 0.17.0 (checksum verified).
   WezTerm is not in the archive; TildaZ still needs owner approval (installs GNOME extensions on
   first run); "cotty" still unresolved.
+- **R4 CBMC proofs (lead, IN PROGRESS 2026-12-06, uncommitted):** CBMC 6.6.0 (scratch root), `proofs/cbmc/run.sh`, logs in `build/proofs/`.
+  - PASS: `wcwidth` (all uint32 inputs), `sb_setup` (any budget), `parser_csi` (inductive step, ≤3 bytes, unwind 4;
+    run without `--conversion-check`: its only 2 findings are the defined `(unsigned)(c - '0') <= 9u` wrap, log kept as
+    `parser_csi_with_conversion_check.log`).
+  - `sb_push`: needs a case split, 1 ≤ nmax ≤ 4 and 1 ≤ ccap ≤ 8, each case run with constant sizes (`-DSB_NMAX -DSB_CMAX`).
+    It also needs the WLOG translation assumption: the oldest start is < ccap; the argument is in the harness.
+    Symbolic sizes went OOM at 28 GB. An earlier "content copied" failure was a CBMC defect, not aer: the native
+    replay of the counterexample is correct, and `proofs/cbmc/cbmc_memcpy_repro.c` is a 15-line repro.
+    The 4×7 case was still running at handoff; run.sh does not loop over the cases yet.
+  - `resp` (unwind 258) was still running at handoff (>30 min, ~5 GB); it may need a smaller formulation.
+    `mark_intern` has not been run yet.
+  - Still to do: finish the runs, add the case loop to run.sh, write `docs/verification/CBMC.md` (scope, bounds,
+    assumptions, tool defect), update RESOURCE_MODEL.md, and commit.
+- **Promo video (owner request, IN PROGRESS):** `tools/promo/` has `mp4enc.py` (system libx264 through ctypes plus its own MP4 muxer;
+  tested, High profile), `capture.py` (records aer's own frames via `AER_SCREENSHOT` + `AER_DEBUG_KEYS`) and
+  `headless.sh` (private headless gnome-shell with isolated XDG dirs, so no user extensions or dconf; the isolation is new
+  and untested). Demo env: scratch `demo/` (clean HOME, prompt, colors/unicode/monitor/life, 17 MB big.txt).
+  `apt-get download ffmpeg` was denied, so no ffmpeg is used.
+  - **Done 2026-12-06 (uncommitted, outputs in ignored `build/promo/`):** `aer-trailer.mp4` (69 s, 1920×1080, 30 fps,
+    H.264 High, faststart, 2070 frames, 59 MB), 11 composed + 6 raw screenshots, scene/compose sources in `build/promo/src/`.
+    Fresh competitor run at 64c6bad (`build/promo/bench/`, run.sh = commands): cmd start median aer 3.2 ms, foot 24.5,
+    zt 33.3, xterm 59.1, st 63.7, Alacritty 186, Ghostty 362, kitty 551 (10 rounds, each terminal's defaults); idle PSS
+    excluding window buffers aer 4.0 MB, zt 5.4, xterm 7.2, st 7.4, foot 10.8, Alacritty 81.9, kitty 98.2, Ghostty 122.0;
+    drain geomean (5 workloads, 5 runs, matched 100×30 monospace 11 pt) aer 201 ms, zt 233, Alacritty 332, kitty 422,
+    Ghostty 480, st 509, foot 700, xterm 12 048. **zt still beats aer on ascii (258 vs 273) and unicode (241 vs 293).**
+    foot scroll 19.5 s is an outlier worth rechecking. Playback not checked in a player (no H.264 decoder on this
+    machine; container structure verified). Not published.
 - **R6 packaging `dea465c`:**
   - `tools/release/package.sh` builds `build/dist/`: a portable tarball with manifest-based
     `install.sh`/`uninstall.sh` (per user `~/.local` by default), an `.deb` and `SHA256SUMS`.
