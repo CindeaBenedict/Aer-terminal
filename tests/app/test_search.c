@@ -13,6 +13,7 @@ static int failures;
 enum { COLS = 10, MAXL = 64 };
 static aer_cell rows[MAXL][COLS];
 static uint16_t lens[MAXL];
+static uint32_t rflags[MAXL];
 static long nrows;
 
 static const aer_cell *row_fn(void *ctx, long line, uint16_t *len)
@@ -23,12 +24,19 @@ static const aer_cell *row_fn(void *ctx, long line, uint16_t *len)
     return rows[line];
 }
 
-/* Append UTF-8 text as terminal output would: wrap at COLS (WRAPPED on the last cell; a wide
+static uint32_t flags_fn(void *ctx, long line)
+{
+    (void)ctx;
+    return line >= 0 && line < nrows ? rflags[line] : 0;
+}
+
+/* Append UTF-8 text as terminal output would: wrap at COLS (AER_LINE_WRAPPED on the row; a wide
  * char that does not fit leaves a blank padding cell), '\n' ends a line, '#' is U+4E00. */
 static void put(const char *s)
 {
     memset(rows, 0, sizeof rows);
     memset(lens, 0, sizeof lens);
+    memset(rflags, 0, sizeof rflags);
     nrows = 1;
     int x = 0, fold;
     static uint32_t cps[4096];
@@ -37,7 +45,7 @@ static void put(const char *s)
         uint32_t c = cps[i] == '#' ? 0x4e00 : cps[i];
         if (c == '\n') { nrows++; x = 0; continue; }
         int w = aer_wcwidth(c) == 2 ? 2 : 1;
-        if (x + w > COLS) { aer_cell_set_flags(&rows[nrows - 1][COLS - 1], AER_CELL_WRAPPED); lens[nrows - 1] = COLS; nrows++; x = 0; }
+        if (x + w > COLS) { rflags[nrows - 1] = AER_LINE_WRAPPED; lens[nrows - 1] = COLS; nrows++; x = 0; }
         aer_cell *cl = &rows[nrows - 1][x];
         *cl = aer_cell_make(c, w == 2 ? AER_CELL_WIDE : 0, 0, 0, 0);
         if (w == 2) rows[nrows - 1][x + 1] = aer_cell_make(0, AER_CELL_WIDE_SPACER, 0, 0, 0);
@@ -46,7 +54,7 @@ static void put(const char *s)
     }
 }
 
-static aer_search_src src(void) { return (aer_search_src){ row_fn, NULL, 0, nrows - 1, COLS }; }
+static aer_search_src src(void) { return (aer_search_src){ row_fn, NULL, 0, nrows - 1, COLS, flags_fn }; }
 
 static int find(const char *q, long line, int x, int dir, aer_match *m)
 {
@@ -112,7 +120,7 @@ int main(void)
     CHECK(count("zz", 99, 0, NULL) == 598);
     /* empty source */
     nrows = 0;
-    aer_search_src s0 = { row_fn, NULL, 0, -1, COLS };
+    aer_search_src s0 = { row_fn, NULL, 0, -1, COLS, flags_fn };
     uint32_t q1 = 'a';
     CHECK(aer_search_find(&s0, &q1, 1, 1, 0, 0, -1, &m) == 0 && aer_search_count(&s0, &q1, 1, 1, 0, 0, NULL) == 0);
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }

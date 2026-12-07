@@ -146,10 +146,6 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       and an OSC 8 table. The cell stays 12 B and `sbline` 16 B.
     - Owner decisions remain open in §8. The lead accepted steps 1–2 with the interim choices
       proposed there. E19b rebases after step 1.
-  - **In flight:**
-    - nt-terminal, P1c steps 1–2 (row metadata, WRAPPED out of the cell, OSC 133), in a worktree
-      from 9dd3854. It owns the core, `term.h` (as specified), `search.c`, render, tests and
-      proofs, but not `gui.c`.
   - **P4a copy mode (lead, done):**
     - `keybindings.copy-mode` defaults to ctrl+shift+space.
     - Keys:
@@ -198,6 +194,34 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
     - Stripped gcc release: 380,184 B.
     - Known limit: matches use absolute line numbers. When the history ring is full, new output
       while quick select is open can shift the labels by a line.
+  - **P1c steps 1–2, row metadata + OSC 133 (nt-terminal wrote it in worktree
+    `agent-a034f40c7fe9ebec8` from 9dd3854; the agent's session ended uncommitted. The lead
+    reviewed it, applied the patch cleanly and integrated it):**
+    - WRAPPED moved out of the cell into a per-row metadata word (cell bit 23 is now
+      `AER_CELL_EXT`, reserved). History lines carry the word; `aer_sbline` stays 16 B
+      (static assert).
+    - OSC 133 A/B/C/D marks (D's status is clamped to 255); they are never answered.
+      `aer_term_row_flags` and `aer_term_history_flags`. Marks follow reflow (OR merge; the last
+      D wins). ED 2, RIS and scroll recycling clear them.
+    - **Lead change (perf):** the agent permuted `meta` together with the row pointers, which
+      regressed throughput by 1–2 %. `meta` is now indexed by physical row: `aer_row_meta` uses a
+      multiply and shift instead of a divide (`rmul`; proof in internal.h, plus the exhaustive
+      `test_row_index` over every cols × y ≤ 4096). Scroll does one lookup per row.
+    - Lead integration: `gui.c` reads wrap through `abs_flags`, and search through the new
+      `aer_search_src.flags`. Tests use the accessor; snapshot and invariant code that indexed by
+      screen row was fixed.
+    - **Pre-existing bug fixed:** in search, Return or Shift+Return past the oldest or newest match
+      dropped the match and showed "No matches". It now wraps around (screenshot: `1 of 1` kept).
+    - Evidence:
+      - gate 6 builds 15/15, 0 warnings;
+      - fuzz_term 92 s / 538,415 runs (agent version) and 92 s / 907,338 runs (final), both clean,
+        seeded with OSC 133, region-scroll and alt-screen inputs;
+      - ASan GUI: OSC 133 marks around a 2000-number soft-wrapped line, search across the wraps,
+        two font steps (reflow); screenshots, no sanitizer reports.
+      - Core A/B: `docs/benchmarks/p1c/README.md`. Final: ascii 0.982 (noisy CI); the other five
+        workloads show no meaningful change. Accepted as the cost of the feature.
+      - Stripped gcc release 384,280 B.
+    - The worktree `agent-a034f40c7fe9ebec8` is integrated and can be removed with owner approval.
   - **SEC-P1P2 security review (nt-security, read-only, a5f09db..4143ca5):** no memory-safety
     defects; 2 medium, 3 low, 6 info. Lead fixes:
     - **M1 notification flood:** a per-pane token bucket (burst 3, then 1 per 5 s). Live: 20
@@ -225,7 +249,7 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       - I6: fuzz the D-Bus state machine over a socketpair (nt-qa).
     - Evidence: gate 6 builds 15/15, 0 warnings (after a clang enum-float fix); fuzz_dbus 91 s /
       4.87 M runs clean.
-  - **Next:** integrate P1c-1/2 (worktree agent-a034f40c7fe9ebec8 has uncommitted agent work, unreviewed; its agent session ended); GUI prompt navigation and copy-last-output; shell integration
+  - **Next:** GUI prompt navigation and copy-last-output; shell integration
     scripts; then P1c-3 underlines and P1c-4 OSC 8 (threat review first); P3 graphics.
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.

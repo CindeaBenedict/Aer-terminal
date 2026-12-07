@@ -179,3 +179,23 @@ const aer_cell *aer_term_history_row(const aer_term *t, size_t idx, uint16_t *le
 }
 
 const aer_unsupported *aer_term_unsupported(const aer_term *t) { return &t->unsup; }
+
+/* Public row flags: the wrap bit and the OSC 133 marks; *status is the D exit status (0 if none). */
+static uint32_t public_flags(uint32_t meta, uint8_t *status)
+{
+    uint32_t f = meta & AER_ROW_PUBLIC;
+    if (status) *status = (f & AER_LINE_STATUS) ? (uint8_t)((meta & AER_ROW_STATUS_MASK) >> AER_ROW_STATUS_SHIFT) : 0;
+    return f;
+}
+
+uint32_t aer_term_row_flags(const aer_term *t, uint16_t y, uint8_t *status)
+{
+    if (y >= t->rows) return public_flags(0, status);
+    return public_flags(*aer_row_meta(&t->grid[t->cur], y), status);
+}
+
+uint32_t aer_term_history_flags(const aer_term *t, size_t idx, uint8_t *status)
+{
+    if (idx >= t->sb.count) return public_flags(0, status);
+    return public_flags(aer_sb_meta(&t->sb, idx), status);
+}

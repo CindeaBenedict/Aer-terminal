@@ -1,0 +1,45 @@
+date: 2026-12-07T12:19:09Z
+kernel: Linux 7.0.0-44-generic x86_64
+os: Ubuntu 26.04.1 LTS
+cpu: Intel(R) Core(TM) Ultra 9 285H (16 cpus)
+governor: powersave
+mem: 30Gi
+perf_event_paranoid: 4
+gpu: 0000:00:02.0 VGA compatible controller: Intel Corporation Arrow Lake-P [Arc Pro 130T/140T] (rev 03)
+gpu: 0000:01:00.0 VGA compatible controller: NVIDIA Corporation GB203M / GN22-X9 [GeForce RTX 5080 Max-Q / Mobile] (rev a1)
+session: wayland wayland=wayland-0 x11=:0 desktop=GNOME
+tool gcc              gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+tool clang            Ubuntu clang version 21.1.8 (6ubuntu1)
+tool cmake            cmake version 4.2.3
+tool ninja            1.13.2
+tool gdb              GNU gdb (Ubuntu 17.1-2ubuntu1) 17.1
+tool valgrind         valgrind-3.26.0
+tool perf             perf version 7.0.14
+tool heaptrack        heaptrack 1.5.0
+tool hyperfine        hyperfine 1.19.0
+tool clang-tidy       Ubuntu LLVM version 21.1.8
+tool cppcheck         Cppcheck 2.19.0
+tool wayland-scanner  wayland-scanner 1.24.0
+tool afl-fuzz         MISSING
+pkg  wayland-client   1.24.0
+pkg  wayland-cursor   1.24.0
+pkg  wayland-protocols 1.47
+pkg  xkbcommon        1.13.1
+pkg  freetype2        26.5.20
+pkg  fontconfig       2.17.1
+pkg  harfbuzz         MISSING (dev files)
+pkg  pixman-1         MISSING (dev files)
+pkg  utf8proc         MISSING (dev files)
+pkg  xcb              MISSING (dev files)
+term foot             MISSING
+term st               MISSING
+term alacritty        MISSING
+term kitty            present
+term ghostty          MISSING
+term wezterm          MISSING
+term gnome-terminal   present
+term ptyxis           present
+term xterm            MISSING
+term vttest           MISSING
+term tmux             present
+font monospace: JetBrainsMonoNerdFont-Regular.ttf: "JetBrainsMono Nerd Font" "Regular"

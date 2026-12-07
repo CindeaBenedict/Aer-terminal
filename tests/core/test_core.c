@@ -113,11 +113,11 @@ static void test_wcwidth_exhaustive(void)
 }
 
 /* Differential test: aer_row_trim against the plain per-cell loop on random rows whose tails mix
- * zero cells, blank spaces, wrapped flags and coloured blanks. */
+ * zero cells, blank spaces, EXT-flagged cells and coloured blanks. */
 static bool ref_blank(const aer_cell *c)
 {
     return (aer_cell_cp(c) == 0 || aer_cell_cp(c) == ' ') && aer_cell_fg(c) == 0 && aer_cell_bg(c) == 0 && aer_cell_attrs(c) == 0 &&
-           !(aer_cell_flags(c) & AER_CELL_WRAPPED);
+           !(aer_cell_flags(c) & AER_CELL_EXT);
 }
 
 static void test_row_trim(void)
@@ -134,7 +134,7 @@ static void test_row_trim(void)
             if (r == 0) row[i] = aer_cell_make('a', 0, 0, 0, 0);
             else if (r == 1) row[i] = aer_cell_make(' ', 0, 0, 0, 0);
             else if (r == 2) row[i] = aer_cell_make(0, 0, 0, 0, 3);
-            else if (r == 3) row[i] = aer_cell_make(0, AER_CELL_WRAPPED, 0, 0, 0);
+            else if (r == 3) row[i] = aer_cell_make(0, AER_CELL_EXT, 0, 0, 0);
             else if (r == 4) row[i] = aer_cell_make(0, 0, 1, 0, 0);
             else if (r == 5) row[i] = aer_cell_make(0, 0, 0, 1, 0);
             else if (r == 6) row[i] = aer_cell_make(0, AER_CELL_WIDE_SPACER, 0, 0, 0);
@@ -152,6 +152,7 @@ static void test_sb_model(void)
     enum { MAXC = 70, HIST = 4096 };
     static uint32_t pushed_id[HIST];
     static uint16_t pushed_len[HIST];
+    static uint32_t pushed_meta[HIST];
     uint64_t x = 0x243f6a8885a308d3u;
     unsigned bad = 0, iters = 0;
     static const size_t budgets[] = { 16, 40, 100, 256, 512, 1000, 1024, 4096, 6000, 65536 };
@@ -165,14 +166,18 @@ static void test_sb_model(void)
                 x ^= x << 13, x ^= x >> 7, x ^= x << 17;
                 uint16_t len = (uint16_t)(x % (cols + 1u));
                 if (x % 5 == 0) len = 0;
+                /* a wrapped row is stored whole; other bits are carried verbatim */
+                uint32_t meta = (uint32_t)(x >> 20) & (AER_ROW_WRAPPED | AER_ROW_PADDED | AER_ROW_SEM_MASK | AER_ROW_STATUS_MASK);
+                if (meta & AER_ROW_WRAPPED) len = cols;
                 memset(row, 0, sizeof row);
                 for (uint16_t k = 0; k < len; k++) row[k] = aer_cell_make('a' + k % 26, 0, 0, id, 0);
-                aer_sb_push(t, row);
+                aer_sb_push(t, row, meta);
                 const aer_scrollback *sb = &t->sb;
                 bool storable = sb->lines && len <= sb->ccap;
                 if (storable) {
                     pushed_id[npushed % HIST] = id;
                     pushed_len[npushed % HIST] = len;
+                    pushed_meta[npushed % HIST] = meta;
                     npushed++;
                 }
                 iters++;
@@ -184,7 +189,7 @@ static void test_sb_model(void)
                     size_t m = (npushed - sb->count + i) % HIST;
                     uint16_t l;
                     const aer_cell *c = aer_sb_line(sb, i, &l);
-                    if (l != pushed_len[m]) { bad++; continue; }
+                    if (l != pushed_len[m] || aer_sb_meta(sb, i) != pushed_meta[m]) { bad++; continue; }
                     for (uint16_t k = 0; k < l; k++)
                         if (aer_cell_fg(&c[k]) != pushed_id[m] || aer_cell_cp(&c[k]) != (uint32_t)('a' + k % 26)) { bad++; break; }
                 }
@@ -278,7 +283,7 @@ static void test_basic_wrap(void)
     feed(t, "f");
     ROW(t, 1, "f    ");
     CHECK(aer_term_get_cursor(t).x == 1 && aer_term_get_cursor(t).y == 1);
-    CHECK(aer_cell_flags(at(t, 4, 0)) & AER_CELL_WRAPPED);
+    CHECK(aer_term_row_flags(t, 0, NULL) & AER_LINE_WRAPPED);
     /* CR after pending wrap does not wrap */
     feed(t, "\r\nabcde\rX");
     ROW(t, 2, "Xbcde");
@@ -557,7 +562,7 @@ static void test_wide(void)
     /* wide at last column wraps */
     feed(t, "\x1b[2J\x1b[1;6H\xe6\x97\xa5");
     ROW(t, 1, "?_    ");
-    CHECK(aer_cell_flags(at(t, 5, 0)) & AER_CELL_WRAPPED);
+    CHECK(aer_term_row_flags(t, 0, NULL) & AER_LINE_WRAPPED);
     /* erase part of wide */
     feed(t, "\x1b[2J\x1b[1;1H\xe6\x97\xa5\x1b[1;2H\x1b[K");
     ROW(t, 0, "      ");
@@ -639,6 +644,10 @@ static void test_scrollback(void)
 static void test_cell_layout(void)
 {
     CHECK(sizeof(aer_cell) == 12);
+    CHECK(sizeof(aer_sbline) == 16);
+    /* bit 23 is EXT (it was WRAPPED); it is never set by the engine so far */
+    CHECK(AER_CELL_EXT == 4u && aer_cell_make(0, AER_CELL_EXT, 0, 0, 0).w_[0] == (1u << 23));
+    CHECK(aer_cell_flags(&(aer_cell){ { 1u << 23, 0, 0 } }) == AER_CELL_EXT);
     aer_cell z;
     memset(&z, 0, sizeof z);
     CHECK(aer_cell_cp(&z) == 0 && aer_cell_flags(&z) == 0 && aer_cell_attrs(&z) == 0 && aer_cell_fg(&z) == 0 &&
@@ -1141,9 +1150,12 @@ static bool same_term(const aer_term *a, const aer_term *b)
     if (memcmp(&ca, &cb, sizeof ca) || a->pending_wrap != b->pending_wrap) return false;
     for (uint16_t y = 0; y < a->rows; y++)
         if (memcmp(aer_term_row((aer_term *)a, y), aer_term_row((aer_term *)b, y), a->cols * sizeof(aer_cell))) return false;
+    for (uint16_t y = 0; y < a->rows; y++)
+        if (aer_term_row_flags(a, y, NULL) != aer_term_row_flags(b, y, NULL)) return false;
     size_t h = aer_term_history_lines(a);
     if (h != aer_term_history_lines(b)) return false;
     for (size_t i = 0; i < h; i++) {
+        if (aer_term_history_flags(a, i, NULL) != aer_term_history_flags(b, i, NULL)) return false;
         uint16_t la, lb;
         const aer_cell *ra = aer_term_history_row(a, i, &la), *rb = aer_term_history_row(b, i, &lb);
         if (la != lb || (la && memcmp(ra, rb, la * sizeof *ra))) return false;
@@ -1531,8 +1543,443 @@ static void test_notify(void)
     aer_term_free(t);
 }
 
+/* ---- row metadata (P1c step 1) and OSC 133 (step 2) ---- */
+
+static bool rw(aer_term *t, uint16_t y) { return (aer_term_row_flags(t, y, NULL) & AER_LINE_WRAPPED) != 0; }
+static uint32_t rf_of(aer_term *t, uint16_t y, unsigned *st)
+{
+    uint8_t s;
+    uint32_t f = aer_term_row_flags(t, y, &s);
+    if (st) *st = s;
+    return f;
+}
+static uint32_t hf_of(aer_term *t, size_t i, unsigned *st)
+{
+    uint8_t s;
+    uint32_t f = aer_term_history_flags(t, i, &s);
+    if (st) *st = s;
+    return f;
+}
+
+/* Clear the screen and leave row 0 = "abcde" soft-wrapped into row 1 = "f" (5 columns). */
+static void wrap_row5(aer_term *t) { feed(t, "\x1b[2J\x1b[H" "abcdef"); }
+
+/* WRAPPED lives in the row metadata: set on wrap, cleared whenever the row's last cell is overwritten. */
+static void test_row_wrapped_rules(void)
+{
+    static const struct { const char *seq; bool wrapped; const char *what; } cases[] = {
+        { "", true, "nothing" },
+        { "\x1b[1;5Hx", false, "print on the last column" },
+        { "\x1b[1;2Hxy", true, "print short of the last cell" },
+        { "\x1b[1;1H\x1b[1K", true, "EL 1 short of the last cell" },
+        { "\x1b[1;1H\x1b[4X", true, "ECH short of the last cell" },
+        { "\x1b[1;1H\x1b[5X", false, "ECH over the last cell" },
+        { "\x1b[1;5H\x1b[X", false, "ECH on the last cell" },
+        { "\x1b[1;5H\x1b[K", false, "EL 0 on the last column" },
+        { "\x1b[1;3H\x1b[K", false, "EL 0 through the last column" },
+        { "\x1b[1;5H\x1b[1K", false, "EL 1 reaching the last column" },
+        { "\x1b[1;1H\x1b[2K", false, "EL 2" },
+        { "\x1b[1;1H\x1b[P", false, "DCH" },
+        { "\x1b[1;5H\x1b[P", false, "DCH on the last column" },
+        { "\x1b[1;3H\x1b[@", false, "ICH" },
+        { "\x1b[1;1H\x1b[9@", false, "ICH beyond the row" },
+        { "\x1b[1;5H\x1b[@", false, "ICH on the last column" },
+        { "\x1b[2;1H\x1b[P\x1b[2;1H\x1b[@\x1b[2;1H\x1b[K\x1b[2;1Hzz", true, "edits of another row" },
+        { "\x1b[1;1H\x1b[J", false, "ED 0 from home" },
+        { "\x1b[2;1H\x1b[1J", false, "ED 1 below the row" },
+        { "\x1b[2J", false, "ED 2" },
+        { "\x1b[1;1H\x1b[1J", true, "ED 1 on the row stops at the cursor" },
+        { "\x1b[1;5H\x1b[?7l" "x\x1b[?7h", false, "print on the last column, autowrap off" },
+        { "\x1b[1;4H\x1b[4h" "x\x1b[4l", false, "insert mode shifts into the last cell" },
+    };
+    aer_term *t = mk(5, 4);
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        wrap_row5(t);
+        CHECK(rw(t, 0) && !rw(t, 1) && aer_cell_flags(at(t, 4, 0)) == 0);
+        feed(t, cases[i].seq);
+        if (rw(t, 0) != cases[i].wrapped) fprintf(stderr, "  wrapped case: %s\n", cases[i].what);
+        CHECK(rw(t, 0) == cases[i].wrapped);
+        CHECK(!((*aer_row_meta(&t->grid[0], (unsigned)(0))) & AER_ROW_PADDED));
+    }
+    /* the pending-wrap state itself is not a wrap */
+    feed(t, "\x1b[2J\x1b[H" "abcde");
+    CHECK(!rw(t, 0));
+    feed(t, "f");
+    CHECK(rw(t, 0) && !rw(t, 1));
+    aer_term_free(t);
+    /* the bulk ASCII path and the UTF-8 fast path overwrite the last cell too */
+    t = mk(10, 3);
+    static const char *const heads[] = { "\x1b[2J\x1b[H0123456789a" };
+    feed(t, heads[0]);
+    CHECK(rw(t, 0));
+    feed(t, "\x1b[1;1H" "abcdefghi");
+    CHECK(rw(t, 0)); /* stops one short */
+    feed(t, "j");
+    CHECK(!rw(t, 0));
+    feed(t, heads[0]);
+    feed(t, "\x1b[1;3H" "abcdefgh"); /* 8 columns up to the last one: the bulk path */
+    CHECK(!rw(t, 0));
+    feed(t, heads[0]);
+    feed(t, "\x1b[1;9H\xc3\xa9\xc3\xa9");
+    CHECK(!rw(t, 0));
+    feed(t, heads[0]);
+    aer_test_no_text_fastpath = true;
+    feed(t, "\x1b[1;8H\xc3\xa9\xc3\xa9\xc3\xa9");
+    aer_test_no_text_fastpath = false;
+    CHECK(!rw(t, 0));
+    aer_term_free(t);
+    /* wide-character halves: overwriting the lead of a wide char whose spacer is the last cell */
+    t = mk(5, 3);
+    feed(t, "abc\xe6\x97\xa5g"); /* the wide char fills columns 3-4, 'g' wraps */
+    CHECK(rw(t, 0) && !((*aer_row_meta(&t->grid[0], (unsigned)(0))) & AER_ROW_PADDED));
+    feed(t, "\x1b[1;4Hy");
+    CHECK(!rw(t, 0) && cp(t, 4, 0) == 0);
+    aer_term_free(t);
+    /* wide at the last column wraps and leaves padding */
+    t = mk(5, 3);
+    feed(t, "abcd\xe6\x97\xa5");
+    CHECK(rw(t, 0) && ((*aer_row_meta(&t->grid[0], (unsigned)(0))) & AER_ROW_PADDED) && cp(t, 4, 0) == 0 && aer_cell_flags(at(t, 4, 0)) == 0);
+    CHECK(aer_cell_flags(at(t, 0, 1)) & AER_CELL_WIDE);
+    feed(t, "\x1b[1;5Hz");
+    CHECK(!rw(t, 0) && !((*aer_row_meta(&t->grid[0], (unsigned)(0))) & AER_ROW_PADDED));
+    /* public flags never expose PADDED or reserved bits */
+    CHECK((aer_term_row_flags(t, 0, NULL) & ~(uint32_t)(AER_LINE_WRAPPED | AER_LINE_PROMPT | AER_LINE_INPUT | AER_LINE_OUTPUT |
+                                                        AER_LINE_DONE | AER_LINE_STATUS)) == 0);
+    aer_term_free(t);
+}
+
+static void test_wrapped_history(void)
+{
+    /* a wrapped row is pushed whole (len == cols) and keeps its flag */
+    aer_term *t = mk(5, 2);
+    feed(t, "abcdefgh\r\nxy\r\nz");
+    uint16_t len = 0;
+    const aer_cell *r = aer_term_history_row(t, 0, &len);
+    CHECK(aer_term_history_lines(t) == 2);
+    CHECK(len == 5 && aer_cell_cp(&r[4]) == 'e' && (hf_of(t, 0, NULL) & AER_LINE_WRAPPED));
+    CHECK(!(hf_of(t, 1, NULL) & AER_LINE_WRAPPED));
+    r = aer_term_history_row(t, 1, &len);
+    CHECK(len == 3 && aer_cell_cp(&r[0]) == 'f');
+    aer_term_free(t);
+    /* whole even when its tail is blank spaces */
+    t = mk(5, 2);
+    feed(t, "ab   c\r\n\r\n\r\n");
+    r = aer_term_history_row(t, 0, &len);
+    CHECK(r && len == 5 && (hf_of(t, 0, NULL) & AER_LINE_WRAPPED) && aer_cell_cp(&r[1]) == 'b');
+    aer_term_free(t);
+    /* a wrapped row ending in wide padding: stored whole, padding survives the reflow round trip */
+    t = mk(5, 2);
+    feed(t, "abcd\xe6\x97\xa5" "\r\n1\r\n2\r\n3");
+    r = aer_term_history_row(t, 0, &len);
+    CHECK(len == 5 && aer_cell_cp(&r[4]) == 0 && (hf_of(t, 0, NULL) & (AER_LINE_WRAPPED)));
+    CHECK(aer_term_resize(t, 7, 2) == 0);
+    r = aer_term_history_row(t, 0, &len);
+    CHECK(len == 5 && aer_cell_cp(&r[4]) == 0x65e5 && !(hf_of(t, 0, NULL) & AER_LINE_WRAPPED)); /* spacer trimmed */
+    CHECK(aer_term_resize(t, 5, 2) == 0);
+    r = aer_term_history_row(t, 0, &len);
+    CHECK(len == 5 && aer_cell_cp(&r[4]) == 0 && (hf_of(t, 0, NULL) & AER_LINE_WRAPPED) &&
+          (aer_sb_meta(&t->sb, 0) & AER_ROW_PADDED));
+    aer_term_free(t);
+}
+
+/* Row metadata follows the row pointers through every scroll operation. */
+static void test_meta_lockstep(void)
+{
+    aer_term *t = mk(6, 8);
+    uint32_t x = 99;
+    const char *ops[] = { "\x1b[S", "\x1b[2S", "\x1b[3S", "\x1b[T", "\x1b[2T", "\x1b[3T", "\x1b[L", "\x1b[2L", "\x1b[M", "\x1b[3M",
+                          "\x1b[9S", "\x1b[9T", "\x1b[4S", "\x1b[4T", "\n", "\x1bM" };
+    for (int round = 0; round < 400; round++) {
+        /* labelled screen: row y holds 'a'+y and a D mark with status y */
+        feed(t, "\x1b[r\x1b[2J\x1b[H");
+        for (int y = 0; y < 8; y++) {
+            char b[64];
+            snprintf(b, sizeof b, "\x1b[%d;1H%c\x1b]133;D;%d\x07", y + 1, 'a' + y, y);
+            feed(t, b);
+        }
+        x = x * 1664525u + 1013904223u;
+        int top = (int)(x >> 24) % 7, bot = top + 1 + (int)((x >> 16) & 0xff) % (8 - top - 1);
+        char rg[32];
+        snprintf(rg, sizeof rg, "\x1b[%d;%dr", top + 1, bot + 1);
+        feed(t, rg);
+        for (int k = 0; k < 6; k++) {
+            x = x * 1664525u + 1013904223u;
+            snprintf(rg, sizeof rg, "\x1b[%d;1H", (int)((x >> 20) % 8) + 1);
+            feed(t, rg);
+            feed(t, ops[(x >> 8) % (sizeof ops / sizeof *ops)]);
+            for (int y = 0; y < 8; y++) {
+                unsigned st = 99;
+                uint32_t f = rf_of(t, (uint16_t)y, &st);
+                uint32_t c = cp(t, 0, y);
+                if (c == 0) CHECK(f == 0);
+                else CHECK((f & (AER_LINE_DONE | AER_LINE_STATUS)) == (AER_LINE_DONE | AER_LINE_STATUS) && st == c - 'a');
+            }
+        }
+    }
+    aer_term_free(t);
+    /* history receives the metadata of the pushed rows, in order */
+    t = mk(6, 3);
+    for (int i = 0; i < 10; i++) {
+        char b[48];
+        snprintf(b, sizeof b, "%c\x1b]133;D;%d\x07\r\n", 'a' + i, i + 1);
+        feed(t, b);
+    }
+    size_t h = aer_term_history_lines(t);
+    CHECK(h >= 8);
+    for (size_t i = 0; i < h; i++) {
+        unsigned st = 0;
+        uint16_t len;
+        const aer_cell *r = aer_term_history_row(t, i, &len);
+        CHECK((hf_of(t, i, &st) & AER_LINE_STATUS) && r && len >= 1 && st == aer_cell_cp(&r[0]) - 'a' + 1);
+    }
+    aer_term_free(t);
+}
+
+static void test_osc133(void)
+{
+    aer_term *t = mk(20, 6);
+    char b[64];
+    unsigned st;
+    uint64_t un0 = aer_term_unsupported(t)->count;
+    feed(t, "\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07");
+    CHECK(rf_of(t, 0, NULL) == (AER_LINE_PROMPT | AER_LINE_INPUT));
+    CHECK(rf_of(t, 1, NULL) == AER_LINE_OUTPUT);
+    CHECK(rf_of(t, 2, &st) == (AER_LINE_DONE | AER_LINE_STATUS) && st == 0);
+    CHECK(rf_of(t, 3, NULL) == 0 && rf_of(t, 5, NULL) == 0);
+    CHECK(aer_term_take_response(t, (uint8_t *)b, sizeof b) == 0); /* never answers */
+    CHECK(aer_term_unsupported(t)->count == un0);                  /* and is not "unsupported" */
+    ROW(t, 0, "$ ls                ");
+    static const struct { const char *seq; bool has; unsigned val; } d[] = {
+        { "D;0", true, 0 }, { "D;1", true, 1 }, { "D;127", true, 127 }, { "D;255", true, 255 }, { "D;256", true, 255 },
+        { "D;300", true, 255 }, { "D;99999999999999999999", true, 255 }, { "D;0000000000000000000000000012", true, 12 },
+        { "D;1;aid=7", true, 1 }, { "D;3;err=x;more", true, 3 }, { "D", false, 0 }, { "D;", false, 0 },
+        { "D;;aid=7", false, 0 }, { "D;abc", false, 0 }, { "D;-1", false, 0 }, { "D;1x", false, 0 }, { "D; 1", false, 0 },
+        { "D;+1", false, 0 }, { "D;1:2", false, 0 },
+    };
+    for (size_t i = 0; i < sizeof d / sizeof *d; i++) {
+        feed(t, "\x1b[2J\x1b[H");
+        snprintf(b, sizeof b, "\x1b]133;%s\x07", d[i].seq);
+        feed(t, b);
+        uint32_t f = rf_of(t, 0, &st);
+        bool ok = (f & AER_LINE_DONE) && !!(f & AER_LINE_STATUS) == d[i].has && st == d[i].val &&
+                  (f & (AER_LINE_PROMPT | AER_LINE_INPUT | AER_LINE_OUTPUT)) == 0;
+        if (!ok) fprintf(stderr, "  status case %s\n", d[i].seq);
+        CHECK(ok);
+    }
+    /* last D wins, with or without a status; flags accumulate */
+    feed(t, "\x1b[2J\x1b[H\x1b]133;D;3\x07\x1b]133;A\x07\x1b]133;D;9\x07");
+    CHECK(rf_of(t, 0, &st) == (AER_LINE_DONE | AER_LINE_STATUS | AER_LINE_PROMPT) && st == 9);
+    feed(t, "\x1b]133;D\x07");
+    CHECK(rf_of(t, 0, &st) == (AER_LINE_DONE | AER_LINE_PROMPT) && st == 0);
+    /* extra parameters on A/B/C, ST terminator */
+    feed(t, "\x1b[2J\x1b[H\x1b]133;A;aid=42;cl=m\x1b\\\x1b]133;B;x\x07\x1b]133;C;\x07");
+    CHECK(rf_of(t, 0, NULL) == (AER_LINE_PROMPT | AER_LINE_INPUT | AER_LINE_OUTPUT));
+    /* unknown, malformed and empty forms are ignored silently */
+    feed(t, "\x1b[2J\x1b[H\x1b]133;Z\x07\x1b]133;a\x07\x1b]133;AB\x07\x1b]133;D1\x07\x1b]133;\x07\x1b]133;;A\x07\x1b]133;9\x07\x1b]133;E;x\x07");
+    CHECK(rf_of(t, 0, NULL) == 0);
+    CHECK(aer_term_take_response(t, (uint8_t *)b, sizeof b) == 0);
+    feed(t, "\x1b]133\x07"); /* no parameter at all */
+    CHECK(rf_of(t, 0, NULL) == 0);
+    { /* split at every byte */
+        const char *seq = "\x1b]133;D;42;aid=1\x07";
+        feed(t, "\x1b[2J\x1b[H");
+        for (size_t i = 0; seq[i]; i++) aer_term_feed(t, (const uint8_t *)seq + i, 1);
+        CHECK(rf_of(t, 0, &st) == (AER_LINE_DONE | AER_LINE_STATUS) && st == 42);
+    }
+    /* accessors: out of range and NULL status */
+    st = 77;
+    CHECK(aer_term_row_flags(t, 6, (uint8_t *)&b[0]) == 0 && b[0] == 0 && aer_term_row_flags(t, 65535, NULL) == 0);
+    CHECK(aer_term_history_flags(t, 0, (uint8_t *)&b[0]) == 0 && b[0] == 0 && aer_term_history_flags(t, (size_t)-1, NULL) == 0);
+    aer_term_free(t);
+}
+
+static void test_osc133_lifetime(void)
+{
+    unsigned st;
+    /* survives push into history, with the status */
+    aer_term *t = mk(10, 3);
+    feed(t, "\x1b]133;A\x07$ one\x1b]133;D;5\x07\r\ntwo\r\nthree\r\nfour\r\nfive");
+    CHECK(aer_term_history_lines(t) == 2);
+    CHECK(hf_of(t, 0, &st) == (AER_LINE_PROMPT | AER_LINE_DONE | AER_LINE_STATUS) && st == 5);
+    CHECK(hf_of(t, 1, NULL) == 0);
+    /* EL / ED 0 / ED 1 / ECH do not clear marks */
+    feed(t, "\x1b[H\x1b]133;A\x07\x1b[2K");
+    CHECK(rf_of(t, 0, NULL) == AER_LINE_PROMPT);
+    feed(t, "\x1b[H\x1b[J");
+    CHECK(rf_of(t, 0, NULL) == AER_LINE_PROMPT);
+    feed(t, "\x1b[3;1H\x1b]133;C\x07\x1b[1J");
+    CHECK(rf_of(t, 0, NULL) == AER_LINE_PROMPT && rf_of(t, 2, NULL) == AER_LINE_OUTPUT);
+    feed(t, "\x1b[K\x1b[1K\x1b[2K\x1b[3X");
+    CHECK(rf_of(t, 2, NULL) == AER_LINE_OUTPUT);
+    /* ED 2 clears the screen marks; history keeps its own */
+    feed(t, "\x1b[2J");
+    for (uint16_t y = 0; y < 3; y++) CHECK(rf_of(t, y, NULL) == 0);
+    CHECK(hf_of(t, 0, NULL) & AER_LINE_PROMPT);
+    /* ED 3 forgets history together with its marks */
+    feed(t, "\x1b[3J");
+    CHECK(aer_term_history_lines(t) == 0);
+    /* RIS clears */
+    feed(t, "\x1b]133;A\x07\x1b[3;1H\x1b]133;D;1\x07\x1b" "c");
+    for (uint16_t y = 0; y < 3; y++) CHECK(rf_of(t, y, NULL) == 0);
+    /* scroll recycle clears the new bottom row */
+    feed(t, "\x1b[3;1H\x1b]133;D;1\x07\n");
+    CHECK(rf_of(t, 2, NULL) == 0 && rf_of(t, 1, NULL) == (AER_LINE_DONE | AER_LINE_STATUS));
+    /* reverse index recycles the top row */
+    feed(t, "\x1b[H\x1bM");
+    CHECK(rf_of(t, 0, NULL) == 0 && rf_of(t, 2, NULL) == (AER_LINE_DONE | AER_LINE_STATUS));
+    aer_term_free(t);
+    /* the alternate screen is isolated */
+    t = mk(10, 3);
+    feed(t, "\x1b]133;A\x07");
+    feed(t, "\x1b[?1049h");
+    CHECK(rf_of(t, 0, NULL) == 0);
+    feed(t, "\x1b]133;D;7\x07\n\n\n\n\n");
+    CHECK(aer_term_history_lines(t) == 0); /* no history from the alternate screen */
+    feed(t, "\x1b[?1049l");
+    CHECK(rf_of(t, 0, NULL) == AER_LINE_PROMPT && rf_of(t, 2, NULL) == 0);
+    feed(t, "\x1b[?1049h");
+    CHECK(rf_of(t, 0, NULL) == 0 && rf_of(t, 1, NULL) == 0); /* entering clears the alternate screen */
+    feed(t, "\x1b]133;C\x07");
+    feed(t, "\x1b[?1049l\x1b]133;B\x07");
+    CHECK(rf_of(t, 0, NULL) == (AER_LINE_PROMPT | AER_LINE_INPUT));
+    aer_term_free(t);
+}
+
+static void test_osc133_resize(void)
+{
+    unsigned st;
+    /* a mark on the continuation row of a soft-wrapped line follows that row's first cell */
+    aer_term *t = mk(10, 5);
+    feed(t, "\x1b]133;A\x07" "0123456789ABCDEF\x1b]133;D;4\x07\r\nnext");
+    CHECK(rw(t, 0) && rf_of(t, 0, NULL) == (AER_LINE_PROMPT | AER_LINE_WRAPPED));
+    CHECK(rf_of(t, 1, &st) == (AER_LINE_DONE | AER_LINE_STATUS) && st == 4);
+    CHECK(aer_term_resize(t, 4, 8) == 0);
+    /* 0123 | 4567 | 89AB | CDEF : source row 1 starts at cell 10 ('A'), which lands on new row 2 */
+    ROW(t, 0, "0123");
+    ROW(t, 2, "89AB");
+    CHECK(rf_of(t, 0, NULL) == (AER_LINE_PROMPT | AER_LINE_WRAPPED));
+    CHECK(rf_of(t, 1, NULL) == AER_LINE_WRAPPED);
+    CHECK(rf_of(t, 2, &st) == (AER_LINE_WRAPPED | AER_LINE_DONE | AER_LINE_STATUS) && st == 4);
+    CHECK(rf_of(t, 3, NULL) == 0);
+    /* widen: both marks land on the single row; flags OR, the last D wins */
+    CHECK(aer_term_resize(t, 30, 6) == 0);
+    ROW(t, 0, "0123456789ABCDEF              ");
+    CHECK(rf_of(t, 0, &st) == (AER_LINE_PROMPT | AER_LINE_DONE | AER_LINE_STATUS) && st == 4);
+    aer_term_free(t);
+    /* last D wins when merging */
+    t = mk(10, 5);
+    feed(t, "0123456789ABCDEF");
+    feed(t, "\x1b[1;1H\x1b]133;D;1\x07\x1b[2;1H\x1b]133;D;2\x07");
+    CHECK(aer_term_resize(t, 20, 5) == 0);
+    CHECK(rf_of(t, 0, &st) == (AER_LINE_DONE | AER_LINE_STATUS) && st == 2);
+    feed(t, "\x1b[1;1H\x1b]133;D\x07");
+    CHECK(rf_of(t, 0, &st) == AER_LINE_DONE && st == 0);
+    aer_term_free(t);
+    /* marks reach history when a narrow reflow pushes rows out, and merge back on widening */
+    t = mk(10, 3);
+    feed(t, "\x1b]133;A\x07" "aaaaaaaaaabbbbbbbbbbcccc\x1b]133;D;9\x07");
+    CHECK(aer_term_resize(t, 5, 3) == 0);
+    size_t h = aer_term_history_lines(t);
+    CHECK(h >= 2);
+    CHECK(hf_of(t, 0, NULL) & AER_LINE_PROMPT);
+    bool found = false;
+    for (size_t i = 0; i < h; i++) found |= (hf_of(t, i, &st) & AER_LINE_STATUS) && st == 9;
+    for (uint16_t y = 0; y < 3; y++) found |= (rf_of(t, y, &st) & AER_LINE_STATUS) && st == 9;
+    CHECK(found);
+    CHECK(aer_term_resize(t, 40, 3) == 0);
+    unsigned sts = 0;
+    uint32_t all = 0;
+    for (size_t i = 0; i < aer_term_history_lines(t); i++) { all |= hf_of(t, i, &st); if (st) sts = st; }
+    for (uint16_t y = 0; y < 3; y++) { all |= rf_of(t, y, &st); if (st) sts = st; }
+    CHECK((all & (AER_LINE_PROMPT | AER_LINE_DONE | AER_LINE_STATUS)) == (AER_LINE_PROMPT | AER_LINE_DONE | AER_LINE_STATUS) && sts == 9);
+    aer_term_free(t);
+    /* height-only resize keeps marks with their rows, including history pulled back */
+    t = mk(8, 3);
+    for (int i = 0; i < 6; i++) {
+        char b[48];
+        snprintf(b, sizeof b, "r%d\x1b]133;D;%d\x07\r\n", i, i);
+        feed(t, b);
+    }
+    CHECK(aer_term_resize(t, 8, 6) == 0);
+    for (uint16_t y = 0; y < 6; y++) {
+        uint32_t c = cp(t, 1, y);
+        if (c) CHECK((rf_of(t, y, &st) & AER_LINE_STATUS) && st == c - '0');
+    }
+    CHECK(aer_term_resize(t, 8, 2) == 0);
+    for (uint16_t y = 0; y < 2; y++) {
+        uint32_t c = cp(t, 1, y);
+        if (c) CHECK((rf_of(t, y, &st) & AER_LINE_STATUS) && st == c - '0');
+    }
+    for (size_t i = 0; i < aer_term_history_lines(t); i++) {
+        uint16_t l;
+        const aer_cell *r = aer_term_history_row(t, i, &l);
+        CHECK(l >= 2 && (hf_of(t, i, &st) & AER_LINE_STATUS) && st == aer_cell_cp(&r[1]) - '0');
+    }
+    aer_term_free(t);
+    /* alternate screen marks survive a resize of the alternate screen (truncate/pad, no reflow) */
+    t = mk(10, 3);
+    feed(t, "\x1b[?1049h\x1b]133;C\x07");
+    CHECK(aer_term_resize(t, 6, 4) == 0);
+    CHECK(rf_of(t, 0, NULL) == AER_LINE_OUTPUT);
+    feed(t, "\x1b[?1049l");
+    CHECK(rf_of(t, 0, NULL) == 0);
+    aer_term_free(t);
+}
+
+/* Random OSC 133 payloads and random chunking: no crash, no reply, only public bits in the result. */
+static void test_osc133_hostile(void)
+{
+    aer_term *t = mk(12, 4);
+    static const char alpha[] = "0123456789;;;ABCDDDEFZ=-:+ x\xff";
+    uint32_t x = 7;
+    char b[300];
+    for (int i = 0; i < 20000; i++) {
+        x = x * 1664525u + 1013904223u;
+        size_t n = (x >> 16) % 40, o = 0;
+        o += (size_t)snprintf(b + o, sizeof b - o, "\x1b]133;");
+        for (size_t k = 0; k < n; k++) {
+            x = x * 1664525u + 1013904223u;
+            b[o++] = alpha[(x >> 16) % (sizeof alpha - 1)];
+        }
+        b[o++] = (x & 1) ? '\x07' : '\x1b';
+        if (!(x & 1)) b[o++] = '\\';
+        size_t off = 0;
+        while (off < o) {
+            x = x * 1664525u + 1013904223u;
+            size_t k = 1 + (x >> 16) % 7;
+            if (k > o - off) k = o - off;
+            aer_term_feed(t, (const uint8_t *)b + off, k);
+            off += k;
+        }
+        if (i % 50 == 0) feed(t, "\n");
+        if (i % 977 == 0) feed(t, "\x1b[2J");
+    }
+    uint8_t r[16];
+    CHECK(aer_term_take_response(t, r, sizeof r) == 0);
+    for (uint16_t y = 0; y < 4; y++) {
+        unsigned st;
+        uint32_t f = rf_of(t, y, &st);
+        CHECK((f & ~(uint32_t)(AER_LINE_WRAPPED | AER_LINE_PROMPT | AER_LINE_INPUT | AER_LINE_OUTPUT | AER_LINE_DONE | AER_LINE_STATUS)) == 0);
+        CHECK(!(f & AER_LINE_STATUS) || (f & AER_LINE_DONE));
+        CHECK(((*aer_row_meta(&t->grid[0], (unsigned)(y))) & ~(AER_ROW_WRAPPED | AER_ROW_PADDED | AER_ROW_SEM_MASK | AER_ROW_STATUS_MASK)) == 0);
+    }
+    aer_term_free(t);
+}
+
+/* aer_row_meta's division-free row index: every width and row the grid allows (exhaustive). */
+static void test_row_index(void)
+{
+    size_t bad = 0;
+    for (unsigned cols = 1; cols <= AER_TERM_MAX_DIM; cols++) {
+        uint64_t m = aer_row_rmul(cols);
+        for (size_t y = 0; y < AER_TERM_MAX_DIM; y++) bad += aer_row_index(y * cols, m) != y;
+    }
+    CHECK(bad == 0);
+}
+
 int main(void)
 {
+    test_row_index();
     test_notify();
     test_dcs();
     test_colors();
@@ -1570,6 +2017,13 @@ int main(void)
     test_osc7();
     test_osc52();
     test_soft_reset();
+    test_row_wrapped_rules();
+    test_wrapped_history();
+    test_meta_lockstep();
+    test_osc133();
+    test_osc133_lifetime();
+    test_osc133_resize();
+    test_osc133_hostile();
     printf("%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -482,13 +482,18 @@ static const aer_cell *abs_row(pane *p, long line, uint16_t *len)
     return line >= 0 ? aer_term_history_row(p->s.term, (size_t)line, len) : NULL;
 }
 
-/* The line continues on the next one (soft wrap). */
-static bool line_wrapped(pane *p, long line)
+/* Row flags (enum aer_line_flag) of an absolute line; 0 outside history and screen. */
+static uint32_t abs_flags(pane *p, long line, uint8_t *status)
 {
-    uint16_t len = 0;
-    const aer_cell *r = abs_row(p, line, &len);
-    return r && len > 0 && len == p->cols && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
+    long hist = history_lines(p);
+    if (status) *status = 0;
+    if (line < 0 || line >= hist + p->rows) return 0;
+    return line >= hist ? aer_term_row_flags(p->s.term, (uint16_t)(line - hist), status)
+                        : aer_term_history_flags(p->s.term, (size_t)line, status);
 }
+
+/* The line continues on the next one (soft wrap). */
+static bool line_wrapped(pane *p, long line) { return abs_flags(p, line, NULL) & AER_LINE_WRAPPED; }
 
 static void copy_selection(pane *p, enum aer_sel which)
 {
@@ -1741,12 +1746,13 @@ static void font_delta(gui *g, double d)
 /* ---- scrollback search ---- */
 
 static const aer_cell *search_row(void *ctx, long line, uint16_t *len) { return abs_row(ctx, line, len); }
+static uint32_t search_flags(void *ctx, long line) { return abs_flags(ctx, line, NULL); }
 
 static aer_search_src search_src(pane *p)
 {
     long hist = history_lines(p);
     bool alt = aer_term_modes(p->s.term) & AER_MODE_ALT_SCREEN; /* history belongs to the primary screen */
-    return (aer_search_src){ search_row, p, alt ? hist : 0, hist + p->rows - 1, p->cols };
+    return (aer_search_src){ search_row, p, alt ? hist : 0, hist + p->rows - 1, p->cols, search_flags };
 }
 
 /* Find from (line, x) in direction dir; on success select the match and bring it into view. */
@@ -1759,6 +1765,9 @@ static void search_go(gui *g, long line, int x, int dir)
     aer_search_src src = search_src(p);
     aer_match m;
     g->search_has = qn && aer_search_find(&src, q, qn, fold, line, x, dir, &m);
+    if (qn && !g->search_has && g->search_n) /* past the oldest/newest match: wrap around */
+        g->search_has = dir < 0 ? aer_search_find(&src, q, qn, fold, src.last + 1, 0, -1, &m)
+                                : aer_search_find(&src, q, qn, fold, src.first, -1, 1, &m);
     g->search_n = g->search_i = 0;
     if (g->search_has) {
         g->search_m = m;

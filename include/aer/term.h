@@ -23,7 +23,18 @@ enum aer_attr {
 enum aer_cell_flag {
     AER_CELL_WIDE = 1u << 0,        /* lead cell of a double-width character */
     AER_CELL_WIDE_SPACER = 1u << 1, /* right half of a wide character; cp = 0 */
-    AER_CELL_WRAPPED = 1u << 2,     /* set on the LAST cell of a row that soft-wrapped */
+    AER_CELL_EXT = 1u << 2,         /* decorations stored outside the cell (reserved; always 0 so far) */
+};
+/* Per-row flags (the row metadata word; bit numbers are private except these). Read them with
+ * aer_term_row_flags / aer_term_history_flags. Row marks come from OSC 133 and are forgeable by
+ * whatever writes to the terminal: never let them authorise an action. */
+enum aer_line_flag {
+    AER_LINE_WRAPPED = 1u,        /* the row soft-wrapped into the next one */
+    AER_LINE_PROMPT = 1u << 4,    /* OSC 133;A */
+    AER_LINE_INPUT = 1u << 5,     /* OSC 133;B */
+    AER_LINE_OUTPUT = 1u << 6,    /* OSC 133;C */
+    AER_LINE_DONE = 1u << 7,      /* OSC 133;D */
+    AER_LINE_STATUS = 1u << 8,    /* D carried a numeric exit status (valid in *status) */
 };
 /* Combining marks: each cell carries a mark-sequence id (0 = none) into the terminal's interned
  * table; cp stays the base character. Read the marks with aer_term_marks(). */
@@ -161,6 +172,11 @@ unsigned aer_term_take_bell(aer_term *t);
  * *len receives the stored cell count (trailing blanks trimmed; may be < cols). */
 size_t aer_term_history_lines(const aer_term *t);
 const aer_cell *aer_term_history_row(const aer_term *t, size_t idx, uint16_t *len);
+/* Row flags (enum aer_line_flag, public bits only) of screen row y of the ACTIVE grid, or of
+ * history line idx. *status (may be NULL) receives the OSC 133;D exit status clamped to 0..255,
+ * or 0 when AER_LINE_STATUS is clear. Out-of-range y / idx return 0. */
+uint32_t aer_term_row_flags(const aer_term *t, uint16_t y, uint8_t *status);
+uint32_t aer_term_history_flags(const aer_term *t, size_t idx, uint8_t *status);
 /* Combining marks attached to cell c (visible or history row of t), in input order. Returns the
  * count (0..AER_MAX_MARKS), writing at most cap code points to out. */
 size_t aer_term_marks(const aer_term *t, const aer_cell *c, uint32_t *out, size_t cap);

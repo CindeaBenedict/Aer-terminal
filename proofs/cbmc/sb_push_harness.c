@@ -13,6 +13,7 @@
 size_t nondet_size(void);
 uint64_t nondet_u64(void);
 uint16_t nondet_u16(void);
+uint32_t nondet_u32(void);
 
 /* Ring index; head < nmax and k < nmax, so one conditional subtraction equals % nmax (cheaper for SAT). */
 static aer_sbline *nth(const aer_scrollback *sb, size_t k)
@@ -34,11 +35,12 @@ static bool inv(const aer_scrollback *sb)
     /* Written so that evaluating it on an arbitrary (not yet assumed) state cannot overflow. */
     for (size_t k = 0; k < sb->count; k++) {
         const aer_sbline *l = nth(sb, k);
-        if (l->len > sb->ccap) return false;
-        if (l->start > sb->tail || l->len > sb->tail - l->start) return false;   /* 2 */
+        if (l->nspan != 0) return false; /* spans are not produced yet (nspan stays 0) */
+        if ((size_t)l->len + l->nspan > sb->ccap) return false;
+        if (l->start > sb->tail || (size_t)l->len + l->nspan > sb->tail - l->start) return false;   /* 2 */
         if (k > 0 && nth(sb, k - 1)->start > l->start) return false;        /* 2: age order */
         if (sb->tail - nth(sb, 0)->start > sb->ccap) return false;          /* 3 (start0 <= tail by k=0) */
-        if (l->len && l->start % sb->ccap + l->len > sb->ccap) return false; /* 4 */
+        if (l->len && l->start % sb->ccap + l->len + l->nspan > sb->ccap) return false; /* 4 */
     }
     return true;
 }
@@ -60,7 +62,7 @@ int main(void)
     sb.count = nondet_size();
     sb.tail = nondet_u64();
     __CPROVER_assume(sb.tail < ((uint64_t)1 << 62)); /* overflow excluded by assumption (see doc) */
-    for (size_t i = 0; i < sb.nmax; i++) { sb.lines[i].start = nondet_u64(); sb.lines[i].len = nondet_u16(); }
+    for (size_t i = 0; i < sb.nmax; i++) { sb.lines[i].start = nondet_u64(); sb.lines[i].len = nondet_u16(); sb.lines[i].nspan = 0; sb.lines[i].meta = nondet_u32(); }
     __CPROVER_assume(inv(&sb));
     /* WLOG translation (see docs/verification/CBMC.md): sb_push_cells, sb_evict_oldest and aer_sb_line
      * use positions only through `pos % ccap`, differences and `pos + len`, all unchanged when every
@@ -88,7 +90,8 @@ int main(void)
     aer_sbline *old_lines = sb.lines;
     aer_cell *old_cells = sb.cells;
 
-    sb_push_cells(&sb, row, len);
+    uint32_t meta = nondet_u32();
+    sb_push_cells(&sb, row, len, meta);
 
     __CPROVER_assert(inv(&sb), "invariants 1-4 preserved");
     __CPROVER_assert(sb.lines == old_lines && sb.cells == old_cells && sb.nmax == old_nmax && sb.ccap == old_ccap,
@@ -97,6 +100,7 @@ int main(void)
         __CPROVER_assert(sb.count >= 1, "7: line stored");
         const aer_sbline *nl = nth(&sb, sb.count - 1);
         __CPROVER_assert(nl->len == len && nl->start + len == sb.tail, "7: newest line is the pushed one");
+        __CPROVER_assert(nl->nspan == 0 && nl->meta == meta, "7: row metadata stored with the line");
         size_t q = nondet_size();
         if (q < len) __CPROVER_assert(cell_eq(&sb.cells[nl->start % sb.ccap + q], &row[q]), "7: content copied");
     } else {

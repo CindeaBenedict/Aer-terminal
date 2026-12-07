@@ -43,22 +43,50 @@ static inline void aer_cell_set_mark_id(aer_cell *c, unsigned id) /* id <= AER_M
 #define AER_NOTE_TITLE_MAX 256u /* notification summary bytes, excluding NUL */
 #define AER_NOTE_BODY_MAX 1024u  /* notification body bytes, excluding NUL */  /* kitty keyboard flag stack entries per screen */
 
+/* Row metadata word (screen: *aer_row_meta(g, y); history: aer_sbline.meta). Bits 0/1 are private to the
+ * core, 4..8 are the public AER_LINE_* marks (OSC 133), 16..23 the exit status of a D mark.
+ * All other bits are reserved and zero. */
+#define AER_ROW_WRAPPED 1u /* == AER_LINE_WRAPPED */
+#define AER_ROW_PADDED 2u  /* last cell is wide-character padding, not content */
+#define AER_ROW_EXT 4u     /* reserved: row has decorations (unused so far) */
+#define AER_ROW_SEM_MASK 0x1f0u /* PROMPT|INPUT|OUTPUT|DONE|STATUS */
+#define AER_ROW_STATUS_SHIFT 16u
+#define AER_ROW_STATUS_MASK 0xff0000u
+#define AER_ROW_PUBLIC (AER_ROW_WRAPPED | AER_ROW_SEM_MASK)
+#define AER_ROW_LAST_CELL (AER_ROW_WRAPPED | AER_ROW_PADDED) /* bits that depend on the last cell */
+
 typedef struct aer_grid {
     aer_cell *cells; /* rows*cols */
     aer_cell **rows; /* row-pointer ring: rotated on scroll, no cell copying */
+    uint32_t *meta;  /* row metadata by PHYSICAL row, so scrolling moves only the row pointers;
+                      * read it through aer_row_meta (same allocation as rows) */
+    uint64_t rmul;   /* floor(2^36 / cols) + 1: physical row = (cell offset * rmul) >> 36 */
 } aer_grid;
+
+/* Metadata word of screen row y of g. A row's cell offset is y*cols exactly, with y, cols <= 2^12,
+ * and cols*rmul = 2^36 + e with 0 < e <= cols, so the product is y*2^36 + y*e with y*e < 2^24:
+ * the shift yields y with no division (checked exhaustively by test_row_index). */
+static inline uint64_t aer_row_rmul(unsigned cols) { return ((uint64_t)1 << 36) / cols + 1; }
+static inline size_t aer_row_index(size_t off, uint64_t rmul) { return (size_t)(((uint64_t)off * rmul) >> 36); }
+static inline uint32_t *aer_row_meta(const aer_grid *g, unsigned y)
+{
+    return &g->meta[aer_row_index((size_t)(g->rows[y] - g->cells), g->rmul)];
+}
 
 /* Scrollback: one circular cell arena + one index ring, both allocated once (first push).
  * Positions are virtual (monotonic uint64 cell counters); physical offset = pos % ccap. A line
  * never straddles the physical end: if it would, its start skips to the next lap.
  * Invariants (checked by test_sb_model): count <= nmax; the live lines are lines[head..head+count)
- * in age order with non-decreasing starts; for every live line L, start(L) + len(L) <= tail and
+ * in age order with non-decreasing starts; for every live line L, start(L) + len(L) + nspan(L) <= tail and
  * tail - start(oldest) <= ccap, hence live lines never overlap physically;
  * used = ccap*sizeof(aer_cell) + nmax*sizeof(aer_sbline) <= budget (exact, constant after setup). */
 typedef struct aer_sbline {
     uint64_t start; /* virtual cell position */
     uint16_t len;   /* cells; 0 = blank line */
+    uint16_t nspan; /* decoration span records after the cells (always 0 so far) */
+    uint32_t meta;  /* row metadata word */
 } aer_sbline;
+_Static_assert(sizeof(aer_sbline) == 16, "aer_sbline must be 16 bytes");
 
 typedef struct aer_scrollback {
     aer_cell *cells;    /* arena, ccap cells */
@@ -207,11 +235,12 @@ void aer_grid_insert_cells(aer_term *t, uint16_t n);
 void aer_grid_delete_cells(aer_term *t, uint16_t n);
 void aer_grid_clear_screen(aer_term *t, int which);
 void aer_grid_mark_all_dirty(aer_term *t);
-void aer_sb_push(aer_term *t, const aer_cell *row);
+void aer_sb_push(aer_term *t, const aer_cell *row, uint32_t meta);
 size_t aer_row_trim(const aer_cell *row, size_t n); /* length without trailing blank cells */
 void aer_sb_clear(aer_scrollback *sb);
 void aer_sb_reset(aer_scrollback *sb); /* drop history, keep storage */
 const aer_cell *aer_sb_line(const aer_scrollback *sb, size_t idx, uint16_t *len); /* idx < count */
+uint32_t aer_sb_meta(const aer_scrollback *sb, size_t idx); /* idx < count */
 int aer_grid_resize(aer_term *t, uint16_t cols, uint16_t rows);
 void aer_tabs_reset(aer_term *t);
 extern bool aer_test_no_text_fastpath; /* test hook: differential testing of aer_grid_print_text */

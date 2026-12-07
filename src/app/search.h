@@ -15,11 +15,15 @@
  * trimmed history rows). NULL = no such line. */
 typedef const aer_cell *(*aer_row_fn)(void *ctx, long line, uint16_t *len);
 
+/* Row flags of absolute line `line` (enum aer_line_flag bits; only AER_LINE_WRAPPED is read). */
+typedef uint32_t (*aer_row_flags_fn)(void *ctx, long line);
+
 typedef struct aer_search_src {
     aer_row_fn row;
     void *ctx;
     long first, last; /* searchable lines, inclusive */
     int cols;
+    aer_row_flags_fn flags; /* NULL: no row is soft-wrapped (every row is its own logical line) */
 } aer_search_src;
 
 /* Match: from (line0, x0) inclusive to (line1, x1) exclusive. */

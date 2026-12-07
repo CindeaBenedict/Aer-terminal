@@ -48,6 +48,14 @@ static const aer_cell *any_row(const aer_term *t, size_t i, size_t *len)
     return t->grid[0].rows[i - h]; /* the primary screen even while the alternate one is shown */
 }
 
+static uint32_t any_meta(const aer_term *t, size_t i)
+{
+    size_t h = aer_term_history_lines(t);
+    return i < h ? aer_sb_meta(&t->sb, i) : (*aer_row_meta(&t->grid[0], (unsigned)(i - h)));
+}
+#define GWRAP(t, y) ((*aer_row_meta(&(t)->grid[0], (y))) & AER_ROW_WRAPPED)
+#define GPAD(t, y) ((*aer_row_meta(&(t)->grid[0], (y))) & AER_ROW_PADDED)
+
 /* Logical text of history + screen: one line per logical line, '\n' separated, trailing blank
  * lines and trailing blanks dropped, spacers and wide padding skipped, marks appended after their base. */
 static size_t text_of(const aer_term *t, uint32_t *out, size_t cap)
@@ -57,10 +65,10 @@ static size_t text_of(const aer_term *t, uint32_t *out, size_t cap)
     for (size_t i = 0; i < total; i++) {
         size_t len;
         const aer_cell *p = any_row(t, i, &len);
-        bool wrapped = len > 0 && (aer_cell_flags(&p[len - 1]) & AER_CELL_WRAPPED);
+        bool wrapped = len > 0 && (any_meta(t, i) & AER_ROW_WRAPPED);
         for (size_t k = 0; k < len; k++) {
             if (aer_cell_flags(&p[k]) & AER_CELL_WIDE_SPACER) continue;
-            if (k == len - 1 && aer_cell_cp(&p[k]) == 0 && aer_cell_flags(&p[k]) == AER_CELL_WRAPPED) continue;
+            if (k == len - 1 && (any_meta(t, i) & AER_ROW_PADDED)) continue;
             if (n + 8 >= cap) abort();
             out[n++] = aer_cell_cp(&p[k]) ? aer_cell_cp(&p[k]) : ' ';
             uint32_t m[AER_MAX_MARKS];
@@ -97,7 +105,10 @@ static bool invariants(const aer_term *t)
             const aer_sbline *l = &sb->lines[(sb->head + i) % sb->nmax];
             if (l->start < prev) { ok = false; why = 4; }
             prev = l->start;
-            if (l->start + l->len > sb->tail) { ok = false; why = 5; }
+            if (l->start + l->len + l->nspan > sb->tail) { ok = false; why = 5; }
+            if (l->nspan != 0 || (l->meta & ~(AER_ROW_WRAPPED | AER_ROW_PADDED | AER_ROW_SEM_MASK | AER_ROW_STATUS_MASK))) { ok = false; why = 17; }
+            if ((l->meta & AER_ROW_WRAPPED) && l->len != t->cols) { ok = false; why = 18; }
+            if ((l->meta & AER_ROW_PADDED) && !(l->meta & AER_ROW_WRAPPED)) { ok = false; why = 19; }
             if (l->len > t->cols) { ok = false; why = 6; }
             if (l->len && (size_t)(l->start % sb->ccap) + l->len > sb->ccap) { ok = false; why = 7; }
         }
@@ -111,7 +122,10 @@ static bool invariants(const aer_term *t)
                 if ((aer_cell_flags(&r[x]) & AER_CELL_WIDE) && (x + 1 >= t->cols || !(aer_cell_flags(&r[x + 1]) & AER_CELL_WIDE_SPACER))) { ok = false; why = 9; }
                 if ((aer_cell_flags(&r[x]) & AER_CELL_WIDE_SPACER) && (x == 0 || !(aer_cell_flags(&r[x - 1]) & AER_CELL_WIDE))) { ok = false; why = 10; }
             }
-            if (g == 0 && y + 1 == t->rows && (aer_cell_flags(&r[t->cols - 1]) & AER_CELL_WRAPPED)) { ok = false; why = 11; }
+            if (g == 0 && y + 1 == t->rows && ((*aer_row_meta(&t->grid[g], (unsigned)y)) & AER_ROW_LAST_CELL)) { ok = false; why = 11; }
+            if ((*aer_row_meta(&t->grid[g], (unsigned)y)) & ~(AER_ROW_WRAPPED | AER_ROW_PADDED | AER_ROW_SEM_MASK | AER_ROW_STATUS_MASK)) { ok = false; why = 20; }
+            if (((*aer_row_meta(&t->grid[g], (unsigned)y)) & AER_ROW_PADDED) && !((*aer_row_meta(&t->grid[g], (unsigned)y)) & AER_ROW_WRAPPED)) { ok = false; why = 21; }
+            for (uint16_t x = 0; x < t->cols; x++) if (aer_cell_flags(&r[x]) & AER_CELL_EXT) { ok = false; why = 22; }
         }
     uint16_t cx = t->cur == 0 ? t->cx : t->saved[0].x, cy = t->cur == 0 ? t->cy : t->saved[0].y;
     bool pend = t->cur == 0 ? t->pending_wrap : t->saved[0].wrap;
@@ -130,7 +144,7 @@ static uint8_t *snap(const aer_term *t, size_t *n, bool with_saved)
     size_t cells = (size_t)t->cols * t->rows;
     size_t h = t->sb.count, hb = 0;
     for (size_t i = 0; i < h; i++) hb += sizeof(aer_cell) * t->sb.lines[(t->sb.head + i) % t->sb.nmax].len + 2;
-    size_t sz = 2 * cells * sizeof(aer_cell) + hb + sizeof t->saved + 64;
+    size_t sz = 2 * cells * sizeof(aer_cell) + hb + sizeof t->saved + 64 + 2 * (size_t)t->rows * 4 + h * 4;
     uint8_t *b = calloc(1, sz), *w = b;
     memcpy(w, &t->cols, 2), w += 2;
     memcpy(w, &t->rows, 2), w += 2;
@@ -140,11 +154,15 @@ static uint8_t *snap(const aer_term *t, size_t *n, bool with_saved)
     if (with_saved) memcpy(w, t->saved, sizeof t->saved);
     w += sizeof t->saved;
     for (int g = 0; g < 2; g++) /* rows[] is a ring: logical order, not the physical order of cells */
-        for (uint16_t y = 0; y < t->rows; y++) memcpy(w, t->grid[g].rows[y], t->cols * sizeof(aer_cell)), w += t->cols * sizeof(aer_cell);
+        for (uint16_t y = 0; y < t->rows; y++) {
+            memcpy(w, t->grid[g].rows[y], t->cols * sizeof(aer_cell)), w += t->cols * sizeof(aer_cell);
+            memcpy(w, aer_row_meta(&t->grid[g], (unsigned)y), 4), w += 4;
+        }
     for (size_t i = 0; i < h; i++) {
         uint16_t l;
         const aer_cell *p = aer_sb_line(&t->sb, i, &l);
         memcpy(w, &l, 2), w += 2;
+        { uint32_t m = aer_sb_meta(&t->sb, i); memcpy(w, &m, 4), w += 4; }
         if (l) memcpy(w, p, l * sizeof(aer_cell)), w += l * sizeof(aer_cell);
     }
     *n = (size_t)(w - b);
@@ -221,18 +239,53 @@ static void test_round_trip(void)
     aer_term_free(t);
 }
 
+/* Wide characters (padding cells, row metadata) and OSC 133 marks at line starts survive narrowing
+ * and widening exactly, history included. */
+static void test_padded_marks_round_trip(void)
+{
+    aer_term *t = mk(40, 8, 1u << 22);
+    char line[300];
+    for (unsigned i = 0; i < 60; i++) {
+        int k = snprintf(line, sizeof line, "\x1b]133;A\x07\x1b]133;D;%u\x07", i % 200);
+        unsigned n = 1 + rnd() % 70;
+        for (unsigned j = 0; j < n && k < 250; j++) {
+            if (rnd() % 4 == 0) k += snprintf(line + k, sizeof line - (size_t)k, "\xe6\x97\xa5");
+            else line[k++] = (char)('a' + (i + j) % 26);
+        }
+        line[k++] = '\r';
+        line[k++] = '\n';
+        line[k] = 0;
+        feed(t, line);
+    }
+    size_t n0 = 0, n1 = 0;
+    uint8_t *s0 = snap(t, &n0, false);
+    static const uint16_t widths[] = { 7, 3, 2, 5, 11, 80, 40 };
+    bool padded = false;
+    for (size_t i = 0; i < sizeof widths / sizeof *widths; i++) {
+        CHECK(aer_term_resize(t, widths[i], 8) == 0);
+        CHECK(invariants(t));
+        for (size_t r = 0; r < aer_term_history_lines(t) + 8; r++) padded |= (any_meta(t, r) & AER_ROW_PADDED) != 0;
+    }
+    CHECK(padded); /* the sizes really produced padding rows */
+    uint8_t *s1 = snap(t, &n1, false);
+    CHECK(n0 == n1 && memcmp(s0, s1, n0) == 0);
+    free(s0);
+    free(s1);
+    aer_term_free(t);
+}
+
 static void test_hard_newlines_and_soft_wrap(void)
 {
     aer_term *t = mk(10, 6, 1u << 20);
     feed(t, "abcdefghijklmno\r\npq\r\n\r\nrst");
     /* rows: abcdefghij(w) klmno / pq / (empty) / rst */
-    CHECK(aer_cell_flags(C(t, 9, 0)) & AER_CELL_WRAPPED);
-    CHECK(!(aer_cell_flags(C(t, 4, 1)) & AER_CELL_WRAPPED));
+    CHECK(GWRAP(t, 0));
+    CHECK(!GWRAP(t, 1));
     CHECK(aer_term_resize(t, 4, 12) == 0);
     CHECK(row_is(t, 0, "abcd") && row_is(t, 1, "efgh") && row_is(t, 2, "ijkl") && row_is(t, 3, "mno"));
     CHECK(row_is(t, 4, "pq") && row_is(t, 5, "") && row_is(t, 6, "rst"));
-    CHECK(aer_cell_flags(C(t, 3, 0)) & AER_CELL_WRAPPED && aer_cell_flags(C(t, 3, 2)) & AER_CELL_WRAPPED);
-    CHECK(!(aer_cell_flags(C(t, 3, 3)) & AER_CELL_WRAPPED) && !(aer_cell_flags(C(t, 3, 4)) & AER_CELL_WRAPPED));
+    CHECK(GWRAP(t, 0) && GWRAP(t, 2));
+    CHECK(!GWRAP(t, 3) && !GWRAP(t, 4));
     CHECK(aer_term_get_cursor(t).x == 3 && aer_term_get_cursor(t).y == 6);
     CHECK(aer_term_resize(t, 30, 6) == 0);
     CHECK(row_is(t, 0, "abcdefghijklmno") && row_is(t, 1, "pq") && row_is(t, 3, "rst"));
@@ -246,16 +299,16 @@ static void test_wide_and_marks_and_sgr(void)
     feed(t, "ab\xe6\x97\xa5" "cd\xe6\x97\xa5" "e\r\n"); /* ab日cd日e */
     CHECK(aer_term_resize(t, 3, 8) == 0);
     /* ab| 日 does not fit in col 2: padding cell + wrap */
-    CHECK(aer_cell_cp(C(t, 2, 0)) == 0 && aer_cell_flags(C(t, 2, 0)) == AER_CELL_WRAPPED);
+    CHECK(aer_cell_cp(C(t, 2, 0)) == 0 && aer_cell_flags(C(t, 2, 0)) == 0 && GWRAP(t, 0) && GPAD(t, 0));
     CHECK((aer_cell_flags(C(t, 0, 1)) & AER_CELL_WIDE) && (aer_cell_flags(C(t, 1, 1)) & AER_CELL_WIDE_SPACER) && aer_cell_cp(C(t, 0, 1)) == 0x65e5);
     CHECK(aer_cell_cp(C(t, 2, 1)) == 'c');
     CHECK(invariants(t));
     CHECK(aer_term_resize(t, 7, 8) == 0);
     CHECK(aer_cell_cp(C(t, 2, 0)) == 0x65e5 && (aer_cell_flags(C(t, 2, 0)) & AER_CELL_WIDE));
     CHECK(aer_cell_cp(C(t, 4, 0)) == 'c' && aer_cell_cp(C(t, 5, 0)) == 'd');
-    CHECK(aer_cell_cp(C(t, 6, 0)) == 0 && aer_cell_flags(C(t, 6, 0)) == AER_CELL_WRAPPED); /* 日 at col 6 does not fit in 7 */
+    CHECK(aer_cell_cp(C(t, 6, 0)) == 0 && aer_cell_flags(C(t, 6, 0)) == 0 && GWRAP(t, 0) && GPAD(t, 0)); /* 日 at col 6 does not fit in 7 */
     CHECK(aer_term_resize(t, 8, 8) == 0);
-    CHECK(aer_cell_cp(C(t, 6, 0)) == 0x65e5 && aer_cell_flags(C(t, 7, 0)) == (AER_CELL_WIDE_SPACER | AER_CELL_WRAPPED));
+    CHECK(aer_cell_cp(C(t, 6, 0)) == 0x65e5 && aer_cell_flags(C(t, 7, 0)) == AER_CELL_WIDE_SPACER && GWRAP(t, 0) && !GPAD(t, 0));
     CHECK(aer_cell_cp(C(t, 0, 1)) == 'e');
     CHECK(aer_cell_cp(C(t, 0, 0)) == 'a' && aer_cell_cp(C(t, 1, 0)) == 'b' && aer_cell_cp(C(t, 2, 0)) == 0x65e5);
     CHECK(invariants(t));
@@ -291,7 +344,7 @@ static void test_cursor(void)
     CHECK(aer_term_resize(t, 5, 6) == 0);
     CHECK(aer_term_get_cursor(t).x == 4 && aer_term_get_cursor(t).y == 1 && t->pending_wrap);
     feed(t, "k"); /* continues on a new row, the line stays one logical line */
-    CHECK(aer_cell_flags(C(t, 4, 1)) & AER_CELL_WRAPPED);
+    CHECK(GWRAP(t, 1));
     CHECK(aer_cell_cp(C(t, 0, 2)) == 'k' && aer_term_get_cursor(t).x == 1 && aer_term_get_cursor(t).y == 2);
     CHECK(aer_term_resize(t, 20, 6) == 0);
     CHECK(row_is(t, 0, "abcdefghijk") && aer_term_get_cursor(t).x == 11 && aer_term_get_cursor(t).y == 0);
@@ -383,7 +436,7 @@ static void test_alt_screen(void)
     CHECK(t->cur == 1);
     CHECK(aer_term_resize(t, 6, 4) == 0);
     /* alternate screen: truncated, not reflowed */
-    CHECK(row_is(t, 0, "ALTERN") && !(aer_cell_flags(C(t, 5, 0)) & AER_CELL_WRAPPED) && row_is(t, 1, "SCREEN"));
+    CHECK(row_is(t, 0, "ALTERN") && !((*aer_row_meta(&t->grid[1], 0u)) & AER_ROW_WRAPPED) && row_is(t, 1, "SCREEN"));
     CHECK(invariants(t));
     feed(t, "\x1b[?1049l");
     CHECK(t->cur == 0);
@@ -479,6 +532,7 @@ static void test_property(void)
     static const char *pieces[] = {
         "hello", " ", "  ", "x", "0123456789", "\r\n", "\r\n", "\xe6\x97\xa5", "\xe6\x97\xa5\xe6\x97\xa5",
         "\xf0\x9f\x98\x80", "e\xcc\x81", "\x1b[31m", "\x1b[0m", "\x1b[44;1m", "\t", "w",
+        "\x1b]133;A\x07", "\x1b]133;D;3\x07", "\x1b]133;C\x07",
     };
     static uint32_t a[1 << 17], b[1 << 17];
     unsigned iters = 0;
@@ -544,6 +598,7 @@ static void test_chaos(void)
         "\x1b[K", "\x1b[1K", "\x1b[J", "\x1b[1J", "\x1b[2J", "\x1b[3J", "\x1b[3@", "\x1b[2P", "\x1b[2L", "\x1b[M",
         "\x1b[2;4r", "\x1b[r", "\x1b[S", "\x1b[T", "\x1b" "7", "\x1b" "8", "\x1b[?1049h", "\x1b[?1049l", "\x1b[?7l",
         "\x1b[?7h", "\x1b[4h", "\x1b[4l", "\x1b[44m", "\x1b[0m", "\t", "\x1b" "M", "\x1b" "D", "abcdefghijklmnopqrstuvwxyz",
+        "\x1b]133;A\x07", "\x1b]133;D;7\x07", "\x1b]133;B\x07", "\x1b" "c",
     };
     for (int it = 0; it < 300; it++) {
         aer_term *t = mk((uint16_t)(1 + rnd() % 90), (uint16_t)(1 + rnd() % 25), rnd() % 3 ? 20000u : 300u);
@@ -588,6 +643,7 @@ static void bench_reflow(void)
 int main(void)
 {
     test_round_trip();
+    test_padded_marks_round_trip();
     test_hard_newlines_and_soft_wrap();
     test_wide_and_marks_and_sgr();
     test_cursor();

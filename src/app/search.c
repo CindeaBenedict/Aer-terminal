@@ -43,7 +43,7 @@ static bool row_wrapped(const aer_search_src *s, long line)
 {
     uint16_t len = 0;
     const aer_cell *r = s->row(s->ctx, line, &len);
-    return r && len == s->cols && len > 0 && (aer_cell_flags(&r[len - 1]) & AER_CELL_WRAPPED);
+    return r && len == s->cols && len > 0 && s->flags && (s->flags(s->ctx, line) & AER_LINE_WRAPPED);
 }
 
 /* First line of the logical line (chunk) containing `line`. */

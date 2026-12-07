@@ -136,7 +136,10 @@ void aer_reset_state(aer_term *t)
     if (t->prog_state) t->prog_changed = true;
     t->prog_state = t->prog_value = 0;
     for (unsigned k = 0; k < AER_COLOR_SLOTS; k++) col_put(t, k, false, 0);
-    for (int s = 0; s < 2; s++) memset(t->grid[s].cells, 0, (size_t)t->cols * t->rows * sizeof(aer_cell));
+    for (int s = 0; s < 2; s++) {
+        memset(t->grid[s].cells, 0, (size_t)t->cols * t->rows * sizeof(aer_cell));
+        memset(t->grid[s].meta, 0, (size_t)t->rows * sizeof *t->grid[s].meta); /* wrap bits and OSC 133 marks */
+    }
     aer_tabs_reset(t);
     t->cx = t->cy = 0;
     t->pending_wrap = false;
@@ -916,6 +919,37 @@ static void osc9(aer_term *t, const uint8_t *s, size_t n);
 static void osc777(aer_term *t, const uint8_t *s, size_t n);
 static void osc99(aer_term *t, const uint8_t *s, size_t n);
 
+/* OSC 133 (semantic prompts, FinalTerm/iTerm2/kitty): A prompt start, B input start, C output
+ * start, D;status command done. The mark goes on the cursor's row of the current grid. Anything
+ * after the letter other than D's first numeric parameter (aid=, cl=, ...) is ignored; unknown
+ * letters are ignored silently. Never answers: the marks only annotate rows, and whatever writes to
+ * the terminal can forge them, so nothing may act on them without the user. */
+static void osc133(aer_term *t, const uint8_t *s, size_t n)
+{
+    if (n == 0 || (n > 1 && s[1] != ';')) return;
+    uint32_t *m = aer_row_meta(&t->grid[t->cur], t->cy);
+    switch (s[0]) {
+    case 'A': *m |= AER_LINE_PROMPT; break;
+    case 'B': *m |= AER_LINE_INPUT; break;
+    case 'C': *m |= AER_LINE_OUTPUT; break;
+    case 'D': {
+        uint32_t v = 0;
+        bool num = false, ok = n > 2;
+        size_t i = 2;
+        for (; i < n && s[i] != ';'; i++) {
+            if (s[i] < '0' || s[i] > '9') { ok = false; break; }
+            num = true;
+            if (v < 100000u) v = v * 10 + (uint32_t)(s[i] - '0'); /* saturates: only 0..255 is kept */
+        }
+        *m &= ~(uint32_t)(AER_LINE_STATUS | AER_ROW_STATUS_MASK); /* the last D wins, with or without a status */
+        *m |= AER_LINE_DONE;
+        if (ok && num) *m |= AER_LINE_STATUS | ((v > 255u ? 255u : v) << AER_ROW_STATUS_SHIFT);
+        break;
+    }
+    default: break;
+    }
+}
+
 void aer_do_osc(aer_term *t)
 {
     aer_parser *p = &t->p;
@@ -939,6 +973,7 @@ void aer_do_osc(aer_term *t)
     if (ps == 9) { osc9(t, osc + i, n - i); return; }
     if (ps == 777) { osc777(t, osc + i, n - i); return; }
     if (ps == 99) { osc99(t, osc + i, n - i); return; }
+    if (ps == 133) { osc133(t, osc + i, n - i); return; }
     if (ps != 0 && ps != 2) {
         aer_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
         return;
