@@ -172,6 +172,19 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       - screenshots of the copy cursor, the visual-line highlight and the label;
       - the owner's clipboard was saved and restored byte-identical (text/plain;charset=utf-8).
     - Cost: text +8.0 KB, including P2c.
+  - **P4b command palette (lead, done):**
+    - `keybindings.command-palette` defaults to ctrl+shift+p.
+    - It is a centred popover (shares the menu code) listing every keybinding action with its
+      shortcut. Typing filters, case-insensitive: substring matches first, then subsequence
+      matches. Up/Down/Tab/PgUp/PgDn move, Enter or a click runs, Escape closes.
+    - It works from the Settings tab (it leaves Settings first, unless the action is Settings).
+    - The key actions moved from `on_key` into `run_action(g, p, id)`, which shortcuts and the
+      palette share.
+    - Evidence:
+      - gate 6 builds 15/15, 0 warnings;
+      - ASan replays: `spl` → the 3 split actions with their shortcuts (screenshot);
+        `new tab` + Return opened tab 2 (screenshot);
+      - the context menu still renders and navigates (screenshot).
   - **Next:** integrate P1c-1/2; GUI prompt navigation and copy-last-output; shell integration
     scripts; then P1c-3 underlines and P1c-4 OSC 8 (threat review first); P3 graphics.
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are

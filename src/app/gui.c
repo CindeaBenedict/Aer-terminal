@@ -6,6 +6,7 @@
  * runs while idle (blink stops after 10 s idle). */
 #include "gui.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -141,10 +142,14 @@ struct gui {
     bool set_active;        /* the Settings tab is shown instead of the current terminal tab */
     uint64_t set_mod;       /* frame that last changed the Settings page */
     char about[6][320];     /* About page lines, refreshed when the page is drawn */
-    struct {                /* context menu (popover): tab or pane actions */
+    struct {                /* context menu or command palette (popover) */
         bool open, armed;   /* armed: a press landed inside, so its release may activate */
+        bool palette;       /* command palette: a filter line above the items, scrolled list */
         int x, y, w, ih, n, sel;
-        struct { uint8_t act; int16_t key; const char *label; } it[8];
+        int top, vis;       /* palette: first shown item, rows shown */
+        char q[64];         /* palette filter */
+        size_t qn;
+        struct { uint8_t act; int16_t key; const char *label; } it[64];
     } menu;
 
     bool blink_on, blink_armed;
@@ -1029,7 +1034,8 @@ static size_t term_marks(void *ctx, const aer_cell *c, uint32_t *out, size_t cap
 static void render_frame(gui *g);
 static void draw_menu(gui *g, aer_canvas *cv);
 static void menu_close(gui *g);
-static bool menu_key(gui *g, uint32_t ks);
+static bool menu_key(gui *g, uint32_t ks, const char *text, size_t len);
+static void palette_open(gui *g);
 static void menu_open_pane(gui *g, int x, int y);
 static void settings_show(gui *g);
 static void settings_close(gui *g);
@@ -1958,6 +1964,73 @@ static void arrange(gui *g, int mode);
 
 static void key_to_pane(gui *g, pane *p, const aer_key_event *ev);
 
+/* A key-bound action (AER_SET_KEY_*), from a shortcut or the command palette. False if id is not
+ * one this function runs. */
+static bool run_action(gui *g, pane *p, int id)
+{
+    long page = p->rows > 1 ? p->rows - 1 : 1;
+    tab *t = cur_tab(g);
+    aer_rect area = content_area(g);
+    switch (id) {
+    case AER_SET_KEY_COPY: copy_selection(p, AER_SEL_CLIPBOARD); return true;
+    case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); return true; /* swallowed while searching */
+    case AER_SET_KEY_SEARCH: copy_close(g); search_toggle(g, p); return true;
+    case AER_SET_KEY_COPY_MODE: copy_toggle(g, p); return true;
+    case AER_SET_KEY_PALETTE: palette_open(g); return true;
+    case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return true;
+    case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return true;
+    case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return true;
+    case AER_SET_KEY_PAGE_UP: set_view(p, p->view_off + page); return true;
+    case AER_SET_KEY_PAGE_DOWN: set_view(p, p->view_off - page); return true;
+    case AER_SET_KEY_SCROLL_TOP: set_view(p, LONG_MAX); return true;
+    case AER_SET_KEY_SCROLL_BOTTOM: set_view(p, 0); return true;
+    case AER_SET_KEY_NEW_TAB: new_tab(g); return true;
+    case AER_SET_KEY_CLOSE: pane_remove(g, p); return true;
+    case AER_SET_KEY_NEXT_TAB: switch_tab(g, (g->cur + 1) % g->ntabs); return true;
+    case AER_SET_KEY_PREV_TAB: switch_tab(g, (g->cur + g->ntabs - 1) % g->ntabs); return true;
+    case AER_SET_KEY_SPLIT_RIGHT: split(g, p, AER_SPLIT_H); return true;
+    case AER_SET_KEY_SPLIT_DOWN: split(g, p, AER_SPLIT_V); return true;
+    case AER_SET_KEY_FOCUS_LEFT:
+    case AER_SET_KEY_FOCUS_RIGHT:
+    case AER_SET_KEY_FOCUS_UP:
+    case AER_SET_KEY_FOCUS_DOWN: {
+        static const enum aer_dir dirs[] = { AER_DIR_LEFT, AER_DIR_RIGHT, AER_DIR_UP, AER_DIR_DOWN };
+        int a = id - AER_SET_KEY_FOCUS_LEFT;
+        if (aer_layout_focus_dir(&t->lay, area, g->gap, dirs[a])) focus_changed(g, p);
+        return true;
+    }
+    case AER_SET_KEY_ZOOM: aer_layout_toggle_zoom(&t->lay); place_tab(g); return true;
+    case AER_SET_KEY_RESIZE_LEFT:
+    case AER_SET_KEY_RESIZE_RIGHT:
+    case AER_SET_KEY_RESIZE_UP:
+    case AER_SET_KEY_RESIZE_DOWN: {
+        static const enum aer_dir dirs[] = { AER_DIR_LEFT, AER_DIR_RIGHT, AER_DIR_UP, AER_DIR_DOWN };
+        int a = id - AER_SET_KEY_RESIZE_LEFT;
+        if (t->lay.zoomed < 0 && aer_layout_resize(&t->lay, dirs[a], 0.05f)) place_tab(g);
+        return true;
+    }
+    case AER_SET_KEY_BALANCE: aer_layout_balance(&t->lay); place_tab(g); return true;
+    case AER_SET_KEY_SPLIT_AUTO: split(g, p, -1); return true;
+    case AER_SET_KEY_NEXT_LAYOUT: arrange(g, t->arrange); return true;
+    case AER_SET_KEY_LAYOUT_COLUMNS: arrange(g, AER_ARRANGE_COLUMNS); return true;
+    case AER_SET_KEY_LAYOUT_ROWS: arrange(g, AER_ARRANGE_ROWS); return true;
+    case AER_SET_KEY_LAYOUT_GRID: arrange(g, AER_ARRANGE_GRID); return true;
+    case AER_SET_KEY_LAYOUT_MAIN: arrange(g, AER_ARRANGE_MAIN); return true;
+    case AER_SET_KEY_SIDEBAR: side_toggle(g); return true;
+    case AER_SET_KEY_SETTINGS: settings_show(g); return true;
+    case AER_SET_KEY_FOCUS_MODE: focus_mode_toggle(g); return true;
+    case AER_SET_KEY_MOVE_TAB_LEFT: move_tab(g, g->cur - 1); return true;
+    case AER_SET_KEY_MENU: { /* at the cursor cell of the focused pane */
+        const aer_metrics *m = aer_font_metrics(g->font);
+        aer_cursor c = aer_term_get_cursor(p->s.term);
+        menu_open_pane(g, p->box.x + g->pad + c.x * m->cw, p->box.y + g->pad + (c.y + 1) * m->ch);
+        return true;
+    }
+    case AER_SET_KEY_MOVE_TAB_RIGHT: move_tab(g, g->cur + 1); return true;
+    default: return false;
+    }
+}
+
 static void on_key(void *ud, const aer_key_event *ev)
 {
     gui *g = ud;
@@ -1970,68 +2043,10 @@ static void on_key(void *ud, const aer_key_event *ev)
     unsigned mods = ev->mods;
     activity(g);
     if (trace_on > 0 && stats.key_t0 == 0) stats.key_t0 = now_ms();
-    long page = p->rows > 1 ? p->rows - 1 : 1;
-    tab *t = cur_tab(g);
-    aer_rect area = content_area(g);
-    if (menu_key(g, ks)) return;
+    if (menu_key(g, ks, text, len)) return;
     if (g->set_active) { settings_key(g, ks, text, len, mods); return; }
-    switch (aer_keymap_lookup(&g->keymap, ks, mods)) {
-    case AER_SET_KEY_COPY: copy_selection(p, AER_SEL_CLIPBOARD); return;
-    case AER_SET_KEY_PASTE: if (!g->search_p) aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); return;
-    case AER_SET_KEY_SEARCH: copy_close(g); search_toggle(g, p); return;
-    case AER_SET_KEY_COPY_MODE: copy_toggle(g, p); return;
-    case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
-    case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return;
-    case AER_SET_KEY_FONT_RESET: font_delta(g, 0); return;
-    case AER_SET_KEY_PAGE_UP: set_view(p, p->view_off + page); return;
-    case AER_SET_KEY_PAGE_DOWN: set_view(p, p->view_off - page); return;
-    case AER_SET_KEY_SCROLL_TOP: set_view(p, LONG_MAX); return;
-    case AER_SET_KEY_SCROLL_BOTTOM: set_view(p, 0); return;
-    case AER_SET_KEY_NEW_TAB: new_tab(g); return;
-    case AER_SET_KEY_CLOSE: pane_remove(g, p); return;
-    case AER_SET_KEY_NEXT_TAB: switch_tab(g, (g->cur + 1) % g->ntabs); return;
-    case AER_SET_KEY_PREV_TAB: switch_tab(g, (g->cur + g->ntabs - 1) % g->ntabs); return;
-    case AER_SET_KEY_SPLIT_RIGHT: split(g, p, AER_SPLIT_H); return;
-    case AER_SET_KEY_SPLIT_DOWN: split(g, p, AER_SPLIT_V); return;
-    case AER_SET_KEY_FOCUS_LEFT:
-    case AER_SET_KEY_FOCUS_RIGHT:
-    case AER_SET_KEY_FOCUS_UP:
-    case AER_SET_KEY_FOCUS_DOWN: {
-        static const enum aer_dir dirs[] = { AER_DIR_LEFT, AER_DIR_RIGHT, AER_DIR_UP, AER_DIR_DOWN };
-        int a = aer_keymap_lookup(&g->keymap, ks, mods) - AER_SET_KEY_FOCUS_LEFT;
-        if (aer_layout_focus_dir(&t->lay, area, g->gap, dirs[a])) focus_changed(g, p);
-        return;
-    }
-    case AER_SET_KEY_ZOOM: aer_layout_toggle_zoom(&t->lay); place_tab(g); return;
-    case AER_SET_KEY_RESIZE_LEFT:
-    case AER_SET_KEY_RESIZE_RIGHT:
-    case AER_SET_KEY_RESIZE_UP:
-    case AER_SET_KEY_RESIZE_DOWN: {
-        static const enum aer_dir dirs[] = { AER_DIR_LEFT, AER_DIR_RIGHT, AER_DIR_UP, AER_DIR_DOWN };
-        int a = aer_keymap_lookup(&g->keymap, ks, mods) - AER_SET_KEY_RESIZE_LEFT;
-        if (t->lay.zoomed < 0 && aer_layout_resize(&t->lay, dirs[a], 0.05f)) place_tab(g);
-        return;
-    }
-    case AER_SET_KEY_BALANCE: aer_layout_balance(&t->lay); place_tab(g); return;
-    case AER_SET_KEY_SPLIT_AUTO: split(g, p, -1); return;
-    case AER_SET_KEY_NEXT_LAYOUT: arrange(g, t->arrange); return;
-    case AER_SET_KEY_LAYOUT_COLUMNS: arrange(g, AER_ARRANGE_COLUMNS); return;
-    case AER_SET_KEY_LAYOUT_ROWS: arrange(g, AER_ARRANGE_ROWS); return;
-    case AER_SET_KEY_LAYOUT_GRID: arrange(g, AER_ARRANGE_GRID); return;
-    case AER_SET_KEY_LAYOUT_MAIN: arrange(g, AER_ARRANGE_MAIN); return;
-    case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
-    case AER_SET_KEY_SETTINGS: settings_show(g); return;
-    case AER_SET_KEY_FOCUS_MODE: focus_mode_toggle(g); return;
-    case AER_SET_KEY_MOVE_TAB_LEFT: move_tab(g, g->cur - 1); return;
-    case AER_SET_KEY_MENU: { /* at the cursor cell of the focused pane */
-        const aer_metrics *m = aer_font_metrics(g->font);
-        aer_cursor c = aer_term_get_cursor(p->s.term);
-        menu_open_pane(g, p->box.x + g->pad + c.x * m->cw, p->box.y + g->pad + (c.y + 1) * m->ch);
-        return;
-    }
-    case AER_SET_KEY_MOVE_TAB_RIGHT: move_tab(g, g->cur + 1); return;
-    default: break;
-    }
+    int id = aer_keymap_lookup(&g->keymap, ks, mods);
+    if (id >= 0 && run_action(g, p, id)) return;
     if (g->copy_p) { copy_key(g, ks, mods); return; }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }
     key_to_pane(g, p, ev);
@@ -2344,6 +2359,7 @@ static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsi
     case AER_SET_KEY_SIDEBAR: side_toggle(g); return;
     case AER_SET_KEY_FOCUS_MODE: focus_mode_toggle(g); return;
     case AER_SET_KEY_SETTINGS: switch_tab(g, g->cur); return;
+    case AER_SET_KEY_PALETTE: palette_open(g); return;
     case AER_SET_KEY_CLOSE: settings_close(g); return;
     case AER_SET_KEY_PASTE: aer_win_request_paste(g->win, AER_SEL_CLIPBOARD); return;
     case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return;
@@ -2357,7 +2373,10 @@ static void settings_key(gui *g, uint32_t ks, const char *text, size_t len, unsi
 
 /* ---- context menu ---- */
 enum menu_act { MA_NEW_TAB = 1, MA_MOVE_LEFT, MA_MOVE_RIGHT, MA_CLOSE_OTHERS, MA_CLOSE_TAB, MA_COPY, MA_PASTE,
-                MA_SPLIT_RIGHT, MA_SPLIT_DOWN, MA_SPLIT_AUTO, MA_ZOOM, MA_FOCUS_MODE, MA_CLOSE_PANE };
+                MA_SPLIT_RIGHT, MA_SPLIT_DOWN, MA_SPLIT_AUTO, MA_ZOOM, MA_FOCUS_MODE, MA_CLOSE_PANE,
+                MA_ACTION /* palette: run the key action in .key */ };
+
+static bool run_action(gui *g, pane *p, int id);
 
 static void menu_add(gui *g, int act, int key, const char *label)
 {
@@ -2395,8 +2414,74 @@ static void menu_show(gui *g, int x, int y)
     if (g->menu.x < 0) g->menu.x = 0;
     g->menu.open = true;
     g->menu.armed = false;
+    g->menu.palette = false;
     g->menu.sel = -1;
+    g->menu.top = 0;
+    g->menu.vis = g->menu.n;
     mark_title(g);
+}
+
+/* ---- command palette: every key action by name ---- */
+
+static bool fuzzy_has(const char *label, const char *q, size_t qn, bool substring)
+{
+    if (!qn) return true;
+    if (substring) {
+        for (const char *s = label; *s; s++) {
+            size_t i = 0;
+            while (i < qn && s[i] && tolower((unsigned char)s[i]) == tolower((unsigned char)q[i])) i++;
+            if (i == qn) return true;
+        }
+        return false;
+    }
+    size_t i = 0; /* subsequence */
+    for (const char *s = label; *s && i < qn; s++)
+        if (tolower((unsigned char)*s) == tolower((unsigned char)q[i])) i++;
+    return i == qn;
+}
+
+/* Items matching the filter: substring matches first, then subsequence matches. */
+static void palette_fill(gui *g)
+{
+    g->menu.n = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0; i < aer_settings_count; i++) {
+            if (strcmp(aer_settings[i].section, "keybindings") || i == AER_SET_KEY_PALETTE) continue;
+            const char *lb = aer_settings[i].label;
+            bool sub = fuzzy_has(lb, g->menu.q, g->menu.qn, true);
+            if (pass == 0 ? sub : !sub && fuzzy_has(lb, g->menu.q, g->menu.qn, false)) menu_add(g, MA_ACTION, (int)i, lb);
+        }
+    g->menu.sel = g->menu.n ? 0 : -1;
+    g->menu.top = 0;
+    mark_bg(g); /* the list height changes: repaint what was under it */
+    mark_title(g);
+}
+
+static void palette_open(gui *g)
+{
+    const aer_metrics *m = aer_font_metrics(g->font);
+    menu_close(g);
+    g->tab_drag = false;
+    g->menu.qn = 0;
+    g->menu.q[0] = 0;
+    palette_fill(g); /* all actions: the width fits the longest */
+    menu_show(g, 0, 0);
+    int w = g->menu.w > scaled(g, 480) ? g->menu.w : scaled(g, 480);
+    g->menu.w = w < g->dev_w ? w : g->dev_w;
+    g->menu.x = (g->dev_w - g->menu.w) / 2;
+    g->menu.y = g->bar_h + scaled(g, 12);
+    int room = (g->dev_h - g->menu.y - scaled(g, 12)) / g->menu.ih - 1; /* minus the filter line */
+    g->menu.vis = room < 12 ? (room > 1 ? room : 1) : 12;
+    g->menu.palette = true;
+    g->menu.sel = g->menu.n ? 0 : -1;
+    (void)m;
+}
+
+static void palette_scroll(gui *g)
+{
+    if (g->menu.sel < g->menu.top) g->menu.top = g->menu.sel;
+    if (g->menu.sel >= g->menu.top + g->menu.vis) g->menu.top = g->menu.sel - g->menu.vis + 1;
+    if (g->menu.top < 0) g->menu.top = 0;
 }
 
 static void menu_close(gui *g)
@@ -2442,8 +2527,14 @@ static void menu_open_pane(gui *g, int x, int y)
 static void menu_run(gui *g, int i)
 {
     if (i < 0 || i >= g->menu.n) return;
-    int act = g->menu.it[i].act;
+    int act = g->menu.it[i].act, key = g->menu.it[i].key;
     menu_close(g);
+    if (act == MA_ACTION) {
+        if (g->set_active && key != AER_SET_KEY_SETTINGS) switch_tab(g, g->cur); /* back to the panes */
+        pane *fp = focused(g);
+        if (fp) run_action(g, fp, key);
+        return;
+    }
     pane *p = focused(g);
     tab *t = cur_tab(g);
     switch (act) {
@@ -2470,8 +2561,11 @@ static void menu_run(gui *g, int i)
 static int menu_index(gui *g, double lx, double ly)
 {
     int x = (int)(lx * g->wst.scale), y = (int)(ly * g->wst.scale) - g->menu.y - scaled(g, 4);
+    if (g->menu.palette) y -= g->menu.ih; /* the filter line */
     if (x < g->menu.x || x >= g->menu.x + g->menu.w || y < 0) return -1;
     int i = y / g->menu.ih;
+    if (i >= g->menu.vis) return -1;
+    i += g->menu.top;
     return i < g->menu.n ? i : -1;
 }
 
@@ -2489,10 +2583,37 @@ static void menu_pointer(gui *g, enum aer_ptr_ev ev, double x, double y, int but
     }
 }
 
-static bool menu_key(gui *g, uint32_t ks)
+static bool menu_key(gui *g, uint32_t ks, const char *text, size_t len)
 {
     if (!g->menu.open) return false;
     int n = g->menu.n, s = g->menu.sel;
+    if (g->menu.palette) {
+        switch (ks) {
+        case XKB_KEY_BackSpace:
+            while (g->menu.qn > 0 && ((unsigned char)g->menu.q[g->menu.qn - 1] & 0xc0) == 0x80) g->menu.qn--;
+            if (g->menu.qn > 0) g->menu.qn--;
+            g->menu.q[g->menu.qn] = 0;
+            palette_fill(g);
+            return true;
+        case XKB_KEY_Escape: case XKB_KEY_Down: case XKB_KEY_Up: case XKB_KEY_Tab: case XKB_KEY_ISO_Left_Tab:
+        case XKB_KEY_Return: case XKB_KEY_KP_Enter: case XKB_KEY_Page_Up: case XKB_KEY_Page_Down:
+            break;
+        default:
+            if (len && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f && len < sizeof g->menu.q - g->menu.qn) {
+                memcpy(g->menu.q + g->menu.qn, text, len);
+                g->menu.qn += len;
+                g->menu.q[g->menu.qn] = 0;
+                palette_fill(g);
+            }
+            return true;
+        }
+        if (n == 0 && ks != XKB_KEY_Escape) return true;
+        if (ks == XKB_KEY_Page_Up) { s = s - g->menu.vis < 0 ? 0 : s - g->menu.vis; goto moved; }
+        if (ks == XKB_KEY_Page_Down) { s = s + g->menu.vis >= n ? n - 1 : s + g->menu.vis; goto moved; }
+    } else {
+        (void)text;
+        (void)len;
+    }
     switch (ks) {
     case XKB_KEY_Escape: menu_close(g); return true;
     case XKB_KEY_Down: case XKB_KEY_Tab: s = s < 0 ? 0 : (s + 1) % n; break;
@@ -2504,7 +2625,9 @@ static bool menu_key(gui *g, uint32_t ks)
         return true;
     default: return true; /* other keys are swallowed while the menu is open */
     }
+moved:
     g->menu.sel = s;
+    if (g->menu.palette) palette_scroll(g);
     mark_title(g);
     return true;
 }
@@ -2512,12 +2635,23 @@ static bool menu_key(gui *g, uint32_t ks)
 static void draw_menu(gui *g, aer_canvas *cv)
 {
     const aer_metrics *m = aer_font_metrics(g->font);
-    int x = g->menu.x, y = g->menu.y, w = g->menu.w, v = scaled(g, 4), h = g->menu.n * g->menu.ih + 2 * v;
+    bool pal = g->menu.palette;
+    int shown = g->menu.n < g->menu.vis ? g->menu.n : g->menu.vis;
+    int rows = pal ? (shown > 0 ? shown : 1) + 1 : g->menu.n; /* the palette: a filter line, then results */
+    int x = g->menu.x, y = g->menu.y, w = g->menu.w, v = scaled(g, 4), h = rows * g->menu.ih + 2 * v;
     int r = scaled(g, 8), hair = scaled(g, 1) > 1 ? scaled(g, 1) : 1, pad = scaled(g, 12);
     aer_fill_rounded(cv, x, y, w, h, r, g->pal.border, 255);
     aer_fill_rounded(cv, x + hair, y + hair, w - 2 * hair, h - 2 * hair, r - hair, g->pal.surface_raised, 255);
-    for (int i = 0; i < g->menu.n; i++) {
-        int iy = y + v + i * g->menu.ih;
+    if (pal) {
+        int base = y + v + (g->menu.ih - m->ch) / 2 + m->ascent;
+        int tw = draw_text(g, cv, x + pad, base, g->menu.qn ? g->menu.q : "", g->pal.text, w - 2 * pad - m->cw);
+        if (!g->menu.qn) draw_text(g, cv, x + pad + m->cw, base, "Run an action", g->pal.text_muted, w - 2 * pad - m->cw);
+        aer_fill(cv, x + pad + tw, y + v + (g->menu.ih - m->ch) / 2, m->line, m->ch, g->pal.accent, 255); /* caret */
+        aer_fill(cv, x + hair, y + v + g->menu.ih - hair, w - 2 * hair, hair, g->pal.border, 255);
+        if (!g->menu.n) draw_text(g, cv, x + pad, base + g->menu.ih, "No matching action", g->pal.text_muted, w - 2 * pad);
+    }
+    for (int i = pal ? g->menu.top : 0; i < g->menu.n && i < (pal ? g->menu.top + g->menu.vis : g->menu.n); i++) {
+        int iy = y + v + (pal ? i - g->menu.top + 1 : i) * g->menu.ih;
         if (i == g->menu.sel)
             aer_fill_rounded(cv, x + v, iy, w - 2 * v, g->menu.ih, scaled(g, 6), g->pal.selection, 255);
         int base = iy + (g->menu.ih - m->ch) / 2 + m->ascent;
