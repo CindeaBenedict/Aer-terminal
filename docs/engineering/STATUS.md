@@ -3,6 +3,43 @@
 Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
 `docs/engineering/AUDIT-2026-12-07.md` (feature matrix, blockers, work order P1–P5).
 - **Current phase P1 (core protocols, no new dependencies).**
+  - **P1a kitty keyboard protocol + modifyOtherKeys (done, lead):**
+    - Core: per-screen flag stacks (16 entries, oldest evicted), push/pop/set (modes 1–3)/query.
+      XTMODKEYS `CSI > 4 ; n m` and XTQMODKEYS `CSI ? 4 m`.
+    - Encoder `aer_key_encode_event` (`src/app/input.c`): flags 1/2/4/8/16 per the spec (fetched
+      2026-12-07): legacy Enter/Tab/BS, F3 as `13~`, keypad and PUA codes, modifier keys with
+      their own bit, lock bits only under flag 8, PC-101 base-layout key from evdev codes,
+      associated text. modifyOtherKeys levels 1 and 2 (`CSI 27 ; m ; code ~`).
+    - Wayland now emits release and repeat (`include/aer/key.h`). The GUI forwards a release only
+      if that key's press went to the PTY.
+    - Not done: hyper/meta modifiers; when one of a pair of modifier keys is released while the
+      other is held, its bit is cleared (spec: kept).
+  - **P1b colour queries and theme reporting (done, lead):**
+    - OSC 4/10/11/12 set and `?` query, with replies that mirror the BEL/ST terminator.
+      OSC 10 chains to 11/12. OSC 104/110/111/112 reset; RIS clears.
+    - Specs accepted: `rgb:` (1–4 hex digits) and `#` forms. X11 colour names are not supported.
+    - `CSI ? 996 n` and mode 2031 (`CSI ? 997 ; 1|2 n` when darkness changes).
+    - The GUI feeds the theme as base colours. A pane with overrides draws with a private palette,
+      padding included.
+    - **Policy change:** colour queries were deliberately unanswered before; the goal requires
+      them. Replies contain only stored colours and are built from no stream bytes (hostile
+      test). Response queue: 256 B → 1 KiB.
+  - **Evidence:**
+    - gcc/clang × debug/sanitize/release 13/13, 0 warnings.
+    - Exact-byte tests for every flag (spec examples marked), plus a 32-flag × mods × action ×
+      cap sweep with no overflow and no C0 inside CSI.
+    - fuzz_term 91 s / 743,765 runs (keyboard) and 91 s / 464,675 runs (colours), both clean.
+    - ASan GUI replays: keys → `CSI 99;5u`, `CSI 27u`, `CSI 13;2u`, `a`, `CSI 120;3u`. Colour
+      replies were correct, and an OSC 11 `#204060` frame dump plus a green palette-1 override
+      were verified. LSan: fontconfig baseline only.
+    - A bug the GUI check found and fixed: the theme report was pushed with a trailing NUL.
+      Reply tests now compare lengths.
+  - **Cost:** stripped gcc release 305,976 → 322,360 B (+16 KB, page-rounded); about +2.9 KB per
+    terminal. No parser hot-path change (only the OSC terminator is stored).
+  - **Not verified:** real key release from a compositor (the replay sends presses only). Needs
+    the owner to run `kitten show-key -m kitty` or nvim/Claude Code inside aer.
+  - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
+    ignored; deleting them was declined by the permission check, so they are left.
 - **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`
   headers (runtime libs present); KDE/Hyprland/Sway sessions; perf_event_paranoid; Frama-C;
   WezTerm; publishing.

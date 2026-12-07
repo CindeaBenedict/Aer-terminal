@@ -184,3 +184,206 @@ size_t aer_mouse_encode(enum aer_mouse_kind kind, int button, bool held, unsigne
     return n > 0 && (size_t)n < cap ? (size_t)n : 0;
 }
 
+
+/* ---- kitty keyboard protocol / modifyOtherKeys ---- */
+
+/* evdev KEY_* codes 2..53 on PC-101 US (unshifted). */
+uint32_t aer_key_pc101(uint32_t kc)
+{
+    static const char row[] = "\0\0" "1234567890-=\0\0" "qwertyuiop[]\0\0" "asdfghjkl;'`\0\\" "zxcvbnm,./";
+    if (kc == 57) return ' ';
+    if (kc < sizeof row - 1 && row[kc]) return (uint8_t)row[kc];
+    return 0;
+}
+
+enum { KF_NONE, KF_LETTER, KF_TILDE, KF_U }; /* functional key form */
+typedef struct { uint8_t form; char letter; uint32_t num; uint8_t modbit; } kfunc;
+
+/* Non-text keys: legacy-form keys, special C0 keys and the PUA table. form KF_NONE = text key. */
+static kfunc key_func(uint32_t ks)
+{
+    kfunc f = { KF_NONE, 0, 0, 0 };
+#define L(k, c) case k: f.form = KF_LETTER; f.letter = c; f.num = 1; return f;
+#define T(k, n) case k: f.form = KF_TILDE; f.num = n; return f;
+#define U(k, n) case k: f.form = KF_U; f.num = n; return f;
+#define M(k, n, b) case k: f.form = KF_U; f.num = n; f.modbit = b; return f;
+    switch (ks) {
+    L(XKB_KEY_Up, 'A') L(XKB_KEY_Down, 'B') L(XKB_KEY_Right, 'C') L(XKB_KEY_Left, 'D')
+    L(XKB_KEY_Home, 'H') L(XKB_KEY_End, 'F') L(XKB_KEY_F1, 'P') L(XKB_KEY_F2, 'Q') L(XKB_KEY_F4, 'S')
+    T(XKB_KEY_Insert, 2) T(XKB_KEY_Delete, 3) T(XKB_KEY_Page_Up, 5) T(XKB_KEY_Page_Down, 6)
+    T(XKB_KEY_F3, 13) T(XKB_KEY_F5, 15) T(XKB_KEY_F6, 17) T(XKB_KEY_F7, 18) T(XKB_KEY_F8, 19)
+    T(XKB_KEY_F9, 20) T(XKB_KEY_F10, 21) T(XKB_KEY_F11, 23) T(XKB_KEY_F12, 24)
+    U(XKB_KEY_Escape, 27) U(XKB_KEY_Return, 13) U(XKB_KEY_Tab, 9) U(XKB_KEY_ISO_Left_Tab, 9)
+    U(XKB_KEY_BackSpace, 127)
+    U(XKB_KEY_Caps_Lock, 57358) U(XKB_KEY_Scroll_Lock, 57359) U(XKB_KEY_Num_Lock, 57360)
+    U(XKB_KEY_Print, 57361) U(XKB_KEY_Pause, 57362) U(XKB_KEY_Menu, 57363)
+    U(XKB_KEY_KP_0, 57399) U(XKB_KEY_KP_1, 57400) U(XKB_KEY_KP_2, 57401) U(XKB_KEY_KP_3, 57402)
+    U(XKB_KEY_KP_4, 57403) U(XKB_KEY_KP_5, 57404) U(XKB_KEY_KP_6, 57405) U(XKB_KEY_KP_7, 57406)
+    U(XKB_KEY_KP_8, 57407) U(XKB_KEY_KP_9, 57408) U(XKB_KEY_KP_Decimal, 57409)
+    U(XKB_KEY_KP_Divide, 57410) U(XKB_KEY_KP_Multiply, 57411) U(XKB_KEY_KP_Subtract, 57412)
+    U(XKB_KEY_KP_Add, 57413) U(XKB_KEY_KP_Enter, 57414) U(XKB_KEY_KP_Equal, 57415)
+    U(XKB_KEY_KP_Separator, 57416) U(XKB_KEY_KP_Left, 57417) U(XKB_KEY_KP_Right, 57418)
+    U(XKB_KEY_KP_Up, 57419) U(XKB_KEY_KP_Down, 57420) U(XKB_KEY_KP_Page_Up, 57421)
+    U(XKB_KEY_KP_Page_Down, 57422) U(XKB_KEY_KP_Home, 57423) U(XKB_KEY_KP_End, 57424)
+    U(XKB_KEY_KP_Insert, 57425) U(XKB_KEY_KP_Delete, 57426) U(XKB_KEY_KP_Begin, 57427)
+    U(XKB_KEY_XF86AudioPlay, 57428) U(XKB_KEY_XF86AudioPause, 57429) U(XKB_KEY_XF86AudioStop, 57432)
+    U(XKB_KEY_XF86AudioForward, 57433) U(XKB_KEY_XF86AudioRewind, 57434)
+    U(XKB_KEY_XF86AudioNext, 57435) U(XKB_KEY_XF86AudioPrev, 57436) U(XKB_KEY_XF86AudioRecord, 57437)
+    U(XKB_KEY_XF86AudioLowerVolume, 57438) U(XKB_KEY_XF86AudioRaiseVolume, 57439)
+    U(XKB_KEY_XF86AudioMute, 57440)
+    M(XKB_KEY_Shift_L, 57441, AER_MOD_SHIFT) M(XKB_KEY_Control_L, 57442, AER_MOD_CTRL)
+    M(XKB_KEY_Alt_L, 57443, AER_MOD_ALT) M(XKB_KEY_Super_L, 57444, AER_MOD_SUPER)
+    M(XKB_KEY_Hyper_L, 57445, 0) M(XKB_KEY_Meta_L, 57446, 0)
+    M(XKB_KEY_Shift_R, 57447, AER_MOD_SHIFT) M(XKB_KEY_Control_R, 57448, AER_MOD_CTRL)
+    M(XKB_KEY_Alt_R, 57449, AER_MOD_ALT) M(XKB_KEY_Super_R, 57450, AER_MOD_SUPER)
+    M(XKB_KEY_Hyper_R, 57451, 0) M(XKB_KEY_Meta_R, 57452, 0)
+    M(XKB_KEY_ISO_Level3_Shift, 57453, 0) M(XKB_KEY_ISO_Level5_Shift, 57454, 0)
+    default: break;
+    }
+#undef L
+#undef T
+#undef U
+#undef M
+    if (ks >= XKB_KEY_F13 && ks <= XKB_KEY_F35) { f.form = KF_U; f.num = 57376 + (ks - XKB_KEY_F13); }
+    return f;
+}
+
+static bool is_lock_or_mod_key(uint32_t num) { return (num >= 57358 && num <= 57360) || (num >= 57441 && num <= 57454); }
+
+/* Appenders: return false when cap is exhausted (the caller then returns 0, all or nothing). */
+static bool add_s(char *out, size_t cap, size_t *n, const char *s)
+{
+    size_t k = strlen(s);
+    if (k > cap - *n) return false;
+    memcpy(out + *n, s, k);
+    *n += k;
+    return true;
+}
+static bool add_u(char *out, size_t cap, size_t *n, const char *sep, uint32_t v)
+{
+    char d[16];
+    size_t k = sizeof d;
+    do { d[--k] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    if (!add_s(out, cap, n, sep) || sizeof d - k > cap - *n) return false;
+    memcpy(out + *n, d + k, sizeof d - k);
+    *n += sizeof d - k;
+    return true;
+}
+
+/* Decodes well-formed UTF-8 text into printable code points; false if any is a control. */
+static size_t text_cps(const char *s, size_t len, uint32_t *cp, size_t max, bool *ok)
+{
+    size_t n = 0, i = 0;
+    *ok = true;
+    while (i < len && n < max) {
+        size_t k = utf8_len((const unsigned char *)s + i, len - i);
+        if (!k) { *ok = false; return 0; }
+        uint32_t c = (unsigned char)s[i] & (k == 1 ? 0x7fu : k == 2 ? 0x1fu : k == 3 ? 0x0fu : 0x07u);
+        for (size_t j = 1; j < k; j++) c = c << 6 | ((unsigned char)s[i + j] & 0x3fu);
+        if (c < 0x20 || (c >= 0x7f && c < 0xa0)) { *ok = false; return 0; }
+        cp[n++] = c;
+        i += k;
+    }
+    if (i < len) *ok = false;
+    return n;
+}
+
+static size_t kitty_encode(const aer_key_event *e, uint32_t modes, unsigned fl, char *out, size_t cap)
+{
+    bool all = fl & AER_KKP_ALL_AS_ESCAPES, events = fl & AER_KKP_EVENT_TYPES;
+    unsigned act = e->action;
+    if (act == AER_KEY_RELEASE && !events) return 0;
+    kfunc f = key_func(e->keysym);
+    unsigned mods = e->mods & (AER_MOD_SHIFT | AER_MOD_ALT | AER_MOD_CTRL | AER_MOD_SUPER | AER_MOD_LOCKS);
+    if (f.modbit) mods = act == AER_KEY_RELEASE ? mods & ~(unsigned)f.modbit : mods | f.modbit;
+    if (f.form == KF_U && is_lock_or_mod_key(f.num) && !all) return 0;
+    uint32_t cps[16];
+    size_t ncp = 0;
+    bool printable = false;
+    if (e->text_len) ncp = text_cps(e->text, e->text_len, cps, 16, &printable);
+    /* A text key, or a keypad key that types text (num lock on), unless reporting everything. */
+    bool kp_text = f.form == KF_U && f.num >= 57399 && f.num <= 57416 && printable && ncp;
+    bool text_key = f.form == KF_NONE || (kp_text && !all);
+    if (!all) mods &= ~(unsigned)AER_MOD_LOCKS;
+    unsigned strong = mods & (AER_MOD_ALT | AER_MOD_CTRL | AER_MOD_SUPER);
+    if (!all) {
+        if (text_key && !strong) { /* plain or shifted text stays text, without events */
+            if (act == AER_KEY_RELEASE || !ncp || !printable) return 0;
+            return put(out, cap, e->text, e->text_len);
+        }
+        if (f.form == KF_U && (f.num == 13 || f.num == 9 || f.num == 127) && mods == 0) {
+            if (act == AER_KEY_RELEASE) return 0; /* Enter/Tab/Backspace stay legacy, no release */
+            return aer_key_encode(e->keysym, e->text, e->text_len, 0, modes, out, cap);
+        }
+    }
+    unsigned m = 1u + mods;
+    bool ev = events && act != AER_KEY_PRESS;
+    size_t n = 0;
+    if (f.form == KF_LETTER || f.form == KF_TILDE) {
+        if (m == 1 && !ev) return aer_key_encode(e->keysym, "", 0, 0, modes, out, cap);
+        if (!add_u(out, cap, &n, "\x1b[", f.num) || !add_u(out, cap, &n, ";", m)) return 0;
+        if (ev && !add_u(out, cap, &n, ":", act)) return 0;
+        return add_s(out, cap, &n, f.form == KF_LETTER ? (char[2]){ f.letter, 0 } : "~") ? n : 0;
+    }
+    uint32_t code = f.form == KF_NONE ? e->base : f.num;
+    bool txt = all && (fl & AER_KKP_ASSOCIATED_TEXT) && act != AER_KEY_RELEASE && printable && ncp;
+    if (!code && !txt) return 0; /* nothing identifies this key */
+    if (!add_u(out, cap, &n, "\x1b[", code)) return 0;
+    if ((fl & AER_KKP_ALTERNATE_KEYS) && f.form == KF_NONE && code) {
+        uint32_t sh = (mods & AER_MOD_SHIFT) && e->shifted && e->shifted != code ? e->shifted : 0;
+        uint32_t bl = aer_key_pc101(e->keycode);
+        if (bl == code) bl = 0;
+        if (sh && !add_u(out, cap, &n, ":", sh)) return 0;
+        if (bl && !add_u(out, cap, &n, sh ? ":" : "::", bl)) return 0;
+    }
+    if (m > 1 || ev) {
+        if (!add_u(out, cap, &n, ";", m)) return 0;
+        if (ev && !add_u(out, cap, &n, ":", act)) return 0;
+    } else if (txt && !add_s(out, cap, &n, ";")) {
+        return 0;
+    }
+    for (size_t i = 0; txt && i < ncp; i++)
+        if (!add_u(out, cap, &n, i ? ":" : ";", cps[i])) return 0;
+    return add_s(out, cap, &n, "u") ? n : 0;
+}
+
+/* xterm modifyOtherKeys: CSI 27 ; m ; code ~ for modified keys whose legacy encoding loses
+ * information (level 1) or for every modified key (level 2). Shift alone on a text key types. */
+static size_t mok_encode(const aer_key_event *e, uint32_t modes, unsigned mok, char *out, size_t cap)
+{
+    if (e->action == AER_KEY_RELEASE) return 0;
+    unsigned mods = e->mods & (AER_MOD_SHIFT | AER_MOD_ALT | AER_MOD_CTRL);
+    kfunc f = key_func(e->keysym);
+    uint32_t code = 0;
+    bool special = f.form == KF_U && (f.num == 13 || f.num == 9 || f.num == 127 || f.num == 27);
+    if (f.form == KF_NONE) /* with Control the keymap text is C0: use the key's level character */
+        code = (mods & AER_MOD_SHIFT) && e->shifted ? e->shifted : e->base;
+    else if (special)
+        code = f.num;
+    bool want = false;
+    if (code && (mods & ~(unsigned)AER_MOD_SHIFT)) {
+        if (mok >= 2) {
+            want = true;
+        } else if (mods & AER_MOD_CTRL) {
+            /* Level 1: ctrl+shift, ctrl on a key without a C0 mapping, or modified Enter/Tab/BS/Esc. */
+            bool c0 = (code >= 'a' && code <= 'z') || (code >= '2' && code <= '8') || code == '@' ||
+                      code == '[' || code == '\\' || code == ']' || code == '^' || code == '_' ||
+                      code == ' ' || code == '/' || code == '?';
+            want = special || (mods & AER_MOD_SHIFT) || !c0;
+        }
+    }
+    if (!want) return aer_key_encode(e->keysym, e->text, e->text_len, e->mods, modes, out, cap);
+    size_t n = 0;
+    if (!add_u(out, cap, &n, "\x1b[27;", 1u + mods) || !add_u(out, cap, &n, ";", code) || !add_s(out, cap, &n, "~"))
+        return 0;
+    return n;
+}
+
+size_t aer_key_encode_event(const aer_key_event *e, uint32_t modes, unsigned kitty_flags, unsigned mok,
+                            char *out, size_t cap)
+{
+    if (kitty_flags & AER_KKP_ALL) return kitty_encode(e, modes, kitty_flags, out, cap);
+    if (mok) return mok_encode(e, modes, mok, out, cap);
+    if (e->action == AER_KEY_RELEASE) return 0;
+    return aer_key_encode(e->keysym, e->text, e->text_len, e->mods, modes, out, cap);
+}

@@ -74,6 +74,8 @@ typedef struct pane {
     unsigned mouse_held;   /* reported buttons down (1 << button) */
     uint32_t mouse_last_x, mouse_last_y;
     char title[256];
+    aer_palette *pal;      /* theme plus the program's colour overrides (OSC 4/10/11/12); NULL = none */
+    uint32_t pal_gen, pal_epoch;
 } pane;
 
 typedef struct tab {
@@ -82,6 +84,7 @@ typedef struct tab {
 } tab;
 
 struct gui {
+    uint8_t keys_down[32]; /* evdev codes < 256 whose press went to a pane (release pairing) */
     aer_loop loop;
     aer_win *win;
     aer_win_state wst;      /* last configured window state (valid before win is set) */
@@ -113,6 +116,7 @@ struct gui {
     uint64_t frame;         /* id of the last committed frame */
     uint64_t title_mod;     /* title bar */
     uint64_t bg_mod;        /* content area: gaps, padding, all panes */
+    uint32_t theme_epoch;   /* bumped when the palette is rebuilt from the configuration */
     bool want_draw;
 
     double click_time;
@@ -275,9 +279,15 @@ static bool open_font(gui *g, double scale)
     return true;
 }
 
+static void pane_theme(gui *g, pane *p);
+static const aer_palette *pane_pal(gui *g, pane *p, bool *changed);
+
 static void apply_config(gui *g, bool initial)
 {
     aer_palette_init(&g->pal, aer_cfg_e(&g->cfg, AER_SET_THEME) == 1 ? AER_THEME_LIGHT : AER_THEME_DARK);
+    g->theme_epoch++;
+    for (int i = 0; i < MAX_PANES; i++)
+        if (g->panes[i]) pane_theme(g, g->panes[i]);
     double opacity = aer_cfg_n(&g->cfg, AER_SET_OPACITY);
     if (g->win) aer_win_set_translucent(g->win, opacity < 1.0);
     aer_keymap_build(&g->keymap, &g->cfg, cfg_report, g);
@@ -1032,13 +1042,14 @@ static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t 
     const aer_metrics *m = aer_font_metrics(g->font);
     int ox = p->box.x + g->pad, oy = p->box.y + g->pad;
     int grid_w = p->cols * m->cw, grid_h = p->rows * m->ch;
-    bool is_focus = p == focused(g);
-    if (last == 0 || g->bg_mod > last) {
+    bool is_focus = p == focused(g), pal_changed;
+    const aer_palette *pal = pane_pal(g, p, &pal_changed);
+    if (last == 0 || g->bg_mod > last || pal_changed) {
         aer_rect b = p->box; /* padding and remainder around the grid */
-        aer_fill(cv, b.x, b.y, b.w, oy - b.y, g->pal.bg, alpha);
-        aer_fill(cv, b.x, oy + grid_h, b.w, b.y + b.h - oy - grid_h, g->pal.bg, alpha);
-        aer_fill(cv, b.x, oy, ox - b.x, grid_h, g->pal.bg, alpha);
-        aer_fill(cv, ox + grid_w, oy, b.x + b.w - ox - grid_w, grid_h, g->pal.bg, alpha);
+        aer_fill(cv, b.x, b.y, b.w, oy - b.y, pal->bg, alpha);
+        aer_fill(cv, b.x, oy + grid_h, b.w, b.y + b.h - oy - grid_h, pal->bg, alpha);
+        aer_fill(cv, b.x, oy, ox - b.x, grid_h, pal->bg, alpha);
+        aer_fill(cv, ox + grid_w, oy, b.x + b.w - ox - grid_w, grid_h, pal->bg, alpha);
         if (multi && is_focus) /* focused pane of a split: Swiss-red rule on its top edge */
             aer_fill(cv, b.x, b.y, b.w, scaled(g, 2), g->pal.accent, 255);
         aer_win_damage(g->win, b.x, b.y, b.w, b.h);
@@ -1054,7 +1065,7 @@ static void render_pane(gui *g, pane *p, aer_canvas *cv, uint64_t last, uint8_t 
     int cfg_style = aer_cfg_e(&g->cfg, AER_SET_CURSOR_STYLE);
     if (cur.style == AER_CURSOR_BLOCK && !cur.blink && cfg_style != AER_CURSOR_BLOCK) cur.style = (uint8_t)cfg_style;
 
-    aer_render_ctx rc = { cv, m, &g->pal, ox, oy, alpha, aer_font_glyph, g->font, term_marks, p->s.term };
+    aer_render_ctx rc = { cv, m, pal, ox, oy, alpha, aer_font_glyph, g->font, term_marks, p->s.term };
     bool searching = g->search_p == p;
     if (searching) { /* rows under the bar are redrawn with it every frame */
         int bx, by, bw, bh;
@@ -1272,10 +1283,46 @@ static bool pane_cwd(pane *p, char *out, size_t cap)
     return out[0] == '/';
 }
 
+/* Base colours and darkness for the terminal's colour queries (OSC 4/10/11/12, CSI ? 996 n). */
+static void pane_theme(gui *g, pane *p)
+{
+    uint32_t base[AER_COLOR_SLOTS];
+    memcpy(base, g->pal.ansi, sizeof g->pal.ansi);
+    base[AER_COLOR_SLOT_FG] = g->pal.fg;
+    base[AER_COLOR_SLOT_BG] = g->pal.bg;
+    base[AER_COLOR_SLOT_CURSOR] = g->pal.cursor;
+    aer_term_set_base_colors(p->s.term, base, aer_cfg_e(&g->cfg, AER_SET_THEME) != 1);
+}
+
+/* Palette for drawing the pane: the theme, or a private copy with the program's overrides.
+ * *changed is set when the copy was rebuilt (the whole pane must be redrawn). */
+static const aer_palette *pane_pal(gui *g, pane *p, bool *changed)
+{
+    uint32_t gen = aer_term_color_gen(p->s.term);
+    *changed = false;
+    if (gen == p->pal_gen && g->theme_epoch == p->pal_epoch) return p->pal ? p->pal : &g->pal;
+    *changed = true;
+    p->pal_gen = gen;
+    p->pal_epoch = g->theme_epoch;
+    aer_palette tmp = g->pal;
+    bool any = false;
+    uint32_t v;
+    for (unsigned i = 0; i < 256; i++)
+        if (aer_term_color_override(p->s.term, i, &v)) { tmp.ansi[i] = v; any = true; }
+    if (aer_term_color_override(p->s.term, AER_COLOR_SLOT_FG, &v)) { tmp.fg = v; any = true; }
+    if (aer_term_color_override(p->s.term, AER_COLOR_SLOT_BG, &v)) { tmp.bg = v; any = true; }
+    if (aer_term_color_override(p->s.term, AER_COLOR_SLOT_CURSOR, &v)) { tmp.cursor = v; any = true; }
+    if (!any) { free(p->pal); p->pal = NULL; return &g->pal; }
+    if (!p->pal && !(p->pal = malloc(sizeof *p->pal))) return &g->pal; /* no memory: theme colours */
+    *p->pal = tmp;
+    return p->pal;
+}
+
 static void pane_free(pane *p)
 {
     if (!p) return;
     p->g->panes[p->id] = NULL;
+    free(p->pal);
     free(p->row_mod);
     free(p->tmp_row);
     free(p);
@@ -1311,6 +1358,7 @@ static pane *pane_new(gui *g, aer_rect box, const char *const *cmd, const char *
         pane_free(p);
         return NULL;
     }
+    pane_theme(g, p);
     return p;
 }
 
@@ -1565,11 +1613,18 @@ static void side_toggle(gui *g);
 static void focus_mode_toggle(gui *g);
 static void arrange(gui *g, int mode);
 
-static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned mods)
+static void key_to_pane(gui *g, pane *p, const aer_key_event *ev);
+
+static void on_key(void *ud, const aer_key_event *ev)
 {
     gui *g = ud;
     pane *p = focused(g);
     if (!p) return;
+    if (ev->action == AER_KEY_RELEASE) { key_to_pane(g, p, ev); return; }
+    uint32_t ks = ev->keysym;
+    const char *text = ev->text;
+    size_t len = ev->text_len;
+    unsigned mods = ev->mods;
     activity(g);
     if (trace_on > 0 && stats.key_t0 == 0) stats.key_t0 = now_ms();
     long page = p->rows > 1 ? p->rows - 1 : 1;
@@ -1634,9 +1689,29 @@ static void on_key(void *ud, uint32_t ks, const char *text, size_t len, unsigned
     default: break;
     }
     if (g->search_p) { search_key(g, ks, text, len, mods); return; }
-    char out[64];
-    size_t n = aer_key_encode(ks, text, len, mods, aer_term_modes(p->s.term), out, sizeof out);
-    if (n) { set_view(p, 0); send_bytes(p, out, n); }
+    key_to_pane(g, p, ev);
+}
+
+/* Encodes a key for the pane's program. A release is sent only for a key whose press was sent
+ * (a shortcut, menu or search key never leaks a lone release). */
+static void key_to_pane(gui *g, pane *p, const aer_key_event *ev)
+{
+    unsigned kc = ev->keycode < sizeof g->keys_down * 8 ? ev->keycode : 0;
+    uint8_t bit = (uint8_t)(1u << (kc & 7));
+    if (ev->action == AER_KEY_RELEASE) {
+        if (!kc || !(g->keys_down[kc >> 3] & bit)) return;
+        g->keys_down[kc >> 3] &= (uint8_t)~bit;
+    } else if (kc) {
+        g->keys_down[kc >> 3] |= bit;
+    }
+    char out[160];
+    aer_term *t = p->s.term;
+    size_t n = aer_key_encode_event(ev, aer_term_modes(t), aer_term_kitty_flags(t), aer_term_modify_other_keys(t),
+                                    out, sizeof out);
+    if (n) {
+        if (ev->action != AER_KEY_RELEASE) set_view(p, 0);
+        send_bytes(p, out, n);
+    }
 }
 
 static void on_paste(void *ud, const char *data, size_t len)
@@ -2353,7 +2428,11 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
         uint32_t cp = xkb_keysym_to_utf32(ks);
         if (cp >= 0x20 && cp != 0x7f) tl = (int)aer_utf8_encode(cp, text);
     }
-    if (ks != XKB_KEY_NoSymbol) on_key(g, ks, text, (size_t)tl, mods);
+    if (ks != XKB_KEY_NoSymbol) {
+        uint32_t lc = xkb_keysym_to_utf32(xkb_keysym_to_lower(ks));
+        aer_key_event kev = { ks, text, (size_t)tl, mods, lc >= 0x20 ? lc : 0, 0, 0, AER_KEY_PRESS };
+        on_key(g, &kev);
+    }
     if (g->keys_next) keys_arm(g, 120);
 }
 

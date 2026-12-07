@@ -270,6 +270,7 @@ void aer_parser_feed(aer_term *t, const uint8_t *s, size_t n)
 
         case PS_OSC:
             if (c == 0x07 || c == 0x1b) {
+                p->osc_bel = c == 0x07;
                 if (!p->osc_overflow) aer_do_osc(t);
                 else aer_note_unsupported(t, 'O', 0, 0, 0, 0);
                 aer_osc_end(p);

@@ -82,6 +82,7 @@ enum aer_mode {
     AER_MODE_FOCUS_EVENTS = 1u << 15,   /* 1004: CSI I / CSI O on focus change */
     AER_MODE_SYNC_OUTPUT = 1u << 16,    /* 2026: hold presentation until reset */
     AER_MODE_ALT_SCROLL = 1u << 17,     /* 1007: wheel sends arrows on the alt screen (default on) */
+    AER_MODE_THEME_REPORT = 1u << 18,   /* 2031: report dark/light changes (CSI ? 997 ; 1|2 n) */
 };
 
 enum aer_cursor_style { AER_CURSOR_BLOCK = 0, AER_CURSOR_UNDERLINE = 1, AER_CURSOR_BAR = 2 };
@@ -111,6 +112,15 @@ uint16_t aer_term_rows(const aer_term *t);
 const aer_cell *aer_term_row(const aer_term *t, uint16_t y); /* visible row, cols cells */
 aer_cursor aer_term_get_cursor(const aer_term *t);
 uint32_t aer_term_modes(const aer_term *t); /* enum aer_mode bitmask */
+/* Kitty keyboard protocol flags in force on the active screen (AER_KKP_* bits, 0 = legacy). */
+enum aer_kkp_flag {
+    AER_KKP_DISAMBIGUATE = 1u << 0, AER_KKP_EVENT_TYPES = 1u << 1, AER_KKP_ALTERNATE_KEYS = 1u << 2,
+    AER_KKP_ALL_AS_ESCAPES = 1u << 3, AER_KKP_ASSOCIATED_TEXT = 1u << 4,
+};
+#define AER_KKP_ALL 0x1fu
+unsigned aer_term_kitty_flags(const aer_term *t);
+/* xterm modifyOtherKeys level set by CSI > 4 ; n m (0 off, 1, 2). */
+unsigned aer_term_modify_other_keys(const aer_term *t);
 #define AER_MODE_MOUSE_TRACKING (AER_MODE_MOUSE_X10 | AER_MODE_MOUSE_PRESS | AER_MODE_MOUSE_DRAG | AER_MODE_MOUSE_MOTION)
 
 /* Damage: true if row y changed since last aer_term_clear_damage. */
@@ -144,6 +154,17 @@ const aer_cell *aer_term_history_row(const aer_term *t, size_t idx, uint16_t *le
 /* Combining marks attached to cell c (visible or history row of t), in input order. Returns the
  * count (0..AER_MAX_MARKS), writing at most cap code points to out. */
 size_t aer_term_marks(const aer_term *t, const aer_cell *c, uint32_t *out, size_t cap);
+
+/* Colour slots: palette 0..255, then default foreground, background and cursor. */
+enum { AER_COLOR_SLOT_FG = 256, AER_COLOR_SLOT_BG = 257, AER_COLOR_SLOT_CURSOR = 258, AER_COLOR_SLOTS = 259 };
+/* Base colours (0xRRGGBB per slot) from the front end's theme, and whether it is dark. Programs
+ * query them with OSC 4/10/11/12 and CSI ? 996 n. If mode 2031 is set and darkness changes, a
+ * theme report is queued. Overrides set by the program stay in force. */
+void aer_term_set_base_colors(aer_term *t, const uint32_t base[AER_COLOR_SLOTS], bool dark);
+/* Override generation: changes whenever the program sets or resets a colour (0 = never). */
+uint32_t aer_term_color_gen(const aer_term *t);
+/* True and *rgb set if the program overrode slot (OSC 4/10/11/12). */
+bool aer_term_color_override(const aer_term *t, unsigned slot, uint32_t *rgb);
 
 /* Unicode column width of a scalar: 0 (combining/zero-width), 1, or 2. -1 for C0/C1 controls. */
 int aer_wcwidth(uint32_t cp);

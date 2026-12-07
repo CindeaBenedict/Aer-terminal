@@ -323,6 +323,8 @@ static unsigned current_mods(aer_win *w)
     if (xkb_state_mod_name_is_active(w->xstate, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= 2;
     if (xkb_state_mod_name_is_active(w->xstate, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) m |= 4;
     if (xkb_state_mod_name_is_active(w->xstate, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) m |= 8;
+    if (xkb_state_mod_name_is_active(w->xstate, XKB_MOD_NAME_CAPS, XKB_STATE_MODS_EFFECTIVE) > 0) m |= AER_MOD_CAPS_LOCK;
+    if (xkb_state_mod_name_is_active(w->xstate, XKB_MOD_NAME_NUM, XKB_STATE_MODS_EFFECTIVE) > 0) m |= AER_MOD_NUM_LOCK;
     return m;
 }
 
@@ -380,7 +382,27 @@ static void ensure_compose(aer_win *w)
     if (w->ctable) w->cstate = xkb_compose_state_new(w->ctable, XKB_COMPOSE_STATE_NO_FLAGS);
 }
 
-static void emit_key(aer_win *w, uint32_t key)
+/* Code point of the key's shift level (0) or (1) in the active layout, lowercased for level 0. */
+static uint32_t level_cp(aer_win *w, xkb_keycode_t code, unsigned level)
+{
+    const xkb_keysym_t *syms;
+    xkb_layout_index_t lay = xkb_state_key_get_layout(w->xstate, code);
+    if (lay == XKB_LAYOUT_INVALID) lay = 0;
+    if (xkb_keymap_key_get_syms_by_level(w->keymap, code, lay, level, &syms) != 1) return 0;
+    xkb_keysym_t ks = level ? syms[0] : xkb_keysym_to_lower(syms[0]);
+    uint32_t cp = xkb_keysym_to_utf32(ks);
+    return cp >= 0x20 && cp != 0x7f ? cp : 0;
+}
+
+static void send_key(aer_win *w, uint32_t key, xkb_keysym_t sym, const char *text, size_t n, uint8_t action)
+{
+    if (!w->h.key) return;
+    xkb_keycode_t code = key + 8;
+    aer_key_event ev = { sym, text, n, w->mods, level_cp(w, code, 0), level_cp(w, code, 1), key, action };
+    w->h.key(w->h.ud, &ev);
+}
+
+static void emit_key(aer_win *w, uint32_t key, uint8_t action)
 {
     ensure_compose(w);
     xkb_keycode_t code = key + 8;
@@ -403,7 +425,7 @@ static void emit_key(aer_win *w, uint32_t key)
 emit:
     if (n < 0) n = 0;
     if ((size_t)n >= sizeof text) n = sizeof text - 1;
-    if (w->h.key) w->h.key(w->h.ud, sym, text, (size_t)n, w->mods);
+    send_key(w, key, sym, text, (size_t)n, action);
 }
 
 static void kb_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
@@ -414,9 +436,10 @@ static void kb_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t 
     if (!w->xstate) return;
     if (state == WL_KEYBOARD_KEY_STATE_RELEASED) {
         if (key == w->repeat_key) stop_repeat(w);
+        send_key(w, key, xkb_state_key_get_one_sym(w->xstate, key + 8), "", 0, AER_KEY_RELEASE);
         return;
     }
-    emit_key(w, key);
+    emit_key(w, key, AER_KEY_PRESS);
     if (w->repeat_rate > 0 && xkb_keymap_key_repeats(w->keymap, key + 8)) {
         w->repeat_key = key;
         long iv = 1000000000L / w->repeat_rate;
@@ -453,7 +476,7 @@ void aer_win_timer(aer_win *w)
     if (read(w->tfd, &n, sizeof n) != (ssize_t)sizeof n) return;
     if (!w->repeat_key) return;
     if (n > 4) n = 4; /* we were stalled: do not flood */
-    while (n--) emit_key(w, w->repeat_key);
+    while (n--) emit_key(w, w->repeat_key, AER_KEY_REPEAT);
 }
 
 /* ---- pointer ---- */

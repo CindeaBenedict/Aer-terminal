@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "aer/key.h"
 #include "aer/render.h"
 
 typedef struct aer_win aer_win;
@@ -31,7 +32,7 @@ typedef struct aer_win_handler {
     void *ud;
     void (*configure)(void *ud, const aer_win_state *st); /* size/scale/state changed */
     void (*close)(void *ud);                              /* user asked to close */
-    void (*key)(void *ud, uint32_t keysym, const char *text, size_t len, unsigned mods); /* press/repeat */
+    void (*key)(void *ud, const aer_key_event *ev); /* press, repeat and release */
     void (*focus)(void *ud, bool in);
     void (*pointer)(void *ud, enum aer_ptr_ev ev, double x, double y, int button, unsigned mods);
     void (*scroll)(void *ud, double x, double y, double lines, unsigned mods); /* lines > 0 = down */

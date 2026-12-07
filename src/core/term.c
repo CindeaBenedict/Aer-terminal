@@ -19,6 +19,23 @@ aer_term *aer_term_new(uint16_t cols, uint16_t rows, size_t scrollback_bytes)
     }
     t->sb.budget = scrollback_bytes;
     aer_reset_state(t);
+    /* Until the front end sets its theme: the xterm 256-colour palette on black. */
+    static const uint32_t vga[16] = { 0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+                                      0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff };
+    for (unsigned i = 0; i < 256; i++) {
+        uint32_t c;
+        if (i < 16) c = vga[i];
+        else if (i < 232) {
+            unsigned v = i - 16, r = v / 36, g = v / 6 % 6, b = v % 6;
+            c = (r ? 55 + r * 40 : 0) << 16 | (g ? 55 + g * 40 : 0) << 8 | (b ? 55 + b * 40 : 0);
+        } else {
+            unsigned l = 8 + (i - 232) * 10;
+            c = l << 16 | l << 8 | l;
+        }
+        t->col_base[i] = c;
+    }
+    t->col_base[AER_COLOR_SLOT_FG] = t->col_base[AER_COLOR_SLOT_CURSOR] = 0xffffff;
+    t->col_dark = true;
     return t;
 }
 
@@ -59,6 +76,23 @@ aer_cursor aer_term_get_cursor(const aer_term *t)
 }
 
 uint32_t aer_term_modes(const aer_term *t) { return t->modes; }
+unsigned aer_term_kitty_flags(const aer_term *t) { return t->kkp_flags[t->cur]; }
+unsigned aer_term_modify_other_keys(const aer_term *t) { return t->modify_other_keys; }
+
+void aer_term_set_base_colors(aer_term *t, const uint32_t base[AER_COLOR_SLOTS], bool dark)
+{
+    for (unsigned i = 0; i < AER_COLOR_SLOTS; i++) t->col_base[i] = base[i] & 0xffffffu;
+    if (dark != t->col_dark && (t->modes & AER_MODE_THEME_REPORT))
+        aer_resp_push(t, dark ? "\x1b[?997;1n" : "\x1b[?997;2n", 9);
+    t->col_dark = dark;
+}
+uint32_t aer_term_color_gen(const aer_term *t) { return t->col_gen; }
+bool aer_term_color_override(const aer_term *t, unsigned slot, uint32_t *rgb)
+{
+    if (slot >= AER_COLOR_SLOTS || !(t->col_set[slot / 32] & (1u << (slot % 32)))) return false;
+    *rgb = t->col_ovr[slot];
+    return true;
+}
 
 bool aer_term_row_dirty(const aer_term *t, uint16_t y) { return y < t->rows && t->dirty[y]; }
 void aer_term_clear_damage(aer_term *t) { memset(t->dirty, 0, t->rows); }

@@ -1,8 +1,10 @@
 /* Sequence semantics: executes parsed C0/ESC/CSI/OSC actions against the terminal state.
  *
- * Answers sent back to the child (permission surface, ADR-0002): DA1, DA2, DSR 5, DSR 6 (CPR) and
- * DECRQM. DECRQM replies Pm=0 ("not recognised") for modes we do not implement; this echoes only
- * the numeric mode id. No title/clipboard/colour/font query is ever answered.
+ * Answers sent back to the child (permission surface, ADR-0002): DA1, DA2, DSR 5, DSR 6 (CPR),
+ * DECRQM, XTVERSION, the kitty keyboard flags (CSI ? u), XTQMODKEYS (CSI ? 4 m), colour queries
+ * (OSC 4/10/11/12 "?": the colour in force, as rgb:) and the colour-scheme report (CSI ? 996 n,
+ * mode 2031). DECRQM replies Pm=0 ("not recognised") for modes we do not implement; this echoes
+ * only the numeric mode id. No title, clipboard or font query is ever answered.
  *
  * Recognised but unimplemented sequences are counted/recorded via aer_note_unsupported(); they
  * never change terminal state. Known unsupported in M1: charsets other than ASCII and DEC
@@ -114,6 +116,8 @@ static void tab_back(aer_term *t, unsigned n)
 
 /* ---- reset ---- */
 
+static void col_put(aer_term *t, unsigned slot, bool set, uint32_t rgb);
+
 void aer_reset_state(aer_term *t)
 {
     t->cur = 0;
@@ -126,6 +130,10 @@ void aer_reset_state(aer_term *t)
     t->top = 0;
     t->bot = (uint16_t)(t->rows - 1);
     memset(t->saved, 0, sizeof t->saved);
+    memset(t->kkp_flags, 0, sizeof t->kkp_flags);
+    memset(t->kkp_n, 0, sizeof t->kkp_n);
+    t->modify_other_keys = 0;
+    for (unsigned k = 0; k < AER_COLOR_SLOTS; k++) col_put(t, k, false, 0);
     for (int s = 0; s < 2; s++) memset(t->grid[s].cells, 0, (size_t)t->cols * t->rows * sizeof(aer_cell));
     aer_tabs_reset(t);
     t->cx = t->cy = 0;
@@ -225,6 +233,7 @@ static uint32_t priv_bit(unsigned id)
     case 1016: return AER_MODE_MOUSE_SGR_PIXELS;
     case 2004: return AER_MODE_BRACKETED_PASTE;
     case 2026: return AER_MODE_SYNC_OUTPUT;
+    case 2031: return AER_MODE_THEME_REPORT;
     default: return 0;
     }
 }
@@ -563,6 +572,42 @@ static void csi_plain(aer_term *t, uint8_t f)
     }
 }
 
+/* Kitty keyboard protocol (CSI > f u push, CSI < n u pop, CSI = f ; m u set, CSI ? u query).
+ * Unknown flag bits are dropped; the stack is per screen and bounded (oldest evicted). */
+static void kitty_keys(aer_term *t, uint8_t priv)
+{
+    aer_parser *p = &t->p;
+    int s = t->cur;
+    unsigned a = p->nparams ? p->params[0] : 0;
+    switch (priv) {
+    case '>':
+        if (t->kkp_n[s] == AER_KKP_DEPTH) {
+            memmove(t->kkp_stack[s], t->kkp_stack[s] + 1, AER_KKP_DEPTH - 1);
+            t->kkp_n[s]--;
+        }
+        t->kkp_stack[s][t->kkp_n[s]++] = t->kkp_flags[s];
+        t->kkp_flags[s] = (uint8_t)(a & AER_KKP_ALL);
+        return;
+    case '<':
+        for (unsigned i = a ? a : 1u; i > 0; i--) {
+            if (t->kkp_n[s] == 0) { t->kkp_flags[s] = 0; return; }
+            t->kkp_flags[s] = t->kkp_stack[s][--t->kkp_n[s]];
+        }
+        return;
+    case '=': {
+        unsigned m = p->nparams > 1 ? p->params[1] : 1;
+        uint8_t f = (uint8_t)(a & AER_KKP_ALL);
+        if (m == 1) t->kkp_flags[s] = f;
+        else if (m == 2) t->kkp_flags[s] |= f;
+        else if (m == 3) t->kkp_flags[s] &= (uint8_t)~f;
+        else aer_note_unsupported(t, 'C', '=', 0, 'u', (uint16_t)m);
+        return;
+    }
+    case '?': RESP_FMT(t, "\x1b[?%u%su", (unsigned)t->kkp_flags[s], ""); return;
+    default: return;
+    }
+}
+
 void aer_do_csi(aer_term *t, uint8_t f)
 {
     aer_parser *p = &t->p;
@@ -576,6 +621,16 @@ void aer_do_csi(aer_term *t, uint8_t f)
     } else if (p->priv == '>' && p->ninter == 0 && f == 'q' && p0 == 0) {
         static const char v[] = "\x1bP>|aer " AER_VERSION "\x1b\\"; /* XTVERSION */
         aer_resp_push(t, v, sizeof v - 1);
+    } else if (p->ninter == 0 && f == 'u' && (p->priv == '>' || p->priv == '<' || p->priv == '=' || p->priv == '?')) {
+        kitty_keys(t, p->priv);
+    } else if (p->priv == '>' && p->ninter == 0 && f == 'm' && (p->nparams == 0 || p0 == 4)) {
+        /* XTMODKEYS: only modifyOtherKeys (resource 4); other resources are not offered. */
+        unsigned v = p->nparams > 1 ? p->params[1] : 0;
+        t->modify_other_keys = (uint8_t)(v <= 2 ? v : 2);
+    } else if (p->priv == '?' && p->ninter == 0 && f == 'n' && p0 == 996) {
+        aer_resp_push(t, t->col_dark ? "\x1b[?997;1n" : "\x1b[?997;2n", 9); /* colour-scheme report */
+    } else if (p->priv == '?' && p->ninter == 0 && f == 'm' && p0 == 4) {
+        RESP_FMT(t, "\x1b[>4;%u%sm", (unsigned)t->modify_other_keys, ""); /* XTQMODKEYS */
     } else if (p->priv == 0 && p->ninter == 1 && p->inter[0] == '!' && f == 'p') {
         soft_reset(t);
     } else if (p->ninter == 1 && p->inter[0] == ' ' && p->priv == 0 && f == 'q') {
@@ -736,6 +791,125 @@ static void osc7(aer_term *t, const uint8_t *s, size_t n)
     t->cwd_host[hl] = 0;
 }
 
+/* ---- colours: OSC 4 / 10 / 11 / 12 (set or "?" query), OSC 104 / 110 / 111 / 112 (reset) ---- */
+
+static void col_put(aer_term *t, unsigned slot, bool set, uint32_t rgb)
+{
+    uint32_t bit = 1u << (slot % 32);
+    if (set) { t->col_set[slot / 32] |= bit; t->col_ovr[slot] = rgb; }
+    else if (!(t->col_set[slot / 32] & bit)) return;
+    else t->col_set[slot / 32] &= ~bit;
+    t->col_gen++;
+    if (t->col_gen == 0) t->col_gen = 1;
+    aer_grid_mark_all_dirty(t);
+}
+
+static uint32_t col_get(const aer_term *t, unsigned slot)
+{
+    uint32_t rgb;
+    return aer_term_color_override(t, slot, &rgb) ? rgb : t->col_base[slot];
+}
+
+/* X11 colour spec: rgb:R/G/B (1-4 hex digits each, scaled) or #RGB, #RRGGBB, #RRRGGGBBB,
+ * #RRRRGGGGBBBB (high bits kept, as XParseColor). Names are not supported. */
+static bool parse_color(const uint8_t *s, size_t n, uint32_t *rgb)
+{
+    uint32_t c[3];
+    if (n > 4 && !memcmp(s, "rgb:", 4)) {
+        size_t i = 4;
+        for (int k = 0; k < 3; k++) {
+            uint32_t v = 0, d = 0;
+            while (i < n && s[i] != '/') {
+                int h = hex_val(s[i++]);
+                if (h < 0 || ++d > 4) return false;
+                v = v << 4 | (uint32_t)h;
+            }
+            if (d == 0 || (k < 2 && (i >= n || s[i] != '/')) || (k == 2 && i != n)) return false;
+            i++;
+            c[k] = (v * 255u + ((1u << (4 * d)) - 1u) / 2u) / ((1u << (4 * d)) - 1u);
+        }
+    } else if (n >= 4 && s[0] == '#' && (n - 1) % 3 == 0 && n - 1 <= 12) {
+        size_t d = (n - 1) / 3;
+        for (int k = 0; k < 3; k++) {
+            uint32_t v = 0;
+            for (size_t j = 0; j < d; j++) {
+                int h = hex_val(s[1 + (size_t)k * d + j]);
+                if (h < 0) return false;
+                v = v << 4 | (uint32_t)h;
+            }
+            c[k] = d == 1 ? v << 4 : v >> (4 * (d - 2));
+        }
+    } else {
+        return false;
+    }
+    *rgb = c[0] << 16 | c[1] << 8 | c[2];
+    return true;
+}
+
+static void col_reply(aer_term *t, unsigned ps, int idx, uint32_t rgb)
+{
+    char b[64];
+    unsigned r = (rgb >> 16 & 0xffu) * 257u, g = (rgb >> 8 & 0xffu) * 257u, bl = (rgb & 0xffu) * 257u;
+    const char *st = t->p.osc_bel ? "\a" : "\x1b\\";
+    int k = idx >= 0 ? snprintf(b, sizeof b, "\x1b]%u;%d;rgb:%04x/%04x/%04x%s", ps, idx, r, g, bl, st)
+                     : snprintf(b, sizeof b, "\x1b]%u;rgb:%04x/%04x/%04x%s", ps, r, g, bl, st);
+    if (k > 0 && (size_t)k < sizeof b) aer_resp_push(t, b, (size_t)k);
+}
+
+/* Next ';'-separated field of s[*i..n): returns its start, sets *len; *i moves past it. */
+static const uint8_t *field(const uint8_t *s, size_t n, size_t *i, size_t *len)
+{
+    size_t a = *i;
+    while (*i < n && s[*i] != ';') (*i)++;
+    *len = *i - a;
+    if (*i < n) (*i)++;
+    return s + a;
+}
+
+static void osc_color(aer_term *t, unsigned ps, const uint8_t *s, size_t n)
+{
+    size_t i = 0, len;
+    if (ps == 4) { /* pairs: index ; spec */
+        while (i < n) {
+            const uint8_t *f = field(s, n, &i, &len);
+            unsigned idx = 0;
+            bool ok = len > 0 && len <= 3;
+            for (size_t j = 0; ok && j < len; j++) ok = f[j] >= '0' && f[j] <= '9', idx = idx * 10 + (unsigned)(f[j] - '0');
+            const uint8_t *v = field(s, n, &i, &len);
+            if (!ok || idx > 255) continue;
+            uint32_t rgb;
+            if (len == 1 && v[0] == '?') col_reply(t, 4, (int)idx, col_get(t, idx));
+            else if (parse_color(v, len, &rgb)) col_put(t, idx, true, rgb);
+        }
+        return;
+    }
+    /* 10 ; fg [; bg [; cursor]]: each further field applies to the next dynamic colour. */
+    for (unsigned k = ps; i < n && k <= 12; k++) {
+        const uint8_t *v = field(s, n, &i, &len);
+        unsigned slot = AER_COLOR_SLOT_FG + (k - 10);
+        uint32_t rgb;
+        if (len == 1 && v[0] == '?') col_reply(t, k, -1, col_get(t, slot));
+        else if (parse_color(v, len, &rgb)) col_put(t, slot, true, rgb);
+    }
+}
+
+static void osc_color_reset(aer_term *t, unsigned ps, const uint8_t *s, size_t n)
+{
+    if (ps != 104) { col_put(t, AER_COLOR_SLOT_FG + (ps - 110), false, 0); return; }
+    size_t i = n && s[0] == ';' ? 1 : 0, len;
+    if (i >= n) { /* bare OSC 104: the whole palette */
+        for (unsigned k = 0; k < 256; k++) col_put(t, k, false, 0);
+        return;
+    }
+    while (i < n) {
+        const uint8_t *f = field(s, n, &i, &len);
+        unsigned idx = 0;
+        bool ok = len > 0 && len <= 3;
+        for (size_t j = 0; ok && j < len; j++) ok = f[j] >= '0' && f[j] <= '9', idx = idx * 10 + (unsigned)(f[j] - '0');
+        if (ok && idx <= 255) col_put(t, idx, false, 0);
+    }
+}
+
 void aer_do_osc(aer_term *t)
 {
     aer_parser *p = &t->p;
@@ -743,6 +917,10 @@ void aer_do_osc(aer_term *t)
     size_t i = 0, n = p->osc_ext ? p->osc_ext_len : p->osc_len;
     unsigned ps = 0;
     while (i < n && osc[i] >= '0' && osc[i] <= '9' && ps < 100000) ps = ps * 10 + (unsigned)(osc[i++] - '0');
+    if (i > 0 && (ps == 104 || (ps >= 110 && ps <= 112)) && (i == n || osc[i] == ';')) {
+        osc_color_reset(t, ps, osc + i, n - i);
+        return;
+    }
     if (i >= n || osc[i] != ';' || i == 0) {
         aer_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
         return;
@@ -751,6 +929,7 @@ void aer_do_osc(aer_term *t)
     if (ps == 1) return; /* icon name: ignored by design */
     if (ps == 52) { osc52(t, osc + i, n - i); return; }
     if (ps == 7) { osc7(t, osc + i, n - i); return; }
+    if (ps == 4 || (ps >= 10 && ps <= 12)) { osc_color(t, ps, osc + i, n - i); return; }
     if (ps != 0 && ps != 2) {
         aer_note_unsupported(t, 'O', 0, 0, 0, (uint16_t)(ps > 65535 ? 65535 : ps));
         return;

@@ -35,10 +35,11 @@ static inline void aer_cell_set_mark_id(aer_cell *c, unsigned id) /* id <= AER_M
 #define AER_MAX_PARAMS 32u
 #define AER_OSC_MAX 4096u
 #define AER_OSC52_MAX (4u << 20) /* OSC 52 only: base64 bytes kept on the heap (3 MiB decoded) */
-#define AER_RESP_MAX 256u
+#define AER_RESP_MAX 1024u /* replies queued for the child (colour queries can be several at once) */
 #define AER_TITLE_MAX 256u /* bytes, excluding NUL */
 #define AER_CWD_MAX 1024u  /* OSC 7 path bytes, excluding NUL */
 #define AER_HOST_MAX 255u  /* OSC 7 host bytes, excluding NUL */
+#define AER_KKP_DEPTH 16u  /* kitty keyboard flag stack entries per screen */
 
 typedef struct aer_grid {
     aer_cell *cells; /* rows*cols */
@@ -101,6 +102,7 @@ typedef struct aer_parser {
     uint32_t sub_mask; /* bit i: params[i] was introduced by ':' */
     uint16_t osc_len;
     bool osc_overflow;
+    bool osc_bel; /* the OSC being dispatched ended with BEL (replies mirror it), else ST */
     uint8_t osc[AER_OSC_MAX];
     uint8_t *osc_ext;          /* OSC 52 beyond AER_OSC_MAX; freed when the sequence ends */
     size_t osc_ext_len, osc_ext_cap;
@@ -144,6 +146,19 @@ struct aer_term {
     unsigned bell;
     aer_unsupported unsup;
     aer_marks marks;
+    /* Kitty keyboard protocol: current flags and a bounded stack of earlier values, one set per
+     * screen (index = cur). A push onto a full stack evicts the oldest entry (spec). */
+    uint8_t kkp_flags[2];
+    uint8_t kkp_stack[2][AER_KKP_DEPTH];
+    uint8_t kkp_n[2];
+    uint8_t modify_other_keys; /* xterm modifyOtherKeys level 0..2 (CSI > 4 ; n m) */
+    /* Colours (0xRRGGBB) by slot (palette 0..255, then fg, bg, cursor): base from the front end,
+     * overrides set by OSC 4/10/11/12 (bit set in col_set), cleared by OSC 104/110..112 and RIS. */
+    uint32_t col_base[AER_COLOR_SLOTS];
+    uint32_t col_ovr[AER_COLOR_SLOTS];
+    uint32_t col_set[(AER_COLOR_SLOTS + 31) / 32];
+    uint32_t col_gen; /* bumped on every override change */
+    bool col_dark;    /* theme is dark (mode 2031 / CSI ? 996 n) */
 };
 
 /* parser.c */

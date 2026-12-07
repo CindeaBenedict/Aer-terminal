@@ -748,8 +748,8 @@ static void test_responses(void)
     size_t total = 0, n;
     while ((n = resp(t, b, sizeof b)) > 0) total += n;
     CHECK(total <= AER_RESP_MAX && total % 4 == 0 && total > 0);
-    /* untrusted output cannot cause title/colour query echo */
-    feed(t, "\x1b[21t\x1b[20t\x1b]10;?\x07\x1b]52;c;?\x07\x1bP$qm\x1b\\");
+    /* untrusted output cannot cause title/clipboard query echo */
+    feed(t, "\x1b[21t\x1b[20t\x1b]52;c;?\x07\x1bP$qm\x1b\\");
     CHECK(resp(t, b, sizeof b) == 0);
     aer_term_free(t);
 }
@@ -957,7 +957,7 @@ static void test_robustness(void)
     CHECK(ROW_IS(t, 0, "abcd                "));
     /* too many intermediates / unknown ESC recorded, no state change */
     uint64_t before = t->unsup.count;
-    feed(t, "\x1b(0\x1b#8\x1b[?9999h\x1b[?1005h\x1b[>5u\x1b[42p");
+    feed(t, "\x1b(0\x1b#8\x1b[?9999h\x1b[?1005h\x1b[=5;7u\x1b[42p");
     CHECK(t->unsup.count >= before + 5);
     CHECK(ROW_IS(t, 0, "abcd                "));
     /* unsupported sequences never respond */
@@ -1308,8 +1308,142 @@ static void test_soft_reset(void)
     aer_term_free(t);
 }
 
+
+static void test_kitty_keyboard(void)
+{
+    aer_term *t = mk(20, 4);
+    char r[64];
+    CHECK(aer_term_kitty_flags(t) == 0);
+    feed(t, "\x1b[?u");
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b[?0u") && strcmp(r, "\x1b[?0u") == 0);
+    feed(t, "\x1b[>1u");                 /* push 1 */
+    CHECK(aer_term_kitty_flags(t) == 1);
+    feed(t, "\x1b[>31u\x1b[?u");         /* push all */
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b[?31u") && strcmp(r, "\x1b[?31u") == 0);
+    feed(t, "\x1b[>255u");               /* unknown bits dropped */
+    CHECK(aer_term_kitty_flags(t) == 31);
+    feed(t, "\x1b[<u");
+    CHECK(aer_term_kitty_flags(t) == 31);
+    feed(t, "\x1b[<2u");
+    CHECK(aer_term_kitty_flags(t) == 0);
+    feed(t, "\x1b[<5u");                 /* pop past empty: flags 0, no crash */
+    CHECK(aer_term_kitty_flags(t) == 0);
+    feed(t, "\x1b[=5u");                 /* set */
+    CHECK(aer_term_kitty_flags(t) == 5);
+    feed(t, "\x1b[=2;2u");               /* or */
+    CHECK(aer_term_kitty_flags(t) == 7);
+    feed(t, "\x1b[=1;3u");               /* and-not */
+    CHECK(aer_term_kitty_flags(t) == 6);
+    feed(t, "\x1b[=1;9u");               /* bad mode: unchanged */
+    CHECK(aer_term_kitty_flags(t) == 6);
+    /* Per-screen stacks: the alternate screen starts from its own state. */
+    feed(t, "\x1b[?1049h");
+    CHECK(aer_term_kitty_flags(t) == 0);
+    feed(t, "\x1b[>3u");
+    CHECK(aer_term_kitty_flags(t) == 3);
+    feed(t, "\x1b[?1049l");
+    CHECK(aer_term_kitty_flags(t) == 6);
+    /* Bounded stack: 40 pushes keep the newest AER_KKP_DEPTH saved values. */
+    feed(t, "\x1b[=0u");
+    for (unsigned i = 1; i <= 40; i++) {
+        char b[16];
+        snprintf(b, sizeof b, "\x1b[>%uu", i % 32u);
+        feed(t, b);
+    }
+    CHECK(aer_term_kitty_flags(t) == 8);           /* 40 % 32 */
+    feed(t, "\x1b[<u");
+    CHECK(aer_term_kitty_flags(t) == 7);           /* 39 % 32 */
+    feed(t, "\x1b[<15u");                          /* 16 saved entries: oldest is push 24's prior value */
+    CHECK(aer_term_kitty_flags(t) == 24);
+    feed(t, "\x1b[<u");
+    CHECK(aer_term_kitty_flags(t) == 0);           /* stack emptied: reset */
+    feed(t, "\x1b[u");                             /* SCORC still works (no params) */
+    feed(t, "\x1b[>7u\x1b" "c");                   /* RIS clears */
+    CHECK(aer_term_kitty_flags(t) == 0);
+    /* modifyOtherKeys */
+    CHECK(aer_term_modify_other_keys(t) == 0);
+    feed(t, "\x1b[>4;2m");
+    CHECK(aer_term_modify_other_keys(t) == 2);
+    feed(t, "\x1b[?4m");
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b[>4;2m") && strcmp(r, "\x1b[>4;2m") == 0);
+    feed(t, "\x1b[>4;9m");
+    CHECK(aer_term_modify_other_keys(t) == 2);
+    feed(t, "\x1b[>4m");
+    CHECK(aer_term_modify_other_keys(t) == 0);
+    feed(t, "\x1b[>4;1m\x1b[>m");
+    CHECK(aer_term_modify_other_keys(t) == 0);
+    feed(t, "\x1b[>1;1m");                         /* other resources: not offered, no effect */
+    CHECK(aer_term_modify_other_keys(t) == 0);
+    aer_term_free(t);
+}
+
+static void test_colors(void)
+{
+    aer_term *t = mk(10, 3);
+    char r[256];
+    uint32_t base[AER_COLOR_SLOTS], v;
+    for (unsigned i = 0; i < AER_COLOR_SLOTS; i++) base[i] = i * 0x010101u;
+    base[AER_COLOR_SLOT_FG] = 0x112233; base[AER_COLOR_SLOT_BG] = 0xa0b0c0; base[AER_COLOR_SLOT_CURSOR] = 0xff3038;
+    aer_term_set_base_colors(t, base, true);
+    feed(t, "\x1b]11;?\x07");                                   /* BEL in, BEL out */
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b]11;rgb:a0a0/b0b0/c0c0\x07") && strcmp(r, "\x1b]11;rgb:a0a0/b0b0/c0c0\x07") == 0);
+    feed(t, "\x1b]10;?\x1b\\");                                 /* ST in, ST out */
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b]10;rgb:1111/2222/3333\x1b\\") && strcmp(r, "\x1b]10;rgb:1111/2222/3333\x1b\\") == 0);
+    feed(t, "\x1b]4;1;?;255;?\x07");                            /* several in one */
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b]4;1;rgb:0101/0101/0101\x07\x1b]4;255;rgb:ffff/ffff/ffff\x07") && strcmp(r, "\x1b]4;1;rgb:0101/0101/0101\x07\x1b]4;255;rgb:ffff/ffff/ffff\x07") == 0);
+    uint32_t g0 = aer_term_color_gen(t);
+    feed(t, "\x1b]4;1;#ff8000\x07");
+    CHECK(aer_term_color_override(t, 1, &v) && v == 0xff8000 && aer_term_color_gen(t) != g0);
+    feed(t, "\x1b]4;2;rgb:f/80/1234\x07");                      /* 1, 2, 4 hex digits scaled */
+    CHECK(aer_term_color_override(t, 2, &v) && v == 0xff8012);
+    feed(t, "\x1b]4;3;#abc\x07\x1b]4;4;#123456789\x07\x1b]4;5;#ffff00000000\x07");
+    CHECK(aer_term_color_override(t, 3, &v) && v == 0xa0b0c0);
+    CHECK(aer_term_color_override(t, 4, &v) && v == 0x124578);
+    CHECK(aer_term_color_override(t, 5, &v) && v == 0xff0000);
+    /* malformed specs and indices are ignored */
+    feed(t, "\x1b]4;6;rgb:1/2\x07\x1b]4;6;#12\x07\x1b]4;6;red\x07\x1b]4;256;#fff\x07\x1b]4;x;#fff\x07"
+            "\x1b]4;6;rgb:12345/0/0\x07\x1b]4;6;rgb:1/2/3/\x07\x1b]4;6;#ggg\x07\x1b]4;0006;#fff\x07");
+    CHECK(!aer_term_color_override(t, 6, &v));
+    feed(t, "\x1b]4;1;?\x07");
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b]4;1;rgb:ffff/8080/0000\x07") && strcmp(r, "\x1b]4;1;rgb:ffff/8080/0000\x07") == 0);
+    /* OSC 10 chains to 11 and 12 */
+    feed(t, "\x1b]10;#010203;#040506;#070809\x07");
+    CHECK(aer_term_color_override(t, AER_COLOR_SLOT_FG, &v) && v == 0x010203);
+    CHECK(aer_term_color_override(t, AER_COLOR_SLOT_BG, &v) && v == 0x040506);
+    CHECK(aer_term_color_override(t, AER_COLOR_SLOT_CURSOR, &v) && v == 0x070809);
+    feed(t, "\x1b]111\x07");
+    CHECK(!aer_term_color_override(t, AER_COLOR_SLOT_BG, &v) && aer_term_color_override(t, AER_COLOR_SLOT_FG, &v));
+    feed(t, "\x1b]110\x07\x1b]112;\x07");
+    CHECK(!aer_term_color_override(t, AER_COLOR_SLOT_FG, &v) && !aer_term_color_override(t, AER_COLOR_SLOT_CURSOR, &v));
+    feed(t, "\x1b]104;1;3\x07");
+    CHECK(!aer_term_color_override(t, 1, &v) && aer_term_color_override(t, 2, &v) && !aer_term_color_override(t, 3, &v));
+    feed(t, "\x1b]104\x07");
+    CHECK(!aer_term_color_override(t, 2, &v) && !aer_term_color_override(t, 5, &v));
+    feed(t, "\x1b]4;9;#123456\x07\x1b" "c");                     /* RIS clears */
+    CHECK(!aer_term_color_override(t, 9, &v));
+    /* colour-scheme report and mode 2031 */
+    feed(t, "\x1b[?996n");
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b[?997;1n") && strcmp(r, "\x1b[?997;1n") == 0);
+    aer_term_set_base_colors(t, base, false);                   /* mode off: no unsolicited report */
+    CHECK(resp(t, r, sizeof r) == 0);
+    feed(t, "\x1b[?2031h\x1b[?2031$p");
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b[?2031;1$y") && strcmp(r, "\x1b[?2031;1$y") == 0);
+    aer_term_set_base_colors(t, base, true);
+    CHECK(resp(t, r, sizeof r) == strlen("\x1b[?997;1n") && strcmp(r, "\x1b[?997;1n") == 0);
+    aer_term_set_base_colors(t, base, true);                    /* no change, no report */
+    CHECK(resp(t, r, sizeof r) == 0);
+    /* default palette before the front end sets one: xterm cube and greys */
+    aer_term *d = mk(4, 2);
+    feed(d, "\x1b]4;196;?;244;?;16;?\x07");
+    CHECK(resp(d, r, sizeof r) == strlen("\x1b]4;196;rgb:ffff/0000/0000\x07\x1b]4;244;rgb:8080/8080/8080\x07\x1b]4;16;rgb:0000/0000/0000\x07") && strcmp(r, "\x1b]4;196;rgb:ffff/0000/0000\x07\x1b]4;244;rgb:8080/8080/8080\x07\x1b]4;16;rgb:0000/0000/0000\x07") == 0);
+    aer_term_free(d);
+    aer_term_free(t);
+}
+
 int main(void)
 {
+    test_colors();
+    test_kitty_keyboard();
     test_dec_graphics();
     test_wcwidth();
     test_wcwidth_exhaustive();

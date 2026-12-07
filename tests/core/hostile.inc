@@ -374,8 +374,8 @@ static void h_test_osc_bounds_and_title(void)
     h_feed(t, "\x1b];x\x07\x1b]abc\x07\x1b]0\x07\x1b]99999999999;x\x07\x1b]\x07");
     CHECK(aer_term_unsupported(t)->count == u1 + 5);
     CHECK(strcmp(aer_term_title(t, &ch), "same") == 0);
-    /* OSC 52 (clipboard), colour queries, 7/8/9/777/133: never answered, never applied */
-    h_feed(t, "\x1b]52;c;?\x07\x1b]52;c;ZXZpbA==\x07\x1b]4;1;?\x07\x1b]10;?\x07\x1b]11;?\x07\x1b]12;?\x07"
+    /* OSC 52 (clipboard), 7/8/9/777/133, font query: never answered, never applied */
+    h_feed(t, "\x1b]52;c;?\x07\x1b]52;c;ZXZpbA==\x07"
               "\x1b]7;file:///etc\x07\x1b]8;;http://x\x07\x1b]9;n\x07\x1b]777;notify;a;b\x07\x1b]133;A\x07\x1b]50;?\x07");
     CHECK(aer_term_take_response(t, r, sizeof r) == 0);
     CHECK(strcmp(aer_term_title(t, &ch), "same") == 0);
@@ -647,12 +647,32 @@ static void h_test_responses(void)
               memcmp(buf + sizeof want - 1, want, sizeof want - 1) == 0);
         aer_term_free(v);
     }
+    /* Kitty keyboard and modifyOtherKeys queries: replies carry only the stored flag values,
+     * which are masked on input (no stream bytes are echoed). */
+    {
+        aer_term *k = h_mk(10, 5, 0);
+        h_feed(k, "\x1b[>99999u\x1b[?u\x1b[>4;99999m\x1b[?4m\x1b[?EVILu");
+        size_t kn = aer_term_take_response(k, buf, sizeof buf);
+        static const char want[] = "\x1b[?31u\x1b[>4;2m";
+        CHECK(kn == sizeof want - 1 && memcmp(buf, want, kn) == 0);
+        aer_term_free(k);
+    }
+    /* Colour queries: replies are built only from stored colours, never from stream bytes; a
+     * hostile index or spec produces nothing. */
+    {
+        aer_term *c = h_mk(10, 5, 0);
+        h_feed(c, "\x1b]4;EVIL;?\x07\x1b]4;1;EVIL\x07\x1b]10;EVIL\x07\x1b]4;99999999;?\x07\x1b]4;-1;?\x07");
+        CHECK(aer_term_take_response(c, buf, sizeof buf) == 0);
+        for (int i = 0; i < 200; i++) h_feed(c, "\x1b]4;1;?;2;?;3;?\x07");  /* flood: bounded, whole replies */
+        size_t cn = aer_term_take_response(c, buf, sizeof buf);
+        CHECK(cn > 0 && cn <= AER_RESP_MAX && memmem(buf, cn, "EVIL", 4) == NULL);
+        aer_term_free(c);
+    }
     /* queries with no allowlisted reply are silent */
     static const char *const silent[] = {
         "\x1b[?6n", "\x1b[?15n", "\x1b[=c", "\x1b[1c", "\x1b[>1c", "\x1b[18t", "\x1b[14t", "\x1b[16t",
-        "\x1b[19t", "\x1b[21t", "\x1b[?1;1;0S", "\x1b[?996n", "\x1b[>1q", "\x1b[?u", "\x1b[?1;2S",
-        "\x1bP$qm\x1b\\", "\x1bP$q\"p\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP+q\x1b\\", "\x1b]4;1;?\x07", "\x1b]10;?\x1b\\",
-        "\x1b]11;?\x07", "\x1b]52;c;?\x07", "\x1b]12;?\x07", ("\x1b" "Z"), "\x05", "\x1b[0x", "\x1b[1x",
+        "\x1b[19t", "\x1b[21t", "\x1b[?1;1;0S", "\x1b[>1q", "\x1b[?1;2S",
+        "\x1bP$qm\x1b\\", "\x1bP$q\"p\x1b\\", "\x1bP+q544e\x1b\\", "\x1bP+q\x1b\\", "\x1b]52;c;?\x07", ("\x1b" "Z"), "\x05", "\x1b[0x", "\x1b[1x",
         "\x1b[?2026$q", "\x1b[?$q", "\x1b[8;24;80t", "\x1b[?25;1$y",
     };
     for (size_t i = 0; i < sizeof silent / sizeof *silent; i++) {
