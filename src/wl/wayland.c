@@ -1,7 +1,8 @@
 /* Wayland implementation of win.h: xdg-shell toplevel, wl_shm CPU buffers, fractional scale
  * (wp_fractional_scale_v1 + wp_viewporter) with integer fallback, xdg-decoration when offered,
  * xkbcommon keyboard with compose and repeat, cursor-shape-v1, wl_data_device clipboard and
- * zwp_primary_selection_v1 primary selection, zwp_text_input_v3 input methods. */
+ * zwp_primary_selection_v1 primary selection, zwp_text_input_v3 input methods, xdg-activation
+ * attention requests. */
 #include "win.h"
 
 #include <errno.h>
@@ -26,6 +27,7 @@
 #include "primary-selection-unstable-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "viewporter-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -60,6 +62,8 @@ struct aer_win {
     struct wl_data_device *ddev;
     struct zwp_primary_selection_device_manager_v1 *psm;
     struct zwp_primary_selection_device_v1 *pdev;
+    struct xdg_activation_v1 *act;
+    struct xdg_activation_token_v1 *act_tok; /* attention request in flight */
     struct zwp_text_input_manager_v3 *tim;
     struct zwp_text_input_v3 *ti;
     bool ti_on;                      /* enabled: our surface has text-input focus */
@@ -970,6 +974,28 @@ void aer_win_set_ime_rect(aer_win *w, int x, int y, int width, int height)
     zwp_text_input_v3_commit(w->ti);
 }
 
+/* ---- attention (xdg-activation) ---- */
+
+static void tok_done(void *data, struct xdg_activation_token_v1 *tok, const char *token)
+{
+    aer_win *w = data;
+    /* Without an input serial the compositor does not move focus; it marks the window as
+     * wanting attention (GNOME: "aer is ready"). */
+    xdg_activation_v1_activate(w->act, token, w->surf);
+    xdg_activation_token_v1_destroy(tok);
+    w->act_tok = NULL;
+}
+static const struct xdg_activation_token_v1_listener tok_listener = { tok_done };
+
+void aer_win_request_attention(aer_win *w)
+{
+    if (!w->act || w->act_tok) return;
+    w->act_tok = xdg_activation_v1_get_activation_token(w->act);
+    xdg_activation_token_v1_add_listener(w->act_tok, &tok_listener, w);
+    xdg_activation_token_v1_set_surface(w->act_tok, w->surf);
+    xdg_activation_token_v1_commit(w->act_tok);
+}
+
 /* ---- seat / registry ---- */
 
 static void seat_caps(void *data, struct wl_seat *s, uint32_t caps)
@@ -1004,6 +1030,7 @@ static void reg_global(void *data, struct wl_registry *r, uint32_t name, const c
         wl_seat_add_listener(w->seat, &seat_listener, w);
     } else if (!strcmp(iface, wl_data_device_manager_interface.name)) w->ddm = BIND(wl_data_device_manager_interface, 3);
     else if (!strcmp(iface, zwp_primary_selection_device_manager_v1_interface.name)) w->psm = BIND(zwp_primary_selection_device_manager_v1_interface, 1);
+    else if (!strcmp(iface, xdg_activation_v1_interface.name)) w->act = BIND(xdg_activation_v1_interface, 1);
     else if (!strcmp(iface, zwp_text_input_manager_v3_interface.name)) w->tim = BIND(zwp_text_input_manager_v3_interface, 1);
     else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name)) w->decoman = BIND(zxdg_decoration_manager_v1_interface, 1);
     else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name)) w->fsm = BIND(wp_fractional_scale_manager_v1_interface, 1);
@@ -1106,6 +1133,8 @@ void aer_win_destroy(aer_win *w)
     if (w->ddev) wl_data_device_destroy(w->ddev);
     if (w->pdev) zwp_primary_selection_device_v1_destroy(w->pdev);
     if (w->ti) zwp_text_input_v3_destroy(w->ti);
+    if (w->act_tok) xdg_activation_token_v1_destroy(w->act_tok);
+    if (w->act) xdg_activation_v1_destroy(w->act);
     if (w->tim) zwp_text_input_manager_v3_destroy(w->tim);
     ime_clear(w);
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);

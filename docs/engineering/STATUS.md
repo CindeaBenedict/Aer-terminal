@@ -133,9 +133,16 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       cannot be injected through the compositor). With text-input enabled, ibus on Mutter sees
       keys first. Other terminals such as foot and kitty use the same model. The owner should type
       normally and with an IME (for example ibus-anthy) once.
-  - **Next:**
-    - P1c underline/OSC 8/OSC 133 design (nt-architect re-run in flight, read-only);
-    - P2c xdg-activation (urgency/focus requests).
+  - **P2c bell attention via xdg-activation (lead, done):**
+    - A BEL while the window is unfocused requests attention once per unfocused period: an
+      activation token for our surface, then `activate` without an input serial, so focus is not
+      taken.
+    - Evidence: gate 6 builds 15/15, 0 warnings. A two-window run on GNOME, with WAYLAND_DEBUG on
+      the unfocused one, shows leave → two BELs → one get_activation_token/commit → done →
+      activate, and no focus change.
+    - There is no visual or audible bell yet (by design: nothing unnecessary).
+  - **Next:** P1c underline/OSC 8/OSC 133 implementation after the architect's design (re-run in
+    flight, read-only), then P3 graphics (needs a threat review first).
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.
 - **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`

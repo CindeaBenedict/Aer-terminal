@@ -11,6 +11,7 @@ set(protos
   unstable/tablet/tablet-unstable-v2.xml          # referenced by cursor-shape
   unstable/primary-selection/primary-selection-unstable-v1.xml
   unstable/text-input/text-input-unstable-v3.xml
+  staging/xdg-activation/xdg-activation-v1.xml
   unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
 set(gen_dir ${CMAKE_CURRENT_BINARY_DIR}/proto)
 file(MAKE_DIRECTORY ${gen_dir})

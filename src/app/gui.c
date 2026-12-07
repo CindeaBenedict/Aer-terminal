@@ -118,6 +118,7 @@ struct gui {
     uint64_t title_mod;     /* title bar */
     uint64_t bg_mod;        /* content area: gaps, padding, all panes */
     uint32_t theme_epoch;   /* bumped when the palette is rebuilt from the configuration */
+    bool attention;         /* a bell asked for attention since focus was lost */
     char ime[1025];         /* input-method composition shown at the focused cursor */
     size_t ime_len;
     int ime_cur;            /* caret byte offset, -1 hidden */
@@ -1285,7 +1286,10 @@ static void after_output(pane *p)
     if (changed) mark_title(g); /* the tab shows the focused pane's progress */
     char nt[AER_DBUS_MAX_SUMMARY + 1], nb[AER_DBUS_MAX_BODY + 1];
     if (aer_term_take_notification(t, nt, sizeof nt, nb, sizeof nb)) notify(g, p, nt, nb);
-    aer_term_take_bell(t); /* visual bell: later */
+    if (aer_term_take_bell(t) && !g->focused && !g->attention) { /* once per unfocused period */
+        g->attention = true;
+        aer_win_request_attention(g->win);
+    }
     size_t clen;
     uint8_t *clip = aer_term_take_clipboard(t, &clen);
     if (clip && aer_cfg_e(&g->cfg, AER_SET_CLIPBOARD_WRITE) == 0) aer_win_set_selection(g->win, AER_SEL_CLIPBOARD, (const char *)clip, clen);
@@ -1664,6 +1668,7 @@ static void on_focus(void *ud, bool in)
 {
     gui *g = ud;
     g->focused = in;
+    if (in) g->attention = false;
     pane *p = focused(g);
     if (p && (aer_term_modes(p->s.term) & AER_MODE_FOCUS_EVENTS)) send_bytes(p, in ? "\x1b[I" : "\x1b[O", 3);
     mark_title(g);

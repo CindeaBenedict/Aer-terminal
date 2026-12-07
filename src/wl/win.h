@@ -89,6 +89,9 @@ enum aer_sel { AER_SEL_CLIPBOARD = 0, AER_SEL_PRIMARY = 1 };
 void aer_win_set_selection(aer_win *w, enum aer_sel which, const char *text, size_t len);
 void aer_win_request_paste(aer_win *w, enum aer_sel which);
 
+/* Ask the compositor to draw the user's attention to the window (no focus change). */
+void aer_win_request_attention(aer_win *w);
+
 /* Where the text cursor is (surface-local logical px), so the input method places its popup. */
 void aer_win_set_ime_rect(aer_win *w, int x, int y, int width, int height);
 
