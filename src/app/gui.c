@@ -66,6 +66,7 @@ typedef struct pane {
     aer_session s;
     aer_rect box;          /* pane area in device px (inside it: padding, then the grid) */
     uint16_t cols, rows;
+    double note_tok, note_t; /* desktop-notification token bucket (see notify) */
     uint64_t *row_mod;     /* per visible row: frame id at which it last changed */
     aer_cell *tmp_row;     /* history row expansion */
     aer_cursor last_cur;
@@ -1406,6 +1407,15 @@ static void notify(gui *g, pane *p, const char *title, const char *body)
     int policy = aer_cfg_e(&g->cfg, AER_SET_NOTIFICATIONS);
     if (policy == 2) return;
     if (policy == 0 && g->focused && p == focused(g)) return; /* the user is looking at it */
+    /* Per pane: a burst of NOTE_BURST, then one per NOTE_EVERY_MS; the rest is dropped, so output
+     * (a remote host, a crafted file) cannot flood the desktop. */
+    const double NOTE_BURST = 3, NOTE_EVERY_MS = 5000;
+    double t = now_ms();
+    p->note_tok = p->note_t == 0 ? NOTE_BURST : p->note_tok + (t - p->note_t) / NOTE_EVERY_MS;
+    if (p->note_tok > NOTE_BURST) p->note_tok = NOTE_BURST;
+    p->note_t = t;
+    if (p->note_tok < 1) return;
+    p->note_tok -= 1;
     if (!dbus_ready(g)) return;
     aer_dbus_notify(g->dbus, title[0] ? title : p->title[0] ? p->title : "aer", body);
     dbus_sync(g);
@@ -2095,6 +2105,7 @@ static void on_ime_preedit(void *ud, const char *text, size_t len, int cursor)
 {
     gui *g = ud;
     if (len > sizeof g->ime - 1) len = sizeof g->ime - 1;
+    if (cursor > (int)len) cursor = -1;
     if (len == g->ime_len && cursor == g->ime_cur && !memcmp(text, g->ime, len)) return;
     memcpy(g->ime, text, len);
     g->ime[len] = 0;

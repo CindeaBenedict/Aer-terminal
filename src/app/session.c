@@ -34,10 +34,12 @@ size_t aer_session_pump(aer_session *s, bool *more)
         aer_term_feed(s->term, buf, (size_t)n);
         total += (size_t)n;
     }
-    uint8_t resp[512];
+    /* At least the core's whole reply queue (1 KiB), so it is taken in one piece and a send that
+     * hits the input bound drops whole replies, never half of one. */
+    uint8_t resp[1024];
     size_t rn;
     while ((rn = aer_term_take_response(s->term, resp, sizeof resp)) > 0)
-        if (aer_session_send(s, resp, rn) < 0) break; /* bound reached: drop reply */
+        if (aer_session_send(s, resp, rn) < 0) break; /* bound reached: drop the replies */
     return total;
 }
 

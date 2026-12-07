@@ -10,8 +10,10 @@
  *     updates its epoll registration (ADD when fd changes from -1, MOD when only
  *     the events change, DEL when it becomes -1).
  *   - Call aer_dbus_dispatch(d, revents) when epoll reports the fd.
- *   - The on_scheme callback runs inside aer_dbus_dispatch; it must not call
- *     aer_dbus_free().
+ *   - The on_scheme callback runs inside aer_dbus_dispatch; it must not call any
+ *     aer_dbus function.
+ *   - A connection that has not finished authentication and Hello within 5 s is
+ *     dropped by the next call.
  * Everything received is untrusted and validated; any protocol error closes the
  * connection (aer_dbus_last_error() says why); a later call reconnects, rate
  * limited to one attempt per 5 s after a failure.
@@ -77,6 +79,8 @@ size_t aer_dbus_build_add_match(uint8_t *out, size_t cap, uint32_t serial);
 size_t aer_dbus_build_get_id(uint8_t *out, size_t cap, uint32_t serial);
 
 size_t aer_dbus_sanitize(char *out, size_t cap, const char *in, size_t max_bytes);
+/* As above, then &, < and > become entities (never split): for a notification body. */
+size_t aer_dbus_sanitize_markup(char *out, size_t cap, const char *in, size_t max_bytes);
 int aer_dbus_parse_address(const char *addr, struct sockaddr_un *sa, socklen_t *slen);
 
 /* ---- Test hooks ---- */

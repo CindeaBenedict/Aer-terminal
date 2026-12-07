@@ -6,7 +6,9 @@ import os, re, sys
 
 protos = ["stable/xdg-shell/xdg-shell.xml", "stable/viewporter/viewporter.xml",
           "staging/fractional-scale/fractional-scale-v1.xml", "staging/cursor-shape/cursor-shape-v1.xml",
-          "unstable/tablet/tablet-unstable-v2.xml", "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"]
+          "unstable/tablet/tablet-unstable-v2.xml", "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml",
+          "unstable/primary-selection/primary-selection-unstable-v1.xml",
+          "unstable/text-input/text-input-unstable-v3.xml", "staging/xdg-activation/xdg-activation-v1.xml"]
 wlp, out = sys.argv[1], sys.argv[2]
 here = os.path.dirname(os.path.abspath(__file__))
 o = ["# Third-party notices", "",

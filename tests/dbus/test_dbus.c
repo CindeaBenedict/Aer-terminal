@@ -374,6 +374,13 @@ static void test_sanitize(void)
   n = aer_dbus_sanitize(o, 8, "abcdefghijkl", 1024); /* limited by cap */
   CHECK(n == 7 && !strcmp(o, "abcdefg"));
   CHECK(aer_dbus_sanitize(o, sizeof o, NULL, 10) == 0 && o[0] == 0);
+  /* notification body: markup characters become entities, never split at the limit */
+  n = aer_dbus_sanitize_markup(o, sizeof o, "<a href=\"x\">a & b</a>\x1b", 1024);
+  CHECK(n == strlen(o) && !strcmp(o, "&lt;a href=\"x\"&gt;a &amp; b&lt;/a&gt;"));
+  n = aer_dbus_sanitize_markup(o, sizeof o, "ab&c", 6);
+  CHECK(n == 2 && !strcmp(o, "ab"));
+  n = aer_dbus_sanitize_markup(o, sizeof o, "ab&c", 7);
+  CHECK(n == 7 && !strcmp(o, "ab&amp;"));
   CHECK(aer_dbus_sanitize(o, 0, "x", 10) == 0);
 }
 

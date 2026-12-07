@@ -874,20 +874,45 @@ void aer_win_fd_ready(aer_win *w, int fd)
 
 /* ---- input method (text-input-v3) ---- */
 
-/* Copy of input-method text: at most IME_MAX bytes cut on a UTF-8 boundary, C0, DEL and C1
- * controls removed (it is typed into a terminal, so it must not carry control sequences). */
+/* Length of the valid UTF-8 sequence at s (strict: no overlongs, surrogates or values past
+ * U+10FFFF), or 0. */
+static size_t utf8_valid(const unsigned char *s, size_t n)
+{
+    unsigned char c = s[0];
+    if (c < 0x80) return 1;
+    size_t len = c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
+    if (!len || len > n) return 0;
+    unsigned char lo = 0x80, hi = 0xbf; /* bounds of the second byte */
+    if (c == 0xe0) lo = 0xa0;
+    else if (c == 0xed) hi = 0x9f;
+    else if (c == 0xf0) lo = 0x90;
+    else if (c == 0xf4) hi = 0x8f;
+    if (s[1] < lo || s[1] > hi) return 0;
+    for (size_t i = 2; i < len; i++)
+        if ((s[i] & 0xc0) != 0x80) return 0;
+    return len;
+}
+
+/* Copy of input-method text: valid UTF-8 only, at most IME_MAX bytes of whole characters, C0,
+ * DEL and C1 controls removed (it is typed into a terminal, so it must not carry control
+ * sequences in any encoding). Invalid bytes are dropped. */
 static char *ime_dup(const char *s)
 {
-    size_t n = strnlen(s, IME_MAX + 1);
-    if (n > IME_MAX) { n = IME_MAX; while (n > 0 && ((unsigned char)s[n] & 0xc0) == 0x80) n--; }
-    char *o = malloc(n + 1);
+    size_t n = strnlen(s, 4 * IME_MAX);
+    char *o = malloc(IME_MAX + 1);
     if (!o) return NULL;
+    const unsigned char *u = (const unsigned char *)s;
     size_t k = 0;
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 0x20 || c == 0x7f) continue;
-        if (c == 0xc2 && i + 1 < n && (unsigned char)s[i + 1] >= 0x80 && (unsigned char)s[i + 1] < 0xa0) { i++; continue; }
-        o[k++] = (char)c;
+    for (size_t i = 0; i < n;) {
+        size_t l = utf8_valid(u + i, n - i);
+        if (!l) { i++; continue; }
+        bool ctl = (l == 1 && (u[i] < 0x20 || u[i] == 0x7f)) || (l == 2 && u[i] == 0xc2 && u[i + 1] < 0xa0);
+        if (!ctl) {
+            if (k + l > IME_MAX) break;
+            memcpy(o + k, u + i, l);
+            k += l;
+        }
+        i += l;
     }
     o[k] = 0;
     return o;

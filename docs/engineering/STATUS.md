@@ -150,7 +150,6 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
     - nt-terminal, P1c steps 1–2 (row metadata, WRAPPED out of the cell, OSC 133), in a worktree
       from 9dd3854. It owns the core, `term.h` (as specified), `search.c`, render, tests and
       proofs, but not `gui.c`.
-    - nt-security, read-only review SEC-P1P2 of a5f09db..4143ca5.
   - **P4a copy mode (lead, done):**
     - `keybindings.copy-mode` defaults to ctrl+shift+space.
     - Keys:
@@ -185,6 +184,33 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       - ASan replays: `spl` → the 3 split actions with their shortcuts (screenshot);
         `new tab` + Return opened tab 2 (screenshot);
       - the context menu still renders and navigates (screenshot).
+  - **SEC-P1P2 security review (nt-security, read-only, a5f09db..4143ca5):** no memory-safety
+    defects; 2 medium, 3 low, 6 info. Lead fixes:
+    - **M1 notification flood:** a per-pane token bucket (burst 3, then 1 per 5 s). Live: 20
+      OSC 777 → 3 Notify calls (dbus-monitor).
+    - **M2 body markup:** `&`, `<` and `>` are escaped as entities, never split at the cap
+      (`aer_dbus_sanitize_markup`, test added). Live: `&lt;b&gt;x&lt;/b&gt; &amp; y` arrived
+      escaped. On servers without markup support the entities may show literally; that is
+      accepted (GNOME, KDE, dunst, mako and xfce all advertise body-markup).
+    - **L1 notices:** primary-selection, text-input-v3 and xdg-activation were added to
+      `notices.py`, and THIRD_PARTY_NOTICES.md was regenerated (additions only).
+    - **L2 (partly):** a 5 s handshake deadline, checked on the next call. Still open: no
+      automatic reconnect of the theme watch after the bus restarts.
+    - **L3 split replies:** the whole 1 KiB reply queue is taken at once, so a dropped batch
+      holds only whole replies.
+    - **I1:** `process_rx` stops if a callback failed the connection, and the header contract now
+      says "no aer_dbus calls from the callback".
+    - **I3:** `ime_dup` is a strict UTF-8 filter (raw C1, overlongs, surrogates and > U+10FFFF
+      dropped). A standalone ASan/UBSan check passes.
+    - **Minor:** the preedit cursor is clamped.
+    - **Open:**
+      - I2: a test-hook comment;
+      - I4: replies not checked against the sender (accepted: it needs the same UID);
+      - I5: a seat-less activation might focus the window on non-GNOME compositors (verify on
+        Sway/KDE: owner-blocked);
+      - I6: fuzz the D-Bus state machine over a socketpair (nt-qa).
+    - Evidence: gate 6 builds 15/15, 0 warnings (after a clang enum-float fix); fuzz_dbus 91 s /
+      4.87 M runs clean.
   - **Next:** integrate P1c-1/2; GUI prompt navigation and copy-last-output; shell integration
     scripts; then P1c-3 underlines and P1c-4 OSC 8 (threat review first); P3 graphics.
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are

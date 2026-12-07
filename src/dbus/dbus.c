@@ -14,6 +14,7 @@
 #define MAX_TX (256u * 1024u)
 #define MAX_AUTH_LINE 512u
 #define RETRY_MS 5000
+#define HANDSHAKE_MS 5000 /* a bus that accepts but never completes authentication/Hello */
 #define MSG_BUF 4096u /* stack buffer for outgoing messages */
 
 #define NAME_NOTIF "org.freedesktop.Notifications"
@@ -77,7 +78,7 @@ static size_t utf8_put(uint32_t cp, char *o)
   return 4;
 }
 
-size_t aer_dbus_sanitize(char *out, size_t cap, const char *in, size_t max_bytes)
+static size_t sanitize(char *out, size_t cap, const char *in, size_t max_bytes, int markup)
 {
   if (cap == 0) return 0;
   if (max_bytes > cap - 1) max_bytes = cap - 1;
@@ -90,14 +91,30 @@ size_t aer_dbus_sanitize(char *out, size_t cap, const char *in, size_t max_bytes
     i += l;
     if (cp == '\t' || cp == '\n' || cp == '\r') cp = ' ';
     else if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) continue;
-    char tmp[4];
-    size_t tl = utf8_put(cp, tmp);
+    char tmp[5];
+    size_t tl;
+    if (markup && (cp == '&' || cp == '<' || cp == '>')) { /* never split an entity */
+      tl = cp == '&' ? 5 : 4;
+      memcpy(tmp, cp == '&' ? "&amp;" : cp == '<' ? "&lt;" : "&gt;", tl);
+    } else {
+      tl = utf8_put(cp, tmp);
+    }
     if (o + tl > max_bytes) break;
     memcpy(out + o, tmp, tl);
     o += tl;
   }
   out[o] = '\0';
   return o;
+}
+
+size_t aer_dbus_sanitize(char *out, size_t cap, const char *in, size_t max_bytes)
+{
+  return sanitize(out, cap, in, max_bytes, 0);
+}
+
+size_t aer_dbus_sanitize_markup(char *out, size_t cap, const char *in, size_t max_bytes)
+{
+  return sanitize(out, cap, in, max_bytes, 1);
 }
 
 /* ======================= Writer ======================= */
@@ -674,6 +691,7 @@ struct aer_dbus {
   int want_watch, watch_sent, ping;
   int failed;
   int64_t fail_ms;
+  int64_t start_ms; /* connection attempt began (handshake deadline) */
   int injected; /* test hook: next connection attempt uses injected fd */
   char err[96];
 };
@@ -818,6 +836,7 @@ static int begin_auth(aer_dbus *d)
 
 static int start_conn(aer_dbus *d, int fd_in)
 {
+  d->start_ms = now_ms();
   int fd = fd_in;
   int pending = 0;
   if (fd < 0) {
@@ -850,6 +869,8 @@ static int start_conn(aer_dbus *d, int fd_in)
 /* Starts (lazily) or reuses the connection and re-arms the portal watch. */
 static int begin_call(aer_dbus *d)
 {
+  if (d->state != S_IDLE && d->state != S_READY && now_ms() - d->start_ms > HANDSHAKE_MS)
+    fail(d, "handshake timeout");
   if (d->state == S_IDLE) {
     if (d->failed && now_ms() - d->fail_ms < RETRY_MS) return -1;
     if (start_conn(d, -1) < 0) return -1;
@@ -907,7 +928,9 @@ int aer_dbus_notify(aer_dbus *d, const char *summary, const char *body)
 {
   char s[AER_DBUS_MAX_SUMMARY + 1], b[AER_DBUS_MAX_BODY + 1];
   aer_dbus_sanitize(s, sizeof s, summary, AER_DBUS_MAX_SUMMARY);
-  aer_dbus_sanitize(b, sizeof b, body, AER_DBUS_MAX_BODY);
+  /* The body may be interpreted as markup (body-markup: GNOME, KDE, dunst, mako...): escaped,
+   * so a program cannot add links or styling to a notification shown under aer's name. */
+  aer_dbus_sanitize_markup(b, sizeof b, body, AER_DBUS_MAX_BODY);
   if (begin_call(d) < 0) return -1;
   return submit(d, K_NOTIFY, s, b);
 }
@@ -1036,6 +1059,7 @@ static int process_rx(aer_dbus *d)
     if (rc < 0) return fail(d, "protocol error");
     if (rc == 0) break;
     if (handle_msg(d, &m) < 0) return -1;
+    if (d->fd < 0) return -1; /* the callback failed the connection: rx is gone */
     off += used;
   }
   if (off) {
