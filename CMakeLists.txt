@@ -45,6 +45,7 @@ include(GNUInstallDirs)
 install(TARGETS aer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/dev.aer.terminal.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(DIRECTORY data/icons/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+install(DIRECTORY data/shell-integration/ DESTINATION ${CMAKE_INSTALL_DATADIR}/aer/shell-integration)
 
 # terminfo: compiled at build time when ncurses' tic is present; installed under share/terminfo.
 add_executable(terminfo_probe tests/terminfo/probe.c)

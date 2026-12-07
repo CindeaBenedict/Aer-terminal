@@ -39,34 +39,37 @@ static void plan_free(spawn_plan *sp)
 {
     if (sp->envp) {
         for (char **e = sp->envp; *e; e++)
-            if (strncmp(*e, "TERM=", 5) == 0 || strncmp(*e, "COLORTERM=", 10) == 0) free(*e);
+            if (!strncmp(*e, "TERM=", 5) || !strncmp(*e, "COLORTERM=", 10) || !strncmp(*e, "TERM_PROGRAM=", 13)) free(*e);
     }
     free(sp->envp);
     free(sp->argv);
     free(sp->path);
 }
 
-/* Parent's environment minus TERM/COLORTERM/COLUMNS/LINES, plus TERM=term, COLORTERM=truecolor. */
+/* Parent's environment minus TERM/COLORTERM/COLUMNS/LINES/TERM_PROGRAM(_VERSION), plus TERM=term,
+ * COLORTERM=truecolor and TERM_PROGRAM=aer (an outer terminal's name must not leak through). */
 static char **build_env(const char *term)
 {
     size_t n = 0;
     for (char **e = environ; e && *e; e++) n++;
-    char **env = calloc(n + 3, sizeof *env);
+    char **env = calloc(n + 4, sizeof *env);
     if (!env) return NULL;
     size_t k = 0;
     for (char **e = environ; e && *e; e++) {
         if (!strncmp(*e, "TERM=", 5) || !strncmp(*e, "COLORTERM=", 10) || !strncmp(*e, "COLUMNS=", 8) ||
-            !strncmp(*e, "LINES=", 6)) continue;
+            !strncmp(*e, "LINES=", 6) || !strncmp(*e, "TERM_PROGRAM=", 13) || !strncmp(*e, "TERM_PROGRAM_VERSION=", 21))
+            continue;
         env[k++] = *e; /* borrowed: stays valid until exec (single-threaded use of environ) */
     }
     size_t tl = strlen(term);
     char *t = malloc(5 + tl + 1);
-    char *c = strdup("COLORTERM=truecolor");
-    if (!t || !c) { free(t); free(c); free(env); return NULL; }
+    char *c = strdup("COLORTERM=truecolor"), *pg = strdup("TERM_PROGRAM=aer");
+    if (!t || !c || !pg) { free(t); free(c); free(pg); free(env); return NULL; }
     memcpy(t, "TERM=", 5);
     memcpy(t + 5, term, tl + 1);
     env[k++] = t;
     env[k++] = c;
+    env[k++] = pg;
     env[k] = NULL;
     return env;
 }

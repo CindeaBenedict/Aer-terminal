@@ -50,11 +50,11 @@ int main(void)
     CHECK(aer_keymap_lookup(&km, XKB_KEY_v, AER_MOD_SUPER) == AER_SET_KEY_PASTE);
     CHECK(aer_keymap_lookup(&km, XKB_KEY_F, CS) == -1); /* unbound: reaches the program */
     /* unknown names and conflicts are reported and skipped; the first in schema order wins */
-    CHECK(aer_config_set(&c, AER_SET_KEY_SEARCH, "ctrl+shift+c ctrl+shift+nosuchkey ctrl+shift+g", err, sizeof err) == 0);
+    CHECK(aer_config_set(&c, AER_SET_KEY_SEARCH, "ctrl+shift+c ctrl+shift+nosuchkey ctrl+shift+y", err, sizeof err) == 0);
     aer_keymap_build(&km, &c, rep, NULL);
     CHECK(reports == 2);
     CHECK(aer_keymap_lookup(&km, XKB_KEY_C, CS) == AER_SET_KEY_COPY);
-    CHECK(aer_keymap_lookup(&km, XKB_KEY_G, CS) == AER_SET_KEY_SEARCH);
+    CHECK(aer_keymap_lookup(&km, XKB_KEY_Y, CS) == AER_SET_KEY_SEARCH);
     CHECK(strstr(last, "nosuchkey") != NULL);
     aer_config_free(&c);
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }

@@ -2163,6 +2163,41 @@ static void qs_draw(gui *g, pane *p, aer_canvas *cv, int ox, int oy, uint64_t la
     }
 }
 
+/* ---- shell integration (OSC 133 marks): prompt jumps and the last command's output ---- */
+
+/* Scroll so the nearest prompt above (dir < 0) or below (dir > 0) the view's top line is at the top. */
+static void prompt_jump(pane *p, int dir)
+{
+    long hist = history_lines(p), end = hist + p->rows, top = hist - p->view_off;
+    for (long l = top + dir; l >= 0 && l < end; l += dir)
+        if (abs_flags(p, l, NULL) & AER_LINE_PROMPT) { set_view(p, hist - l); return; }
+    if (dir > 0) set_view(p, 0); /* no later prompt: back to the live screen */
+}
+
+/* Select and copy the output of the last finished command: from its OSC 133;C row up to the row
+ * before the D (or the next prompt). A command still running (C without a later D) is skipped. */
+static void copy_last_output(pane *p)
+{
+    long end = history_lines(p) + p->rows, stop = -1;
+    for (long l = end - 1; l >= 0; l--) {
+        uint32_t f = abs_flags(p, l, NULL);
+        if (f & AER_LINE_OUTPUT && f & (AER_LINE_DONE | AER_LINE_PROMPT)) return; /* finished with no output */
+        if ((f & AER_LINE_OUTPUT) && stop >= 0) {
+            p->sel_a = (sel_pt){ 0, l };
+            p->sel_b = (sel_pt){ p->cols, stop - 1 };
+            p->has_sel = true;
+            p->selecting = false;
+            copy_selection(p, AER_SEL_CLIPBOARD);
+            copy_selection(p, AER_SEL_PRIMARY);
+            long hist = history_lines(p), top = hist - p->view_off;
+            if (l < top || l >= top + p->rows) set_view(p, hist - l);
+            mark_pane(p);
+            return;
+        }
+        if (f & (AER_LINE_DONE | AER_LINE_PROMPT)) stop = l;
+    }
+}
+
 static void side_toggle(gui *g);
 static void focus_mode_toggle(gui *g);
 static void arrange(gui *g, int mode);
@@ -2182,6 +2217,9 @@ static bool run_action(gui *g, pane *p, int id)
     case AER_SET_KEY_SEARCH: copy_close(g); qs_close(g); search_toggle(g, p); return true;
     case AER_SET_KEY_COPY_MODE: qs_close(g); copy_toggle(g, p); return true;
     case AER_SET_KEY_PALETTE: qs_close(g); palette_open(g); return true;
+    case AER_SET_KEY_PROMPT_PREV: prompt_jump(p, -1); return true;
+    case AER_SET_KEY_PROMPT_NEXT: prompt_jump(p, 1); return true;
+    case AER_SET_KEY_COPY_OUTPUT: copy_last_output(p); return true;
     case AER_SET_KEY_QUICK_SELECT: if (g->qs_p) qs_close(g); else qs_open(g, p); return true;
     case AER_SET_KEY_FONT_BIGGER: font_delta(g, 1); return true;
     case AER_SET_KEY_FONT_SMALLER: font_delta(g, -1); return true;

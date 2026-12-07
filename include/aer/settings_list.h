@@ -37,6 +37,12 @@
       "Command palette", "Run any action by name: type to filter, Up/Down to choose, Enter to run.") \
     X(KEY_QUICK_SELECT, "keybindings", "quick-select", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+e", AER_APPLY_LIVE, \
       "Quick select", "Label the URLs, paths, hashes and IP addresses on screen; type a label to copy it.") \
+    X(KEY_PROMPT_PREV, "keybindings", "previous-prompt", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+Up", AER_APPLY_LIVE, \
+      "Previous prompt", "Scroll to the previous shell prompt (needs shell integration).") \
+    X(KEY_PROMPT_NEXT, "keybindings", "next-prompt", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+Down", AER_APPLY_LIVE, \
+      "Next prompt", "Scroll to the next shell prompt (needs shell integration).") \
+    X(KEY_COPY_OUTPUT, "keybindings", "copy-last-output", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+g", AER_APPLY_LIVE, \
+      "Copy last output", "Select and copy the output of the last finished command (needs shell integration).") \
     X(KEY_COPY_MODE, "keybindings", "copy-mode", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+space", AER_APPLY_LIVE, \
       "Copy mode", "Select with the keyboard: hjkl w b e 0 ^ $ g G H M L move, v/V select, y or Enter copies, Escape or q leaves.") \
     X(KEY_FONT_BIGGER, "keybindings", "font-bigger", AER_CFG_KEYS, 0, 256, NULL, "ctrl+shift+plus ctrl+shift+equal", \

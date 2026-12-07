@@ -222,6 +222,36 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
         workloads show no meaningful change. Accepted as the cost of the feature.
       - Stripped gcc release 384,280 B.
     - The worktree `agent-a034f40c7fe9ebec8` is integrated and can be removed with owner approval.
+  - **P4d shell integration, prompt navigation and copy-last-output (lead, done):**
+    - Keys: `previous-prompt` / `next-prompt` = ctrl+shift+Up/Down (the OSC 133 A row goes to the
+      top of the view; past the last prompt, Down returns to the live screen). `copy-last-output`
+      = ctrl+shift+g: selects and copies (clipboard and primary) the rows from the last finished
+      command's C up to its D or the next A. A command still running is skipped; an empty output
+      copies nothing.
+    - `data/shell-integration/aer.{bash,zsh,fish}`, installed to `share/aer/shell-integration`
+      (CMake and install.sh). Bash ≥ 4.4 uses PS0 plus PROMPT_COMMAND first and last (string or
+      array form); zsh uses add-zsh-hook. Both add A/B to PS1 when missing and send OSC 7 with
+      percent-encoding. Fish 4 emits 133 A/C/D itself, so its script sends only OSC 7; the fish < 4
+      path is **untested** (no fish 3 here).
+    - The child environment now has `TERM_PROGRAM=aer`; an inherited
+      TERM_PROGRAM/TERM_PROGRAM_VERSION is dropped (pty test with an "outer" value). The scripts
+      check it.
+    - Evidence:
+      - gate 6 builds 15/15, 0 warnings. The keymap test had used ctrl+shift+g as a free key; it
+        now uses ctrl+shift+y.
+      - Real interactive bash 5.3, zsh and fish 4.2.1 under a PTY: exact mark sequences (D;1 after
+        `false`, `%20` in the cwd).
+      - ASan GUI: copy-last-output gave `alpha\nbeta  gamma`, skipping a running command; prompt
+        jumps Up×1 → `seq three`, Up×2 → `seq two`, Up×3 + Down → `seq two` (screenshots; one
+        stale-frame run was discarded).
+      - Scratch install/uninstall of the staged tree: the scripts are installed and removed.
+        `package.sh` was not run (it deletes `build/dist`; the permission check refused).
+    - **Incident:** the copy-last-output GUI test overwrote clipboard text the owner had copied
+      after an earlier check showed it empty. It could not be restored. GUI tests now save the
+      clipboard immediately before and restore it after.
+    - Not done: automatic shell injection (as kitty and ghostty do); it is manual sourcing for now.
+    - Stripped gcc release 388,376 B.
+    - CBMC `sb_push` harness: edited by nt-terminal to the new signature, **not re-run**.
   - **SEC-P1P2 security review (nt-security, read-only, a5f09db..4143ca5):** no memory-safety
     defects; 2 medium, 3 low, 6 info. Lead fixes:
     - **M1 notification flood:** a per-pane token bucket (burst 3, then 1 per 5 s). Live: 20
@@ -249,8 +279,7 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       - I6: fuzz the D-Bus state machine over a socketpair (nt-qa).
     - Evidence: gate 6 builds 15/15, 0 warnings (after a clang enum-float fix); fuzz_dbus 91 s /
       4.87 M runs clean.
-  - **Next:** GUI prompt navigation and copy-last-output; shell integration
-    scripts; then P1c-3 underlines and P1c-4 OSC 8 (threat review first); P3 graphics.
+  - **Next:** P1c-3 underlines and P1c-4 OSC 8 (threat review first); P3 graphics.
   - Stray build dirs `build/aer-*-gcc_*`/`*-clang_*` came from a mis-split loop. They are
     ignored; deleting them was declined by the permission check, so they are left.
 - **Blocked on owner:** macOS hardware/Xcode/signing identity; HarfBuzz, XCB and FriBidi `-dev`

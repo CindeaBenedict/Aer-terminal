@@ -52,11 +52,15 @@ static void test_output_and_status(void)
 static void test_env_and_size(void)
 {
     aer_pty p;
-    const char *argv[] = { "/bin/sh", "-c", "echo \"$TERM $COLORTERM\"; stty size", NULL };
+    const char *argv[] = { "/bin/sh", "-c", "echo \"$TERM $COLORTERM <$TERM_PROGRAM> ${TERM_PROGRAM_VERSION-unset}\"; stty size", NULL };
+    setenv("TERM_PROGRAM", "outer", 1); /* an enclosing terminal's identity must not leak through */
+    setenv("TERM_PROGRAM_VERSION", "9.9", 1);
     CHECK(aer_pty_spawn(&p, argv, NULL, "xterm-256color", 132, 43) == 0);
+    unsetenv("TERM_PROGRAM");
+    unsetenv("TERM_PROGRAM_VERSION");
     char out[512];
     run(&p, out, sizeof out, 2000);
-    CHECK(strstr(out, "xterm-256color truecolor") != NULL);
+    CHECK(strstr(out, "xterm-256color truecolor <aer> unset") != NULL);
     CHECK(strstr(out, "43 132") != NULL);
     aer_pty_close(&p);
 }

@@ -24,6 +24,9 @@ for f in "$here"/share/icons/hicolor/*/apps/dev.aer.terminal.png; do
     put "$f" "$prefix/share/icons/hicolor/${f#"$here/share/icons/hicolor/"}" 644
 done
 put "$here/share/terminfo/a/aer" "$tdir/a/aer" 644
+for f in "$here"/share/aer/shell-integration/aer.*; do
+    put "$f" "$prefix/share/aer/shell-integration/${f##*/}" 644
+done
 for d in LICENSE THIRD_PARTY_NOTICES.md README.md RELEASE_NOTES.md; do
     [ -f "$here/$d" ] && put "$here/$d" "$prefix/share/doc/aer/$d" 644
 done
