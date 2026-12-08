@@ -409,3 +409,7 @@ Checklist (scripted with System Events and a CoreGraphics event tool):
   dropped. Delivery itself is not confirmed: macOS now records notifications as not allowed for
   aer (the first-use prompt did not surface, likely due to an active Focus mode); enable aer in
   System Settings → Notifications to confirm.
+  2026-12-09: with the owner's approval aer was allowed in System Settings → Notifications; an
+  OSC 777 notification from an unfocused aer is now accepted by the notification centre with no
+  error. No banner was seen because a Focus mode was active (not changed); delivery to the screen
+  is therefore accepted-but-unseen.
