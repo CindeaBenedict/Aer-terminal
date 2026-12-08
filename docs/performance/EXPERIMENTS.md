@@ -487,3 +487,8 @@ not the cost model here: the branchy loop's mispredictions are invisible to Ir. 
 twice clang's (4-lane vectors vs 16), so a Linux/GCC wall-time regression is plausible but **not
 established**. Decision stays open for native Linux timing; the per-compiler loop selection in
 E24's note is the prepared fallback.
+Follow-up (conservative, not an optimisation claim): the branch-free loop is now compiled only by
+clang (`#if defined(__clang__)`); GCC builds use the pre-E20 branches again, restoring Linux/GCC to
+its previously measured behaviour until native Linux timing decides. Same pixels by the E20 lemma;
+`test_blend_exact_ends` covers both paths (gcc and clang debug gates 18/18 in the Linux VM; macOS
+checksums unchanged).

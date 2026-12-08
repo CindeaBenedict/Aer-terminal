@@ -77,7 +77,18 @@ void aer_blend_mask(aer_canvas *cv, int x, int y, const aer_glyph *g, uint32_t r
         /* Branch-free, so it vectorises: blend() is exactly the identity at coverage 0 and exactly
          * 0xff000000|rgb at 255, because div255(255x) == x for x in 0..255 (proof: E20 in
          * docs/performance/EXPERIMENTS.md; exhaustive check in tests/render). */
+#if defined(__clang__)
         for (int i = 0; i < w; i++) dst[i] = blend(dst[i], rgb, src[i]);
+#else
+        /* GCC vectorises the loop above only 4 wide and runs 52-64 % more instructions per frame
+         * (EXPERIMENTS.md, E20 on Linux); keep the pre-E20 branches, which give the same pixels,
+         * until native Linux timing decides. */
+        for (int i = 0; i < w; i++) {
+            uint32_t a = src[i];
+            if (a == 255) dst[i] = 0xff000000u | rgb;
+            else if (a) dst[i] = blend(dst[i], rgb, a);
+        }
+#endif
     }
 }
 
