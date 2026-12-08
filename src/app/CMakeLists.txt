@@ -19,6 +19,13 @@ if(APPLE)
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION} MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/data/macos/Info.plist.in)
   target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_macwin aer_desktop aer_warnings)
+  # Ad-hoc sign the whole bundle so its signature carries the bundle id: with only the linker's
+  # signature of the executable, the notification centre answers "not allowed" (UNErrorDomain 1).
+  find_program(AER_CODESIGN codesign)
+  if(AER_CODESIGN)
+    add_custom_command(TARGET aer POST_BUILD
+      COMMAND ${AER_CODESIGN} -s - --force $<TARGET_BUNDLE_DIR:aer> VERBATIM)
+  endif()
 else()
   target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_wl aer_desktop aer_warnings)
 endif()

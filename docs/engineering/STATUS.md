@@ -20,15 +20,17 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
 - **Checked on hardware (scripted via System Events):** ⌘V pastes the clipboard into the shell
   (`echo PASTE_OK > file` arrived intact); window resize to 600×400 pt reaches the child
   (`stty size` 31 107 → 25 89).
-- **Not yet checked on hardware:** IME (Japanese), ⌘C (needs a mouse selection), full screen,
-  trackpad scrolling, dark/light switching, notifications, Intel Macs.
+- **Checked on hardware (owner-approved screen session):** ⌘C, full screen (fixed: Window menu),
+  dark/light with `theme = system`, dead-key composition, pixel scrolling; comparison: aer 78.6 /
+  Terminal.app 19.9 / iTerm2 10.2 MiB/s ascii, 38.6 / 17.7 / 2.0 unicode (MACOS-PORT.md §10.y).
+- **Open on hardware:** notification delivery (macOS has aer as "not allowed"; owner can enable in
+  System Settings), Japanese IME (not enabled here), real-trackpad scroll feel, Intel Macs.
 - **E22 (reader thread, D1) rejected:** built in full and measured on AC power; three variants were
   30–40 % slower on floods. The macOS PTY moves ~1 KiB per writer/reader round trip (Prop. 14),
   so flood throughput is bounded by the kernel round trip; the single-thread loop stays.
 - **Next:**
   1. Remaining hardware checklist above.
-  2. Competitor matrix on this Mac (iTerm2, Terminal.app installed; kitty/Ghostty/Alacritty not).
-  3. Linux gates and Linux A/B for E20.
+  2. Linux gates and Linux A/B for E20.
 - **Environment notes:** miniforge's `tic` segfaults (CMake now prefers /usr/bin/tic); a hook
   requires `uv run python` instead of `python3`; xctrace leaves launched targets stopped (kill them).
 

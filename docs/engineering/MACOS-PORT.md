@@ -366,3 +366,33 @@ cost outside aer's code. Further gains need a different platform contract (e.g. 
 PTY buffer) or new metrics (e.g. power per hour of typing, not yet measured). This is a claim
 about this Mac and these metrics only, not about other terminals: the competitor comparison is
 not yet run (it takes over the screen and has to be scheduled with the owner).
+
+### 10.y Hardware checklist and terminal comparison (2026-12-08, owner-approved screen session)
+Comparison: 32 MiB `cat` timed inside each terminal (`zsh -f`, 5 interleaved rounds ascii, 3
+unicode; each app at its own default window size and profile, so treat as indicative), raw data
+and harness in `docs/benchmarks/mac/compare-2026-12-08/`. macOS 26.6.2, Terminal.app 2.15,
+iTerm2 3.7.7, aer release at 6735b4d.
+
+| Workload | aer | Terminal.app | iTerm2 |
+|---|---|---|---|
+| ascii | **78.6 MiB/s** (407 ms) | 19.9 MiB/s (1611 ms) | 10.2 MiB/s (3141 ms) |
+| unicode | **38.6 MiB/s** (829 ms) | 17.7 MiB/s (1804 ms) | 2.0 MiB/s (16 372 ms) |
+
+Checklist (scripted with System Events and a CoreGraphics event tool):
+- ⌘C: drag-selecting `COPYME-12345` and ⌘C put exactly that text on the clipboard. ✔
+- ⌘V, live resize: see STATUS (checked earlier). ✔
+- Trackpad-style scrolling (pixel-unit scroll events): scrolls back through scrollback. ✔ The
+  distance per synthetic event was larger than the code's `dy / 10` predicts; check the feel on a
+  real trackpad (open).
+- Full screen: **was missing** (no menu item, so ⌃⌘F did nothing). Fixed: standard Window menu
+  with Minimize ⌘M and Enter Full Screen ⌃⌘F. Shell size 31×107 → 82×274 → 31×107. ✔
+- Dark/light: with `theme = system`, aer switches live within 2 s both ways. ✔ (Default theme is
+  `dark`, which correctly ignores the system setting.)
+- Composed input (dead keys ⌥E E, ⌥U O through `setMarkedText`/`insertText`): shell received
+  `x é ö y` as exact UTF-8. ✔ A Japanese IME is not enabled on this Mac (not changed).
+- Notifications: the bundle carried only the linker's executable signature, and the notification
+  centre answered UNErrorDomain 1. Fixed: the build now ad-hoc signs the bundle (identifier
+  `dev.aer.terminal`), and authorisation/delivery errors are reported on stderr instead of being
+  dropped. Delivery itself is not confirmed: macOS now records notifications as not allowed for
+  aer (the first-use prompt did not surface, likely due to an active Focus mode); enable aer in
+  System Settings → Notifications to confirm.

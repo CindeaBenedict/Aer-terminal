@@ -1,6 +1,7 @@
 /* aer_desktop on macOS: the system appearance (NSApp.effectiveAppearance, observed with KVO)
  * and notifications (UserNotifications; needs an app bundle, otherwise the Dock icon bounces).
  * Manual reference counting, like win_mac.m. */
+#include <stdio.h>
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 
@@ -79,7 +80,10 @@ void aer_desktop_notify(aer_desktop *d, const char *title, const char *body)
         if (!d->asked) { /* first use: the system asks the user once */
             d->asked = true;
             [c requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
-                             completionHandler:^(BOOL granted, NSError *err) { (void)granted; (void)err; }];
+                             completionHandler:^(BOOL granted, NSError *err) {
+                                 if (!granted) fprintf(stderr, "aer: notifications not authorised%s%s\n", err ? ": " : "",
+                                                       err ? [[err localizedDescription] UTF8String] : "");
+                             }];
         }
         UNMutableNotificationContent *n = [[[UNMutableNotificationContent alloc] init] autorelease];
         NSString *t = [NSString stringWithUTF8String:title], *b = [NSString stringWithUTF8String:body];
@@ -87,6 +91,8 @@ void aer_desktop_notify(aer_desktop *d, const char *title, const char *body)
         n.body = b ? b : @"";
         NSString *ident = [[NSUUID UUID] UUIDString];
         UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:ident content:n trigger:nil];
-        [c addNotificationRequest:r withCompletionHandler:nil];
+        [c addNotificationRequest:r withCompletionHandler:^(NSError *err) {
+            if (err) fprintf(stderr, "aer: notification failed: %s\n", [[err localizedDescription] UTF8String]);
+        }];
     }
 }

@@ -600,7 +600,19 @@ static void build_menu(void)
     [app addItem:[NSMenuItem separatorItem]];
     [app addItemWithTitle:@"Quit aer" action:@selector(performClose:) keyEquivalent:@"q"]; /* -> windowShouldClose */
     [appItem setSubmenu:app];
+    /* Standard Window menu: ⌃⌘F full screen and ⌘M minimise reach AppKit through the menu, which
+     * keyDown consults before terminal keys. */
+    NSMenuItem *winItem = [[NSMenuItem alloc] init];
+    [bar addItem:winItem];
+    NSMenu *wm = [[NSMenu alloc] initWithTitle:@"Window"];
+    [wm addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    NSMenuItem *fs = [wm addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+    [fs setKeyEquivalentModifierMask:NSEventModifierFlagControl | NSEventModifierFlagCommand];
+    [winItem setSubmenu:wm];
+    [NSApp setWindowsMenu:wm];
     [NSApp setMainMenu:bar];
+    [wm release];
+    [winItem release];
     [app release];
     [appItem release];
     [bar release];
