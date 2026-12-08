@@ -1,4 +1,32 @@
 # Engineering status
+## Goal 2026-12-08, session 2: first Mac hardware session (Apple M2 Pro, macOS 26.6.2, AppleClang 21)
+Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and all numbers in
+`docs/engineering/MACOS-PORT.md` §10; experiments E20–E21 in `docs/performance/EXPERIMENTS.md`.
+- **Commits (local, not pushed):** `d5f1d86` first build/run (PTY slave held across fork,
+  terminfo `Setulc@`, test platform assumptions); `4b4b45a` Prop. 11 event-probe skip (drain
+  +55 % ascii, +33 % scroll); `fd7881d` E20 branch-free vectorised glyph blend (+12–17 % warm
+  frame); `cadd333` E21 Core Text glyphs cropped to ink (+10.5 % unicode, +11.8 % sgr).
+- **Gate (macOS):** AppleClang debug, ASan+UBSan, release: 16/16 tests, 0 compiler warnings.
+  No GCC on macOS (`gcc` is Apple clang). Linux gcc/clang gates and a Linux A/B of E20 are owed
+  (E20 changes the shared renderer; x86-64 SSE2 now vectorises the loop per the compiler remark).
+- **Measured (release):** first frame median 125 ms vs 139 ms for a minimal AppKit app (platform
+  floor); idle footprint 21.7 MB = 14.0 MB AppKit floor + 5.2 MB frame + ~2.5 MB; idle: 0 main-thread
+  wakeups; key→commit p50 0.23 ms, p95 1.8 ms, p99 8.5 ms (one 120 Hz frame); drain 64.8 MiB/s
+  ascii, ~92 % of the single-thread bound (Prop. 13).
+- **Rejected with data:** malloc pressure relief at idle; direct kqueue wait after hot wakes
+  (Prop. 12); forced vectorisation width (screening).
+- **Live checks done:** window, traffic lights, Retina text, truecolor prompt, neofetch; typing
+  at idle and during a 64 MiB flood (keys arrive within 20 ms); ASan GUI run clean.
+- **Not yet checked on hardware:** IME (Japanese), ⌘C/⌘V, live resize, full screen, trackpad
+  scrolling, dark/light switching, notifications, Intel Macs.
+- **Next:**
+  1. Reader thread for PTY floods (Prop. 13: up to +40 % drain; needs design and TSan).
+  2. Remaining hardware checklist above.
+  3. Competitor matrix on this Mac (iTerm2, Terminal.app installed; kitty/Ghostty/Alacritty not).
+  4. Linux gates and Linux A/B for E20.
+- **Environment notes:** miniforge's `tic` segfaults (CMake now prefers /usr/bin/tic); a hook
+  requires `uv run python` instead of `python3`; xctrace leaves launched targets stopped (kill them).
+
 ## Goal 2026-12-08 (owner /goal): port everything to macOS, as light and fast as Linux
 Method (owner): model the costs mathematically, prove the optimal design, build the rough
 version, then optimise every macOS part until it is on par with Linux.
