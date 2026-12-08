@@ -780,8 +780,11 @@ void aer_win_request_paste(aer_win *w, enum aer_sel which)
     w->paste = NULL;
     w->paste_len = 0;
     if (which == AER_SEL_PRIMARY && w->primary) {
-        w->paste = strdup(w->primary);
-        w->paste_len = w->paste ? w->primary_len : 0;
+        w->paste = malloc(w->primary_len + 1); /* not strdup: the text may hold NUL bytes */
+        if (w->paste) {
+            memcpy(w->paste, w->primary, w->primary_len + 1);
+            w->paste_len = w->primary_len;
+        }
     } else {
         @autoreleasepool {
             NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
