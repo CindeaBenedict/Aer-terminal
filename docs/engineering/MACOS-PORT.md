@@ -346,3 +346,22 @@ adds a cross-thread wake (several µs), and v1–v3 measured the net as −30 to
 the single-thread loop is the better design: the remaining levers are L's fixed parts (kernel
 wakes), which aer does not control. **Bound recorded: aer's flood throughput on macOS is limited
 by the kernel's ~1 KiB PTY round trip.** Not further optimised.
+
+### 10.x Where each macOS metric stands against its bound (Apple M2 Pro, 2026-12-08)
+Each row: measured value, the floor it is compared with, and why further work in aer cannot move
+it materially. "Floor" means a cost outside aer's code, measured on the same machine.
+
+| Metric | aer | Floor / bound | Evidence and argument |
+|---|---|---|---|
+| First frame | 125 ms median | 139 ms, minimal AppKit app | aer is under the platform floor; what remains is AppKit/WindowServer start-up. |
+| Idle footprint | 21.7 MB | 14.0 MB AppKit + 5.2 MB frame | The frame is required to present; the rest (~2.5 MB) is the grid, glyph cache and font. |
+| Idle wakeups | 0 in aer's code | 0 | No timers; kqueue wake only on input (Prop. 11). |
+| Flood throughput | 59–74 MiB/s | ~1 KiB PTY round trip (Prop. 14) | `T = (N/q)·L`; a reader thread only lengthens L (E22, −30 to −40 %). |
+| Key → commit | p50 0.23 ms, p99 8.5 ms | one 120 Hz frame (8.3 ms) | p99 is frame pacing; aer's own work per keystroke is one damaged row (~50 µs render). |
+| Warm full frame | 0.26–0.34 ms (scale 2) | — | `aer_blend_mask` is ~90 % and branch-free and vectorised (E20), over tight boxes (E21); 16-bit lanes lose (E23). Rendering is damage-driven per row, so this cost is not the largest term of any user-visible metric above: stop condition met. |
+
+Conclusion for this machine: every measured user-visible metric is at, or within a frame of, a
+cost outside aer's code. Further gains need a different platform contract (e.g. a larger kernel
+PTY buffer) or new metrics (e.g. power per hour of typing, not yet measured). This is a claim
+about this Mac and these metrics only, not about other terminals: the competitor comparison is
+not yet run (it takes over the screen and has to be scheduled with the owner).
