@@ -260,11 +260,29 @@ static bool rasterize(aer_font *f, uint32_t cp, unsigned style, aer_glyph *out)
         if (colour) {
             ok = gcache_colour(&f->gc, &f->m, aer_wcwidth(cp) == 2 ? 2 : 1, buf, w, h, (int)pitch, out);
         } else {
-            uint8_t *dst = gcache_alloc(&f->gc, (size_t)w * (size_t)h);
-            if (dst) {
-                memcpy(dst, buf, (size_t)w * (size_t)h);
-                *out = (aer_glyph){ .left = x0, .top = y1, .w = w, .h = h, .pitch = w, .alpha = dst };
+            /* Keep only the box of non-zero coverage (E21): the apron is ~26 % of the pixels the
+             * renderer would blend every frame, and blending coverage 0 is the identity (E20), so
+             * the cropped glyph draws identically. FreeType already returns tight bitmaps. */
+            int cx0 = w, cx1 = -1, cy0 = h, cy1 = -1;
+            for (int j = 0; j < h; j++)
+                for (int i = 0; i < w; i++)
+                    if (buf[(size_t)j * pitch + (size_t)i]) {
+                        if (i < cx0) cx0 = i;
+                        if (i > cx1) cx1 = i;
+                        if (j < cy0) cy0 = j;
+                        cy1 = j;
+                    }
+            if (cx1 < 0) { /* no ink: a blank glyph */
                 ok = true;
+            } else {
+                int tw = cx1 - cx0 + 1, th = cy1 - cy0 + 1;
+                uint8_t *dst = gcache_alloc(&f->gc, (size_t)tw * (size_t)th);
+                if (dst) {
+                    for (int j = 0; j < th; j++)
+                        memcpy(dst + (size_t)j * (size_t)tw, buf + (size_t)(cy0 + j) * pitch + (size_t)cx0, (size_t)tw);
+                    *out = (aer_glyph){ .left = x0 + cx0, .top = y1 - cy0, .w = tw, .h = th, .pitch = tw, .alpha = dst };
+                    ok = true;
+                }
             }
         }
     }

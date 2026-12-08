@@ -3,6 +3,9 @@ if(APPLE) # Core Text backend (font_ct.c); same interface and glyph cache (gcach
   target_include_directories(aer_font PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(aer_font PUBLIC aer_render "-framework CoreText" "-framework CoreGraphics"
                         "-framework CoreFoundation" PRIVATE aer_warnings)
+  add_executable(test_font_ct ${PROJECT_SOURCE_DIR}/tests/font/test_font_ct.c)
+  target_link_libraries(test_font_ct PRIVATE aer_font aer_core aer_warnings)
+  add_test(NAME font_ct COMMAND test_font_ct)
   return()
 endif()
 find_package(PkgConfig REQUIRED)

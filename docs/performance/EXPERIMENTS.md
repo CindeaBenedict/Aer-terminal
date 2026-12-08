@@ -399,3 +399,21 @@ Apple clang; GCC and Linux runs owed).
 A/B (`docs/benchmarks/mac/render-2026-12-08/ab-e20-branchfree-blend.json`, 15 rounds, warm
 frames per second at scale 2.0, canvas 1300×810): **mixed +16.7 % [1.141, 1.210], unicode
 +13.9 % [1.061, 1.206], sgr +12.2 % [1.095, 1.179]**, ascii +8.1 % [1.048, 1.137]; no regression.
+
+## E21 — Core Text glyphs cropped to their ink — ACCEPTED (macOS only; FreeType bitmaps are already tight)
+Profile after E20 (`bench_render` mixed, scale 2.0): `aer_blend_mask` 78 % self. Glyph rows are
+12–20 px wide at 2×, so the 16-wide vector loop mostly runs its scalar tail; forcing width 4 was
+~5 % faster and width 8 slower (screening, not pursued: a compiler pragma for a borderline gain).
+Instead, remove work: `font_ct.c` rasterised into the outline box plus a 1 px apron, and over
+printable ASCII at 2× (Menlo 11 pt, cell 13×27) 59.4 % of those pixels have zero coverage; the
+tight ink box is 74.3 % of the padded box. Change: after drawing, crop the grey bitmap to its
+non-zero rows and columns (once per glyph, at cache-miss time); an inkless glyph becomes blank.
+Equivalence: the dropped pixels all have coverage 0 and blending coverage 0 is the identity
+(E20 lemma), so every frame is pixel-identical; `bench_render` checksums identical for ascii,
+mixed, unicode and sgr.
+Test: `tests/font/test_font_ct.c` (macOS): every grey glyph of printable ASCII plus 6 non-Latin
+code points at scales 1 and 2 has ink on all four edges; space is blank. The pre-E21 backend
+fails it (200 failures). Gates: AppleClang debug, ASan+UBSan, release 16/16, 0 warnings.
+A/B against E20 (`docs/benchmarks/mac/render-2026-12-08/ab-e21-tight-glyphs.json`, 15 rounds):
+**unicode +10.5 % [1.082, 1.119], sgr +11.8 % [1.071, 1.148]**, mixed +6.5 % [1.038, 1.110],
+ascii +1.0 % [0.969, 1.081]; no regression.
