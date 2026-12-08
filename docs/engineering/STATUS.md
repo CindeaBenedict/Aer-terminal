@@ -17,8 +17,13 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
   (Prop. 12); forced vectorisation width (screening).
 - **Live checks done:** window, traffic lights, Retina text, truecolor prompt, neofetch; typing
   at idle and during a 64 MiB flood (keys arrive within 20 ms); ASan GUI run clean.
-- **Not yet checked on hardware:** IME (Japanese), ⌘C/⌘V, live resize, full screen, trackpad
-  scrolling, dark/light switching, notifications, Intel Macs.
+- **Checked on hardware (scripted via System Events):** ⌘V pastes the clipboard into the shell
+  (`echo PASTE_OK > file` arrived intact); window resize to 600×400 pt reaches the child
+  (`stty size` 31 107 → 25 89).
+- **Not yet checked on hardware:** IME (Japanese), ⌘C (needs a mouse selection), full screen,
+  trackpad scrolling, dark/light switching, notifications, Intel Macs.
+- **Blocker this session:** battery at 9–10 % (power-saving), so no timing runs after E21;
+  reader thread design D1 is written (MACOS-PORT.md §10) and is the next build on mains power.
 - **Next:**
   1. Reader thread for PTY floods (Prop. 13: up to +40 % drain; needs design and TSan).
   2. Remaining hardware checklist above.
