@@ -61,6 +61,8 @@ struct aer_win {
     char *key_text;
     size_t key_len, key_cap;
     bool marked;                /* composition active */
+    NSString *mstr;             /* the composition (retained), for markedRange and unmarkText */
+    NSRange msel;               /* selection inside it, UTF-16 units, as the input method set it */
     NSRect ime_rect;            /* logical, view coordinates (top-left origin) */
     /* Paste: delivered from dispatch, never from inside the requesting call. */
     char *paste;
@@ -251,9 +253,14 @@ static void send_key(aer_win *w, NSEvent *e, uint8_t action, const char *text, s
     NSString *str = [s isKindOfClass:[NSAttributedString class]] ? [s string] : s;
     bool was = w->marked;
     w->marked = false;
+    [w->mstr release];
+    w->mstr = nil;
     if (was && w->h.ime_preedit) w->h.ime_preedit(w->h.ud, "", 0, -1);
-    if (w->in_key) { key_text_append(w, str); return; }
-    const char *u = [str UTF8String]; /* outside keyDown, e.g. the character viewer */
+    /* Only plain typing belongs to the key being handled. A composition's commit is sent at once:
+     * the Japanese input method commits asynchronously, sometimes inside the *next* keyDown, and
+     * appended to that key (say Return) it would be dropped with the key's own text. */
+    if (w->in_key && !was) { key_text_append(w, str); return; }
+    const char *u = [str UTF8String]; /* a commit, or outside keyDown (e.g. the character viewer) */
     if (u && w->h.ime_commit) w->h.ime_commit(w->h.ud, u, strlen(u));
 }
 
@@ -262,6 +269,9 @@ static void send_key(aer_win *w, NSEvent *e, uint8_t action, const char *text, s
     (void)r;
     NSString *str = [s isKindOfClass:[NSAttributedString class]] ? [s string] : s;
     w->marked = [str length] > 0;
+    [w->mstr release];
+    w->mstr = w->marked ? [str copy] : nil;
+    w->msel = sel.location <= [str length] ? sel : NSMakeRange([str length], 0);
     if (!w->h.ime_preedit) return;
     const char *u = [str UTF8String];
     int caret = -1;
@@ -269,14 +279,18 @@ static void send_key(aer_win *w, NSEvent *e, uint8_t action, const char *text, s
     w->h.ime_preedit(w->h.ud, u ? u : "", u ? strlen(u) : 0, caret);
 }
 
+/* AppKit's contract: accept the marked text as if inserted (e.g. the input source changed while
+ * composing); dropping it would lose what the user typed. */
 - (void)unmarkText
 {
-    if (w->marked && w->h.ime_preedit) w->h.ime_preedit(w->h.ud, "", 0, -1);
+    if (w->marked && w->mstr) [self insertText:[[w->mstr retain] autorelease] replacementRange:NSMakeRange(NSNotFound, 0)];
     w->marked = false;
 }
 - (BOOL)hasMarkedText { return w->marked; }
-- (NSRange)markedRange { return w->marked ? NSMakeRange(0, 1) : NSMakeRange(NSNotFound, 0); }
-- (NSRange)selectedRange { return NSMakeRange(NSNotFound, 0); }
+/* Real lengths, not placeholders: the Japanese input method ignores convert/commit keys when the
+ * marked range disagrees with the text it set. The composition is the whole "document". */
+- (NSRange)markedRange { return w->marked && w->mstr ? NSMakeRange(0, [w->mstr length]) : NSMakeRange(NSNotFound, 0); }
+- (NSRange)selectedRange { return w->marked ? w->msel : NSMakeRange(0, 0); }
 - (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
 - (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)r actualRange:(NSRangePointer)a
 {
@@ -290,7 +304,18 @@ static void send_key(aer_win *w, NSEvent *e, uint8_t action, const char *text, s
     NSRect inwin = [self convertRect:w->ime_rect toView:nil];
     return [w->win convertRectToScreen:inwin];
 }
-- (void)doCommandBySelector:(SEL)s { (void)s; } /* keys without text: keyDown sends them */
+- (void)doCommandBySelector:(SEL)s { (void)s; }
+
+/* The input source changed mid-composition: accept the composition, as text views do, then have
+ * the input method drop its copy. Left to the input method, the commit is sometimes never sent
+ * and the next key inserts "" (seen with the Japanese IME), losing what was typed. */
+- (void)inputSourceChanged:(NSNotification *)n
+{
+    (void)n;
+    if (!w->marked) return;
+    [self unmarkText];
+    [[self inputContext] discardMarkedText];
+} /* keys without text: keyDown sends them */
 
 /* Pointer */
 static void pointer(aer_win *w, NSEvent *e, enum aer_ptr_ev kind, int button)
@@ -648,6 +673,9 @@ aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char 
         [w->win setAcceptsMouseMovedEvents:YES];
         w->view = [[AerView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
         w->view->w = w;
+        [[NSNotificationCenter defaultCenter] addObserver:w->view selector:@selector(inputSourceChanged:)
+                                                     name:NSTextInputContextKeyboardSelectionDidChangeNotification
+                                                   object:nil];
         w->layer = [[CALayer alloc] init];
         w->layer.contentsGravity = kCAGravityTopLeft;
         w->layer.geometryFlipped = YES; /* contents row 0 at the top edge */
@@ -695,10 +723,12 @@ void aer_win_destroy(aer_win *w)
         [w->win orderOut:nil];
         [w->win close];
         [w->win release];
+        [[NSNotificationCenter defaultCenter] removeObserver:w->view];
         [w->view release];
         [w->layer release];
         [w->delegate release];
         [w->last_down release];
+        [w->mstr release];
     }
     free(w->key_text);
     free(w->paste);

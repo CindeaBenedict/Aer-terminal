@@ -389,7 +389,20 @@ Checklist (scripted with System Events and a CoreGraphics event tool):
 - Dark/light: with `theme = system`, aer switches live within 2 s both ways. ✔ (Default theme is
   `dark`, which correctly ignores the system setting.)
 - Composed input (dead keys ⌥E E, ⌥U O through `setMarkedText`/`insertText`): shell received
-  `x é ö y` as exact UTF-8. ✔ A Japanese IME is not enabled on this Mac (not changed).
+  `x é ö y` as exact UTF-8. ✔
+- Japanese IME (Kotoeri Romaji, enabled for the test with owner approval, disabled afterwards):
+  **three defects found and fixed** in `win_mac.m`:
+  1. `markedRange` returned length 1 and `selectedRange` "not found": the input method ignored
+     Space (convert). Now the real composition length and selection are reported.
+  2. `unmarkText` discarded the composition; AppKit's contract is to accept it. Now committed.
+  3. The input method commits asynchronously, sometimes inside the next keyDown, where the text
+     was appended to that key (e.g. Return) and dropped; and on an input-source change it sometimes
+     never committed, then inserted "" on the next key. Now a composition's commit is sent at once,
+     and aer commits (then discards the IME's copy) on
+     `NSTextInputContextKeyboardSelectionDidChangeNotification`, as text views do.
+  Result: `nihon` Space Space Return `y`, then switch to ABC: shell received `x日本y` in every
+  run where the input method was active (4/4 and earlier 2/2; no loss, no duplication). TextEdit
+  on the same synthetic sequence kept its text too (reference).
 - Notifications: the bundle carried only the linker's executable signature, and the notification
   centre answered UNErrorDomain 1. Fixed: the build now ad-hoc signs the bundle (identifier
   `dev.aer.terminal`), and authorisation/delivery errors are reported on stderr instead of being
