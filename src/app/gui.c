@@ -25,7 +25,7 @@
 #include "input.h"
 #include "keymap.h"
 #include "loop.h"
-#include "dbus.h"
+#include "desktop.h"
 #include "aer/config.h"
 #include "aer/layout.h"
 #include "aer/render.h"
@@ -126,8 +126,7 @@ struct gui {
     char ime[1025];         /* input-method composition shown at the focused cursor */
     size_t ime_len;
     int ime_cur;            /* caret byte offset, -1 hidden */
-    aer_dbus *dbus;         /* session bus, created on first use (notification, system theme) */
-    int dbus_fd;            /* fd registered in the loop, -1 none */
+    aer_desktop *desk;      /* notifications and system theme, created on first use */
     int sys_scheme;         /* AER_SCHEME_* from the portal (theme = system) */
     bool scheme_watched;
     bool want_draw;
@@ -406,7 +405,7 @@ static void layout(gui *g)
     g->bar_h = !g->focus_mode && (g->csd || strip_n(g) > 1) ? scaled(g, TITLEBAR_LOGICAL) : 0;
     g->pad = scaled(g, (int)aer_cfg_i(&g->cfg, AER_SET_PADDING));
     g->gap = scaled(g, 1) > 0 ? scaled(g, 1) : 1;
-    g->edge = (g->csd && !st->maximized && !st->tiled) ? EDGE_LOGICAL : 0;
+    g->edge = (g->csd && !st->native_controls && !st->maximized && !st->tiled) ? EDGE_LOGICAL : 0;
     g->side_w = g->side_open && !g->focus_mode ? scaled(g, SIDEBAR_LOGICAL) : 0;
     if (g->side_w > g->dev_w / 2) g->side_w = g->dev_w / 2; /* never squeeze the panes away */
     place_tab(g);
@@ -553,11 +552,12 @@ static bar_geo bar_layout(gui *g)
 {
     bar_geo b;
     b.btn_w = scaled(g, BTN_LOGICAL);
-    b.nbtn = g->csd ? 3 : 0;
+    b.nbtn = g->csd && !g->wst.native_controls ? 3 : 0;
     b.new_w = scaled(g, NEWTAB_LOGICAL);
-    b.icon_x = scaled(g, 10);
+    int inset = scaled(g, g->wst.inset_left); /* native window controls (macOS) */
+    b.icon_x = inset + scaled(g, 10);
     b.menu_w = scaled(g, MENU_LOGICAL);
-    b.set_x = scaled(g, ICON_SLOT_LOGICAL); /* settings sits left, next to the icon */
+    b.set_x = inset + scaled(g, ICON_SLOT_LOGICAL); /* settings sits left, next to the icon */
     b.tab_x = b.set_x + b.menu_w + scaled(g, 6);
     int avail = g->dev_w - b.tab_x - 2 * b.new_w - b.nbtn * b.btn_w - scaled(g, 48); /* keep a drag area */
     int n = strip_n(g) > 0 ? strip_n(g) : 1;
@@ -1317,7 +1317,7 @@ static void after_output(pane *p)
     unsigned pct;
     aer_term_progress(t, &pct, &changed);
     if (changed) mark_title(g); /* the tab shows the focused pane's progress */
-    char nt[AER_DBUS_MAX_SUMMARY + 1], nb[AER_DBUS_MAX_BODY + 1];
+    char nt[AER_NOTE_MAX_TITLE + 1], nb[AER_NOTE_MAX_BODY + 1];
     if (aer_term_take_notification(t, nt, sizeof nt, nb, sizeof nb)) notify(g, p, nt, nb);
     if (aer_term_take_bell(t) && !g->focused && !g->attention) { /* once per unfocused period */
         g->attention = true;
@@ -1350,24 +1350,7 @@ static void activity(gui *g)
     arm_blink(g);
 }
 
-/* ---- session bus: notifications and the system dark/light preference ---- */
-
-static void on_dbus(void *ctx, int fd, uint32_t ev);
-
-/* Keeps the loop registration in step with the bus connection (it can open or close inside
- * any aer_dbus call). */
-static void dbus_sync(gui *g)
-{
-    int fd = g->dbus ? aer_dbus_fd(g->dbus) : -1;
-    if (fd != g->dbus_fd && g->dbus_fd >= 0) aer_loop_del(&g->loop, g->dbus_fd);
-    if (fd >= 0) {
-        uint32_t ev = aer_dbus_events(g->dbus);
-        if (fd != g->dbus_fd || aer_loop_mod(&g->loop, fd, ev) < 0) {
-            if (aer_loop_add(&g->loop, fd, ev, on_dbus, g) < 0) fd = -1; /* fd table full: bus unused */
-        }
-    }
-    g->dbus_fd = fd;
-}
+/* ---- desktop: notifications and the system dark/light preference ---- */
 
 static void on_scheme(void *ud, int scheme)
 {
@@ -1384,25 +1367,15 @@ static void on_scheme(void *ud, int scheme)
     mark_title(g);
 }
 
-static void on_dbus(void *ctx, int fd, uint32_t ev)
+static bool desk_ready(gui *g)
 {
-    gui *g = ctx;
-    (void)fd;
-    aer_dbus_dispatch(g->dbus, ev);
-    dbus_sync(g);
-}
-
-static bool dbus_ready(gui *g)
-{
-    if (!g->dbus && !(g->dbus = aer_dbus_new(on_scheme, g))) return false;
-    return true;
+    return g->desk || (g->desk = aer_desktop_new(&g->loop, on_scheme, g));
 }
 
 static void watch_scheme(gui *g)
 {
-    if (g->scheme_watched || !dbus_ready(g)) return;
-    if (aer_dbus_watch_scheme(g->dbus) == 0) g->scheme_watched = true;
-    dbus_sync(g);
+    if (g->scheme_watched || !desk_ready(g)) return;
+    if (aer_desktop_watch_scheme(g->desk) == 0) g->scheme_watched = true;
 }
 
 /* Desktop notification from a program (OSC 9/99/777), subject to the notifications setting. */
@@ -1420,9 +1393,8 @@ static void notify(gui *g, pane *p, const char *title, const char *body)
     p->note_t = t;
     if (p->note_tok < 1) return;
     p->note_tok -= 1;
-    if (!dbus_ready(g)) return;
-    aer_dbus_notify(g->dbus, title[0] ? title : p->title[0] ? p->title : "aer", body);
-    dbus_sync(g);
+    if (!desk_ready(g)) return;
+    aer_desktop_notify(g->desk, title[0] ? title : p->title[0] ? p->title : "aer", body);
 }
 
 
@@ -3233,7 +3205,7 @@ int aer_gui_main(const char *const *cmd)
 {
     static gui G;
     gui *g = &G;
-    g->blink_t = g->sync_t = g->keys_t = g->drag_node = g->dbus_fd = -1;
+    g->blink_t = g->sync_t = g->keys_t = g->drag_node = -1;
     g->blink_on = true;
     g->cmd = cmd;
     snprintf(g->title, sizeof g->title, "aer");
@@ -3303,7 +3275,7 @@ int aer_gui_main(const char *const *cmd)
     free(g->icon_px);
     sui_free(g->set);
     aer_config_free(&g->cfg);
-    aer_dbus_free(g->dbus); /* closes its socket */
+    aer_desktop_free(g->desk);
     aer_loop_fini(&g->loop);
     int st = g->exit_status;
     return g->any_exited && WIFEXITED(st) ? WEXITSTATUS(st) : 0;

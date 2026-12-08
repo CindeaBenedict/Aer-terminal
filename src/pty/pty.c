@@ -13,6 +13,9 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#endif
 
 static const char *user_shell(void)
 {
@@ -31,6 +34,10 @@ typedef struct spawn_plan {
     char **envp;       /* environment for execve */
     char arg0[256];    /* login-style "-shell" */
     int max_fd;        /* close_range fallback bound */
+#ifdef __APPLE__
+    int *fds;          /* descriptors >= 3 open in the parent (no close_range on macOS) */
+    int nfds;
+#endif
 } spawn_plan;
 
 extern char **environ;
@@ -44,15 +51,21 @@ static void plan_free(spawn_plan *sp)
     free(sp->envp);
     free(sp->argv);
     free(sp->path);
+#ifdef __APPLE__
+    free(sp->fds);
+#endif
 }
 
 /* Parent's environment minus TERM/COLORTERM/COLUMNS/LINES/TERM_PROGRAM(_VERSION), plus TERM=term,
- * COLORTERM=truecolor and TERM_PROGRAM=aer (an outer terminal's name must not leak through). */
+ * COLORTERM=truecolor and TERM_PROGRAM=aer (an outer terminal's name must not leak through).
+ * macOS: an app started from Finder has no locale variables, so shells would run in the C
+ * locale; LC_CTYPE=UTF-8 is added when LANG, LC_ALL and LC_CTYPE are all unset (as Terminal.app
+ * does). */
 static char **build_env(const char *term)
 {
     size_t n = 0;
     for (char **e = environ; e && *e; e++) n++;
-    char **env = calloc(n + 4, sizeof *env);
+    char **env = calloc(n + 5, sizeof *env);
     if (!env) return NULL;
     size_t k = 0;
     for (char **e = environ; e && *e; e++) {
@@ -70,6 +83,9 @@ static char **build_env(const char *term)
     env[k++] = t;
     env[k++] = c;
     env[k++] = pg;
+#ifdef __APPLE__
+    if (!getenv("LANG") && !getenv("LC_ALL") && !getenv("LC_CTYPE")) env[k++] = (char *)"LC_CTYPE=UTF-8"; /* static */
+#endif
     env[k] = NULL;
     return env;
 }
@@ -135,6 +151,20 @@ static int plan_build(spawn_plan *sp, const char *const *argv, const char *term,
     struct rlimit rl;
     rlim_t lim = getrlimit(RLIMIT_NOFILE, &rl) == 0 ? rl.rlim_cur : 1024;
     sp->max_fd = lim == RLIM_INFINITY || lim > (1u << 20) ? (1 << 20) : (int)lim;
+#ifdef __APPLE__
+    /* The open descriptors, listed once here (~10) instead of max_fd close() calls in the child. */
+    int bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
+    if (bytes > 0) {
+        bytes += 16 * (int)PROC_PIDLISTFD_SIZE; /* room for fds opened meanwhile */
+        struct proc_fdinfo *fi = malloc((size_t)bytes);
+        sp->fds = malloc((size_t)bytes / PROC_PIDLISTFD_SIZE * sizeof *sp->fds + sizeof *sp->fds);
+        if (fi && sp->fds && (bytes = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fi, bytes)) > 0)
+            for (int i = 0; i < bytes / (int)PROC_PIDLISTFD_SIZE; i++)
+                if (fi[i].proc_fd > 2) sp->fds[sp->nfds++] = fi[i].proc_fd;
+        free(fi);
+        if (!sp->fds || bytes <= 0) sp->nfds = -1; /* listing failed: sweep to max_fd */
+    }
+#endif
     return 0;
 }
 
@@ -158,8 +188,22 @@ static void child_exec(const char *slave_name, const spawn_plan *sp, const char 
     if (s > 2) close(s);
     /* Do not leak descriptors we inherited (from a launcher, IDE or test runner) to the shell.
      * Fallback for kernels without close_range: every fd up to RLIMIT_NOFILE (capped at 2^20). */
+#ifdef __APPLE__
+    if (sp->nfds >= 0 && sp->fds) {
+        int hi = 2;
+        for (int i = 0; i < sp->nfds; i++) {
+            close(sp->fds[i]);
+            if (sp->fds[i] > hi) hi = sp->fds[i];
+        }
+        /* fds another thread opened after the listing get the lowest free numbers */
+        for (int fd = 3; fd <= hi + 64 && fd < sp->max_fd; fd++) close(fd);
+    } else {
+        for (int fd = 3; fd < sp->max_fd; fd++) close(fd);
+    }
+#else
     if (close_range(3, ~0u, 0) < 0)
         for (int fd = 3; fd < sp->max_fd; fd++) close(fd);
+#endif
     if (cwd && chdir(cwd) < 0) { /* keep inherited cwd */ }
     /* Not found on PATH: exit 127 like a shell. No /bin/sh retry for shebang-less scripts
      * (execvp's ENOEXEC fallback); such scripts need an interpreter or a #! line. */
@@ -179,7 +223,12 @@ int aer_pty_spawn(aer_pty *p, const char *const *argv, const char *cwd, const ch
     if (!p->wq) return -ENOMEM;
 
     int err;
+#ifdef __APPLE__
+    int m = posix_openpt(O_RDWR | O_NOCTTY); /* macOS documents only these flags */
+    if (m >= 0) fcntl(m, F_SETFD, FD_CLOEXEC);
+#else
     int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+#endif
     if (m < 0) { err = -errno; goto fail; }
     char name[128];
     if (grantpt(m) < 0 || unlockpt(m) < 0 || ptsname_r(m, name, sizeof name) != 0) {

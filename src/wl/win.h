@@ -24,6 +24,11 @@ typedef struct aer_win_state {
     double scale;      /* device pixels per logical pixel */
     bool maximized, fullscreen, activated, tiled;
     bool ssd;          /* compositor draws decorations */
+    /* The platform draws the window controls inside our title bar and resizes at the edges
+     * (macOS traffic lights): the app draws no min/max/close and keeps inset_left logical px
+     * free at the left of the bar. */
+    bool native_controls;
+    int inset_left;
 } aer_win_state;
 
 enum { AER_WATCH_IN = 1, AER_WATCH_OUT = 2 };

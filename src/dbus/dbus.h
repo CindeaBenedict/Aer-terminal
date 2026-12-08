@@ -31,7 +31,10 @@
 #define AER_DBUS_MAX_SUMMARY 256u      /* bytes, after sanitizing */
 #define AER_DBUS_MAX_BODY 1024u
 
+#ifndef AER_SCHEME_DEFINED
+#define AER_SCHEME_DEFINED
 enum { AER_SCHEME_NONE = 0, AER_SCHEME_DARK = 1, AER_SCHEME_LIGHT = 2 };
+#endif
 
 typedef struct aer_dbus aer_dbus;
 

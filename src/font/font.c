@@ -1,4 +1,5 @@
 #include "font.h"
+#include "gcache.h"
 
 #include <fontconfig/fontconfig.h>
 #include <ft2build.h>
@@ -18,7 +19,6 @@
 #include <unistd.h>
 
 #define MAX_FALLBACK 16
-#define ARENA_CHUNK (256u * 1024u)
 
 /* FreeType 26.6 fixed point -> double. */
 static double f26(long v) { return (double)v / 64.0; }
@@ -27,14 +27,6 @@ typedef struct face {
     FT_Face ft;
     bool synth_bold, synth_italic;
 } face;
-
-typedef struct entry {
-    uint32_t key;  /* cp << 2 | style; 0 = empty slot (cp 0 never cached) */
-    bool missing;  /* negative cache */
-    aer_glyph g;
-} entry;
-
-typedef struct chunk { struct chunk *next; size_t used; uint8_t data[]; } chunk;
 
 /* A resolved face: what fontconfig chose for one style. Plain data, no fontconfig/FreeType
  * objects, so it can be produced on another thread and stored in the match cache. */
@@ -58,10 +50,7 @@ struct aer_font {
     bool emoji_tried;
     int nfallback;
     aer_metrics m;
-    entry *tab;
-    size_t cap, count;
-    chunk *arena;
-    size_t arena_bytes;
+    gcache gc;
     char *family;            /* requested family (owned) */
     fmatch used;             /* faces currently loaded */
     /* Background validation of a cache hit. Ownership: the thread writes only vmatch, vok,
@@ -406,9 +395,7 @@ aer_font *aer_font_open(const char *family, double size_pt, double scale)
     free(m);
     if (!ok) { aer_font_close(f); return NULL; }
     compute_metrics(f);
-    f->cap = 1024;
-    f->tab = calloc(f->cap, sizeof *f->tab);
-    if (!f->tab) { aer_font_close(f); return NULL; }
+    if (!gcache_init(&f->gc)) { aer_font_close(f); return NULL; }
     return f;
 }
 
@@ -433,11 +420,7 @@ bool aer_font_set_size(aer_font *f, double size_pt, double scale)
     for (int i = 0; i < 4; i++) if (f->styles[i].ft) size_face(f, f->styles[i].ft);
     for (int i = 0; i < f->nfallback; i++) size_face(f, f->fallback[i].ft);
     if (f->emoji) size_face(f, f->emoji);
-    for (chunk *c = f->arena, *n; c; c = n) { n = c->next; free(c); }
-    f->arena = NULL;
-    f->arena_bytes = 0;
-    memset(f->tab, 0, f->cap * sizeof *f->tab);
-    f->count = 0;
+    gcache_clear(&f->gc);
     compute_metrics(f);
     return true;
 }
@@ -455,30 +438,12 @@ void aer_font_close(aer_font *f)
     if (f->fallback_set) FcFontSetDestroy(f->fallback_set);
     if (f->pattern) FcPatternDestroy(f->pattern);
     if (f->lib) FT_Done_FreeType(f->lib);
-    for (chunk *c = f->arena, *n; c; c = n) { n = c->next; free(c); }
-    free(f->tab);
+    gcache_free(&f->gc);
     free(f);
 }
 
 const aer_metrics *aer_font_metrics(const aer_font *f) { return &f->m; }
 
-static uint8_t *arena_alloc(aer_font *f, size_t n)
-{
-    if (n > ARENA_CHUNK) return NULL;
-    if (!f->arena || f->arena->used + n > ARENA_CHUNK) {
-        chunk *c = malloc(sizeof *c + ARENA_CHUNK);
-        if (!c) return NULL;
-        c->next = f->arena;
-        c->used = 0;
-        f->arena = c;
-        f->arena_bytes += ARENA_CHUNK;
-    }
-    uint8_t *p = f->arena->data + f->arena->used;
-    f->arena->used += n;
-    return p;
-}
-
-/* Open the next fontconfig fallback font that covers cp (fonts are opened lazily, once). */
 static FT_Face open_fallback(aer_font *f, uint32_t cp)
 {
     fc_sync(f);
@@ -549,37 +514,6 @@ static face *face_for(aer_font *f, uint32_t cp, unsigned style, face *tmp)
     return tmp;
 }
 
-/* Colour (BGRA, premultiplied) glyph, e.g. emoji from a fixed-size bitmap strike: box-filter
- * downscale to fit the glyph's cell span (1 or 2 cells) and centre it vertically. */
-static bool colour_glyph(aer_font *f, uint32_t cp, const FT_Bitmap *b, aer_glyph *out)
-{
-    int sw = (int)b->width, sh = (int)b->rows;
-    int cells = aer_wcwidth(cp) == 2 ? 2 : 1;
-    double sc = fmin((double)(cells * f->m.cw) / sw, (double)f->m.ch / sh);
-    if (sc > 1.0) sc = 1.0;
-    int dw = (int)lround(sw * sc), dh = (int)lround(sh * sc);
-    if (dw < 1) dw = 1;
-    if (dh < 1) dh = 1;
-    uint8_t *dst = arena_alloc(f, (size_t)dw * (size_t)dh * 4);
-    if (!dst) return false;
-    for (int y = 0; y < dh; y++) {
-        int y0 = y * sh / dh, y1 = (y + 1) * sh / dh;
-        if (y1 <= y0) y1 = y0 + 1;
-        for (int x = 0; x < dw; x++) {
-            int x0 = x * sw / dw, x1 = (x + 1) * sw / dw;
-            if (x1 <= x0) x1 = x0 + 1;
-            unsigned acc[4] = { 0, 0, 0, 0 }, n = 0;
-            for (int yy = y0; yy < y1; yy++)
-                for (int xx = x0; xx < x1; xx++, n++)
-                    for (int c = 0; c < 4; c++) acc[c] += b->buffer[(ptrdiff_t)yy * b->pitch + xx * 4 + c];
-            for (int c = 0; c < 4; c++) dst[((size_t)y * (size_t)dw + (size_t)x) * 4 + (size_t)c] = (uint8_t)(acc[c] / n);
-        }
-    }
-    *out = (aer_glyph){ .left = (cells * f->m.cw - dw) / 2, .top = f->m.ascent - (f->m.ch - dh) / 2,
-                       .w = dw, .h = dh, .pitch = dw * 4, .alpha = dst, .color = true };
-    return true;
-}
-
 static bool rasterize(aer_font *f, uint32_t cp, unsigned style, aer_glyph *out)
 {
     face tmp;
@@ -602,8 +536,9 @@ static bool rasterize(aer_font *f, uint32_t cp, unsigned style, aer_glyph *out)
     int w = (int)b->width, h = (int)b->rows;
     *out = (aer_glyph){ .left = gs->bitmap_left, .top = gs->bitmap_top, .w = w, .h = h, .pitch = w };
     if (w == 0 || h == 0) { out->alpha = NULL; return true; }
-    if (b->pixel_mode == FT_PIXEL_MODE_BGRA) return colour_glyph(f, cp, b, out);
-    uint8_t *dst = arena_alloc(f, (size_t)w * (size_t)h);
+    if (b->pixel_mode == FT_PIXEL_MODE_BGRA)
+        return gcache_colour(&f->gc, &f->m, aer_wcwidth(cp) == 2 ? 2 : 1, b->buffer, w, h, b->pitch, out);
+    uint8_t *dst = gcache_alloc(&f->gc, (size_t)w * (size_t)h);
     if (!dst) return false;
     for (int y = 0; y < h; y++) {
         const uint8_t *src = b->buffer + (ptrdiff_t)y * b->pitch;
@@ -617,53 +552,19 @@ static bool rasterize(aer_font *f, uint32_t cp, unsigned style, aer_glyph *out)
     return true;
 }
 
-static uint32_t hash(uint32_t k)
-{
-    k ^= k >> 16; k *= 0x7feb352dU; k ^= k >> 15; k *= 0x846ca68bU; k ^= k >> 16;
-    return k;
-}
-
-static bool grow(aer_font *f)
-{
-    size_t ncap = f->cap * 2;
-    entry *ntab = calloc(ncap, sizeof *ntab);
-    if (!ntab) return false;
-    for (size_t i = 0; i < f->cap; i++) {
-        if (!f->tab[i].key) continue;
-        size_t j = hash(f->tab[i].key) & (ncap - 1);
-        while (ntab[j].key) j = (j + 1) & (ncap - 1);
-        ntab[j] = f->tab[i];
-    }
-    free(f->tab);
-    f->tab = ntab;
-    f->cap = ncap;
-    return true;
-}
-
 const aer_glyph *aer_font_glyph(void *font, uint32_t cp, unsigned style)
 {
     aer_font *f = font;
     if (cp == 0 || cp > 0x10ffff) return NULL;
-    uint32_t key = cp << 2 | (style & 3);
-    size_t i = hash(key) & (f->cap - 1);
-    while (f->tab[i].key) {
-        if (f->tab[i].key == key) return f->tab[i].missing ? NULL : &f->tab[i].g;
-        i = (i + 1) & (f->cap - 1);
-    }
-    if ((f->count + 1) * 4 > f->cap * 3) {
-        if (!grow(f)) return NULL;
-        i = hash(key) & (f->cap - 1);
-        while (f->tab[i].key) i = (i + 1) & (f->cap - 1);
-    }
-    entry *e = &f->tab[i];
-    e->key = key;
-    e->missing = !rasterize(f, cp, style, &e->g);
-    f->count++;
+    bool fresh;
+    gc_entry *e = gcache_slot(&f->gc, cp << 2 | (style & 3), &fresh);
+    if (!e) return NULL;
+    if (fresh) e->missing = !rasterize(f, cp, style, &e->g);
     return e->missing ? NULL : &e->g;
 }
 
 aer_font_stats aer_font_get_stats(const aer_font *f)
 {
-    return (aer_font_stats){ f->count, f->arena_bytes + f->cap * sizeof(entry),
+    return (aer_font_stats){ f->gc.count, f->gc.arena_bytes + f->gc.cap * sizeof(gc_entry),
                             (size_t)(4 + f->nfallback) };
 }

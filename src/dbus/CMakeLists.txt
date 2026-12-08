@@ -6,6 +6,13 @@ endif()
 target_include_directories(aer_dbus PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(aer_dbus PRIVATE aer_warnings)
 
+# aer_desktop on Linux: notifications and colour scheme over the session bus.
+add_library(aer_desktop STATIC desktop_dbus.c)
+if(CMAKE_BUILD_TYPE MATCHES "Rel")
+  set_source_files_properties(desktop_dbus.c PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
+target_link_libraries(aer_desktop PUBLIC aer_app PRIVATE aer_dbus aer_warnings)
+
 add_executable(test_dbus ${PROJECT_SOURCE_DIR}/tests/dbus/test_dbus.c)
 target_link_libraries(test_dbus PRIVATE aer_dbus aer_warnings)
 add_test(NAME dbus COMMAND test_dbus)
