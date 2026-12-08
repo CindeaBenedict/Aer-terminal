@@ -18,8 +18,45 @@ static void rep(void *ctx, unsigned line, const char *msg)
     snprintf(last, sizeof last, "%s", msg);
 }
 
+/* The macOS defaults, expanded here on any platform: AER_KD is resolved where AER_SETTINGS is
+ * expanded, so selecting the second argument yields exactly the strings a macOS build gets. */
+#undef AER_KD
+#define AER_KD(l, m) m
+static const char *const mac_defaults[] = {
+#define X(id, sec, key, type, lo, hi, ch, def, apply, label, help) [AER_SET_##id] = type == AER_CFG_KEYS ? def : NULL,
+    AER_SETTINGS(X)
+#undef X
+};
+
+/* Every macOS default parses, nothing conflicts, and the Command shortcuts land where expected. */
+static void test_mac_defaults(void)
+{
+    aer_config c;
+    aer_keymap km;
+    char err[128];
+    CHECK(aer_config_init(&c) == 0);
+    for (size_t i = 0; i < sizeof mac_defaults / sizeof mac_defaults[0]; i++)
+        if (mac_defaults[i]) CHECK(aer_config_set(&c, i, mac_defaults[i], err, sizeof err) == 0);
+    reports = 0;
+    aer_keymap_build(&km, &c, rep, NULL);
+    if (reports) fprintf(stderr, "mac defaults: %s\n", last);
+    CHECK(reports == 0);
+    const unsigned S = AER_MOD_SUPER;
+    CHECK(aer_keymap_lookup(&km, AER_KS_c, S) == AER_SET_KEY_COPY);
+    CHECK(aer_keymap_lookup(&km, AER_KS_v, S) == AER_SET_KEY_PASTE);
+    CHECK(aer_keymap_lookup(&km, 't', S) == AER_SET_KEY_NEW_TAB);
+    CHECK(aer_keymap_lookup(&km, AER_KS_w, S) == AER_SET_KEY_CLOSE);
+    CHECK(aer_keymap_lookup(&km, AER_KS_equal, S) == AER_SET_KEY_FONT_BIGGER);
+    CHECK(aer_keymap_lookup(&km, 0x7du /* braceright: Shift+] as macOS reports it */, S | AER_MOD_SHIFT) == AER_SET_KEY_NEXT_TAB);
+    CHECK(aer_keymap_lookup(&km, AER_KS_Up, S) == AER_SET_KEY_PROMPT_PREV);
+    CHECK(aer_keymap_lookup(&km, AER_KS_c, AER_MOD_CTRL) == -1); /* Ctrl+C reaches the program */
+    CHECK(aer_keymap_lookup(&km, AER_KS_Left, AER_MOD_ALT) == -1); /* Option+arrows reach the shell */
+    aer_config_free(&c);
+}
+
 int main(void)
 {
+    test_mac_defaults();
     aer_config c;
     aer_keymap km;
     const unsigned CS = AER_MOD_CTRL | AER_MOD_SHIFT;

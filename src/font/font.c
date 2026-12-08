@@ -471,15 +471,6 @@ static FT_Face open_fallback(aer_font *f, uint32_t cp)
 
 /* Emoji presentation by default (subset of Unicode Emoji_Presentation=Yes): prefer the colour
  * emoji font even when the text font has a monochrome outline for the code point. */
-static bool emoji_presentation(uint32_t cp)
-{
-    return (cp >= 0x1f300 && cp <= 0x1f5ff) || (cp >= 0x1f600 && cp <= 0x1f64f) ||
-           (cp >= 0x1f680 && cp <= 0x1f6ff) || (cp >= 0x1f900 && cp <= 0x1f9ff) ||
-           (cp >= 0x1fa70 && cp <= 0x1faff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
-           (cp >= 0x2600 && cp <= 0x26ff && aer_wcwidth(cp) == 2) ||
-           (cp >= 0x2700 && cp <= 0x27bf && aer_wcwidth(cp) == 2);
-}
-
 static FT_Face emoji_face(aer_font *f)
 {
     if (f->emoji_tried) return f->emoji;
@@ -498,7 +489,7 @@ static FT_Face emoji_face(aer_font *f)
 /* Face for cp in style: the real style face, else regular/fallback with synthesis. */
 static face *face_for(aer_font *f, uint32_t cp, unsigned style, face *tmp)
 {
-    if (emoji_presentation(cp)) {
+    if (gcache_emoji_presentation(cp)) {
         FT_Face e = emoji_face(f);
         if (e && FT_Get_Char_Index(e, cp)) { *tmp = (face){ e, false, false }; return tmp; }
     }

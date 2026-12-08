@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
+# macOS: AppKit/Core Text port (docs/engineering/MACOS-PORT.md); oldest supported release 11.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 project(aer VERSION 0.1.0 LANGUAGES C)
+if(APPLE)
+  enable_language(OBJC)
+endif()
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -17,9 +22,15 @@ target_compile_options(aer_warnings INTERFACE
   $<$<BOOL:${AER_WERROR}>:-Werror>)
 target_compile_definitions(aer_warnings INTERFACE _GNU_SOURCE)
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-  target_compile_options(aer_warnings INTERFACE -fstack-protector-strong -D_FORTIFY_SOURCE=3
-    -ffunction-sections -fdata-sections) # lets --gc-sections drop unused functions
-  target_link_options(aer_warnings INTERFACE -Wl,-z,relro,-z,now -Wl,--gc-sections)
+  if(APPLE)
+    # ld64: -dead_strip removes unused code and data; Mach-O binding is already immediate+read-only.
+    target_compile_options(aer_warnings INTERFACE -fstack-protector-strong -D_FORTIFY_SOURCE=2)
+    target_link_options(aer_warnings INTERFACE -Wl,-dead_strip)
+  else()
+    target_compile_options(aer_warnings INTERFACE -fstack-protector-strong -D_FORTIFY_SOURCE=3
+      -ffunction-sections -fdata-sections) # lets --gc-sections drop unused functions
+    target_link_options(aer_warnings INTERFACE -Wl,-z,relro,-z,now -Wl,--gc-sections)
+  endif()
 endif()
 
 enable_testing()
@@ -36,16 +47,22 @@ add_subdirectory(src/config)
 add_subdirectory(src/render)
 add_subdirectory(src/layout)
 add_subdirectory(src/font)
-add_subdirectory(src/wl)
+if(NOT APPLE) # Linux desktop: Wayland window, session D-Bus. macOS: src/mac.
+  add_subdirectory(src/wl)
+  add_subdirectory(src/dbus)
+endif()
 add_subdirectory(src/pty)
-add_subdirectory(src/dbus)
 add_subdirectory(src/app)
 add_subdirectory(src/mac)
 
 include(GNUInstallDirs)
-install(TARGETS aer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES data/dev.aer.terminal.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(DIRECTORY data/icons/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+if(APPLE)
+  install(TARGETS aer BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+else()
+  install(TARGETS aer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES data/dev.aer.terminal.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+  install(DIRECTORY data/icons/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+endif()
 install(DIRECTORY data/shell-integration/ DESTINATION ${CMAKE_INSTALL_DATADIR}/aer/shell-integration)
 
 # terminfo: compiled at build time when ncurses' tic is present; installed under share/terminfo.

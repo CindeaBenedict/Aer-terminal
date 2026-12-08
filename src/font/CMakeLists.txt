@@ -1,3 +1,10 @@
+if(APPLE) # Core Text backend (font_ct.c); same interface and glyph cache (gcache.h)
+  add_library(aer_font STATIC font_ct.c)
+  target_include_directories(aer_font PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+  target_link_libraries(aer_font PUBLIC aer_render "-framework CoreText" "-framework CoreGraphics"
+                        "-framework CoreFoundation" PRIVATE aer_warnings)
+  return()
+endif()
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 pkg_check_modules(FT REQUIRED IMPORTED_TARGET freetype2 fontconfig)

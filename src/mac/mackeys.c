@@ -151,3 +151,21 @@ uint32_t aer_mac_modifier_key(uint16_t kvk)
     default: return 0;
     }
 }
+
+int aer_mac_modifier_down(uint16_t kvk, uint64_t f)
+{
+    /* NX_DEVICE{L,R}{CTL,SHIFT,CMD,ALT}KEYMASK from IOKit/hidsystem/IOLLEvent.h. */
+    switch (kvk) {
+    case 0x3b: return (f & 0x0001u) != 0;     /* left Control */
+    case 0x38: return (f & 0x0002u) != 0;     /* left Shift */
+    case 0x3c: return (f & 0x0004u) != 0;     /* right Shift */
+    case 0x37: return (f & 0x0008u) != 0;     /* left Command */
+    case 0x36: return (f & 0x0010u) != 0;     /* right Command */
+    case 0x3a: return (f & 0x0020u) != 0;     /* left Option */
+    case 0x3d: return (f & 0x0040u) != 0;     /* right Option */
+    case 0x3e: return (f & 0x2000u) != 0;     /* right Control */
+    case 0x39: return (f & AER_NS_CAPS) != 0; /* toggle state */
+    case 0x3f: return (f & AER_NS_FUNCTION) != 0;
+    default: return -1;
+    }
+}

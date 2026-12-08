@@ -4,10 +4,16 @@
 #include <dirent.h>
 #include <sys/resource.h>
 
+#ifdef __APPLE__
+#define H_FD_DIR "/dev/fd" /* fdesc: lists the calling process's descriptors */
+#else
+#define H_FD_DIR "/proc/self/fd"
+#endif
+
 /* Open descriptors in this process, not counting the directory handle used to count them. */
 static int h_fd_count(void)
 {
-    DIR *d = opendir("/proc/self/fd");
+    DIR *d = opendir(H_FD_DIR);
     if (!d) return -1;
     int n = 0;
     while (readdir(d)) n++;
@@ -17,7 +23,7 @@ static int h_fd_count(void)
 
 static int h_max_fd(void)
 {
-    DIR *d = opendir("/proc/self/fd");
+    DIR *d = opendir(H_FD_DIR);
     int mx = 0, self = d ? dirfd(d) : -1;
     struct dirent *e;
     while (d && (e = readdir(d)))
@@ -197,13 +203,23 @@ static void h_test_child_clean_state(void)
     setenv("COLUMNS", "7", 1);
     setenv("LINES", "7", 1);
     aer_pty p;
+    char out[4096];
+#ifdef __APPLE__
+    /* No /proc: a blocked or ignored SIGUSR1/SIGUSR2 in the child would let the shell survive
+     * signalling itself and print "alive". */
+    const char *argv[] = { "/bin/sh", "-c", "kill -USR1 $$; kill -USR2 $$; echo alive", NULL };
+    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    run(&p, out, sizeof out, 3000);
+    aer_pty_close(&p);
+    CHECK(strstr(out, "alive") == NULL);
+#else
     const char *argv[] = { "/bin/sh", "-c", "exec cat /proc/self/status", NULL };
     CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
-    char out[4096];
     run(&p, out, sizeof out, 3000);
     aer_pty_close(&p);
     CHECK(h_sig_field(out, "SigBlk:\t") == 0);
     CHECK(h_sig_field(out, "SigIgn:\t") == 0);
+#endif
     aer_pty q;
     const char *argv2[] = { "/bin/sh", "-c", "echo \"[${COLUMNS-unset}][${LINES-unset}]\"", NULL };
     CHECK(aer_pty_spawn(&q, argv2, NULL, NULL, 80, 24) == 0);

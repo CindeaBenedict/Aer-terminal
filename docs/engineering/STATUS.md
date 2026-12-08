@@ -1,4 +1,61 @@
 # Engineering status
+## Goal 2026-12-08 (owner /goal): port everything to macOS, as light and fast as Linux
+Method (owner): model the costs mathematically, prove the optimal design, build the rough
+version, then optimise every macOS part until it is on par with Linux.
+- **Model and proofs:** `docs/engineering/MACOS-PORT.md`. It covers zero-copy IOSurface
+  presentation (Prop. 1), a lower bound of 2 buffers (Lemma 2), buffer-age repair exactness
+  (Prop. 3), idle buffer trimming (Prop. 4), the pixel-format identity (Cor. 5), one-shot frame
+  pacing (Prop. 6), zero idle wakeups (Prop. 7), syscalls per wake (Prop. 8), single-thread
+  optimality (Lemma 9), the glyph cache off the hot path (Prop. 10), and a startup model. Every
+  macOS number there is a model input, not a measurement.
+- **Commits (all local, base 5633bfb):**
+  - `3f1e367` M1-mac: cost model; portable loop `src/app/loop.{h,c}`. It handles fds, timers,
+    signals and one file watch, on epoll+timerfd+signalfd+inotify for Linux and a single kqueue
+    for macOS. The GUI and headless paths no longer call timerfd, signalfd or inotify themselves.
+  - `14e4d94` M2-mac: in-tree keysyms and names (`src/app/keysym.{h,c}`); xkbcommon is now used
+    only by the Wayland backend. macOS key tables (`src/mac/mackeys.{h,c}`).
+  - `3491f3c` M3-mac:
+    - `desktop.h` interface (D-Bus implementation in `src/dbus/desktop_dbus.c`);
+    - shared glyph cache `src/font/gcache.h`;
+    - `aer_win_state.native_controls` / `inset_left` (macOS traffic lights inside aer's bar);
+    - macOS PTY spawn: fd list from `proc_pidinfo` instead of `close_range`, `LC_CTYPE=UTF-8`
+      when no locale variable is set, `posix_openpt` without `O_CLOEXEC`.
+  - Next commit, M4-mac rough port:
+    - `src/mac/win_mac.m`: AppKit window, IOSurface layer, one-shot pacing, kqueue as a
+      CFFileDescriptor in common modes, NSTextInputClient, pointer, scroll, pasteboard, title,
+      appearance;
+    - `src/mac/desktop_mac.m` (appearance KVO, UserNotifications);
+    - `src/font/font_ct.c` (Core Text);
+    - CMake APPLE branches and `data/macos/Info.plist.in`;
+    - macOS key defaults via `AER_KD` (Command shortcuts);
+    - `/proc` replacements (cwd, footprint, test fd dirs).
+- **Verified on Linux:**
+  - **Gate:** gcc and clang × debug, sanitize and release, 18/18 tests, 0 warnings.
+  - **test_loop:** fd add/mod/del and duplicate refusal, one-shot, repeating, disarmed and
+    re-armed timers, signals delivered as callbacks with SIGCHLD not auto-reaped, file watch
+    (create, in-place write, atomic rename, then a write to the replacement).
+  - **test_keysym:** every constant, canonical name (ASCII, Latin-1, F1–F35, KP_0–9), alias,
+    case-insensitive form, `to_lower` and `to_utf32` checked against xkbcommon.
+  - **test_mackeys:** 120 kVK rows checked against `linux/input-event-codes.h`; for text keys,
+    `pc101(evdev(kvk))` checked against the US character; modifier device bits.
+  - **test_keymap:** the macOS defaults parse with no conflicts, and ⌘C/⌘V/⌘T/⌘W/⌘= and ⇧⌘]
+    resolve.
+  - **Live ASan GUI:** key-replay timers, config reload by rename, the system scheme through
+    `desktop.h`, search, tabs. LSan shows only the fontconfig baseline.
+  - **gcache refactor:** neutral. Pixel checksums are identical, and callgrind shows −0.004 %
+    Ir (`docs/benchmarks/mac/`).
+  - **Type checks:** kqueue loop and macOS `pty.c` against scratch declarations of the Apple
+    APIs (syntax and types only).
+- **Not verified (blocker B-MAC: no Mac, no SDK, no Mach-O linker here):** `win_mac.m`,
+  `desktop_mac.m` and `font_ct.c` have never been compiled. The whole macOS runtime is
+  unexercised, including the kqueue backend, Core Text metrics, IOSurface orientation (the
+  layer is `geometryFlipped`), IME, live resize and the traffic-light inset. None of it is
+  claimed to work.
+- **On-hardware plan:** see MACOS-PORT.md §9.
+- **Next (Linux-verifiable while B-MAC stands):**
+  - idle buffer trim on Wayland too (Prop. 4);
+  - P1c-3 underlines, P1c-4 OSC 8, P3 graphics (shared core, so these benefit macOS as well).
+
 ## Goal 2026-12-07 (owner /goal): production-ready aer for Linux and macOS, terminal only
 Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
 `docs/engineering/AUDIT-2026-12-07.md` (feature matrix, blockers, work order P1–P5).

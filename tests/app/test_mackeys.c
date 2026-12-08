@@ -113,6 +113,19 @@ int main(void)
     CHECK(aer_mac_mods(AER_NS_CAPS | AER_NS_NUMPAD | AER_NS_FUNCTION | 0xffffu) == AER_MOD_CAPS_LOCK, "locks and device bits");
     CHECK(aer_mac_modifier_key(0x3c) == AER_NS_SHIFT && aer_mac_modifier_key(0x36) == AER_NS_COMMAND &&
           aer_mac_modifier_key(0x00) == 0, "modifier keys");
+    /* Left and right modifiers by device bits; a modifier stays down while its twin is released. */
+    CHECK(aer_mac_modifier_down(0x38, AER_NS_SHIFT | 0x2) == 1 && aer_mac_modifier_down(0x3c, AER_NS_SHIFT | 0x2) == 0,
+          "left shift down, right up");
+    CHECK(aer_mac_modifier_down(0x3c, AER_NS_SHIFT | 0x6) == 1 && aer_mac_modifier_down(0x38, AER_NS_SHIFT | 0x4) == 0,
+          "right shift down after left released");
+    CHECK(aer_mac_modifier_down(0x3e, AER_NS_CONTROL | 0x2000) == 1 && aer_mac_modifier_down(0x3b, AER_NS_CONTROL | 0x2000) == 0,
+          "right control");
+    CHECK(aer_mac_modifier_down(0x3d, AER_NS_OPTION | 0x40) == 1 && aer_mac_modifier_down(0x36, AER_NS_COMMAND | 0x10) == 1,
+          "right option and command");
+    CHECK(aer_mac_modifier_down(0x39, AER_NS_CAPS) == 1 && aer_mac_modifier_down(0x39, 0) == 0, "caps toggle");
+    CHECK(aer_mac_modifier_down(0x00, ~0ull) == -1, "not a modifier");
+    for (uint16_t k = 0; k < 128; k++) /* exactly the modifier keys answer */
+        CHECK((aer_mac_modifier_down(k, 0) >= 0) == (aer_mac_modifier_key(k) != 0), "modifier set %#x", k);
 #if defined(__APPLE__)
     CHECK(NSEventModifierFlagShift == AER_NS_SHIFT && NSEventModifierFlagCommand == AER_NS_COMMAND, "flag values");
 #endif

@@ -113,6 +113,16 @@ static inline gc_entry *gcache_slot(gcache *c, uint32_t key, bool *fresh)
     return e;
 }
 
+/* Code points drawn from the colour emoji font when it has them (emoji presentation). */
+static inline bool gcache_emoji_presentation(uint32_t cp)
+{
+    return (cp >= 0x1f300 && cp <= 0x1f5ff) || (cp >= 0x1f600 && cp <= 0x1f64f) ||
+           (cp >= 0x1f680 && cp <= 0x1f6ff) || (cp >= 0x1f900 && cp <= 0x1f9ff) ||
+           (cp >= 0x1fa70 && cp <= 0x1faff) || (cp >= 0x1f1e6 && cp <= 0x1f1ff) ||
+           (cp >= 0x2600 && cp <= 0x26ff && aer_wcwidth(cp) == 2) ||
+           (cp >= 0x2700 && cp <= 0x27bf && aer_wcwidth(cp) == 2);
+}
+
 /* Colour (BGRA, premultiplied) bitmap src (sw x sh, pitch bytes) -> glyph fitting the code
  * point's cell span (cells x cw by ch), box-filter downscaled, centred vertically. */
 static inline bool gcache_colour(gcache *c, const aer_metrics *m, int cells, const uint8_t *src, int sw, int sh,

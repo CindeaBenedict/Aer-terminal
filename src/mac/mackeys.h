@@ -21,5 +21,9 @@ uint32_t aer_mac_keysym(uint16_t kvk);
 unsigned aer_mac_mods(uint64_t ns_flags);
 /* For flagsChanged events: the modifier bit (AER_NS_*) that this modifier key controls, or 0. */
 uint32_t aer_mac_modifier_key(uint16_t kvk);
+/* For flagsChanged events: whether modifier key kvk is now down. Uses the device-dependent bits
+ * (IOKit NX_DEVICE*KEYMASK, low byte of the flags) so left and right keys are told apart; Caps
+ * Lock reports its toggle state. -1 if kvk is not a modifier key. */
+int aer_mac_modifier_down(uint16_t kvk, uint64_t ns_flags);
 
 #endif

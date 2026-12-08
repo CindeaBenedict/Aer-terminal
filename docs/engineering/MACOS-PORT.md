@@ -201,3 +201,29 @@ window size, font and shell, interleaved runs, confidence intervals, METHODOLOGY
 3. **On hardware:** build, run the test suite, then optimise each macOS part against this model:
    first frame, idle footprint (`footprint`/`vmmap`), wakeups (`powermetrics`, Activity Monitor
    energy), throughput, latency (typometer-style), against the competitors above.
+
+## 9. On-hardware checklist (first Mac session)
+
+Prerequisites (owner): a Mac (Apple silicon and, if possible, one Intel), Xcode command line
+tools (`xcode-select --install`), CMake and Ninja. A Developer ID identity is needed only for
+signed release builds.
+
+1. `CC=clang tools/aer-check.sh debug`, then `sanitize` and `release`. Expect the shared tests,
+   `loop` (kqueue backend), `mackeys` (kVK values against Carbon) and `keymap` to pass. Fix
+   compile errors in `win_mac.m`, `desktop_mac.m` and `font_ct.c`; they have never been compiled.
+2. Run `build/aer-debug-clang/src/app/aer.app/Contents/MacOS/aer`. Check:
+   - the first frame is upright (§1: `geometryFlipped`);
+   - the traffic lights sit inside the bar, with no overlap with the icon (`inset_left`);
+   - typing, ⌘C/⌘V, Option+L → `@` on a German layout, Ctrl+C, arrows, a Japanese IME
+     composition, live resize with output running (`yes`), and full screen;
+   - scrolling with a trackpad and with a wheel;
+   - dark/light switching with `theme = system`;
+   - notifications from inside the bundle.
+3. Measure against §1–§7, interleaved, with confidence intervals (METHODOLOGY.md):
+   - first frame (`AER_TRACE_STARTUP`) and idle footprint (`footprint aer`, `vmmap --summary`);
+   - wakeups while idle and while typing (`powermetrics --samplers tasks`, Activity Monitor
+     "Idle Wake Ups"), checking for 0 when idle with no blink;
+   - throughput (`cat` of the frozen suite), input latency, and binary size;
+   - the same workloads in Terminal.app, iTerm2, kitty, Alacritty, Ghostty and WezTerm.
+4. Optimise each macOS part against its proposition. Record every change in
+   `docs/benchmarks/mac/` with raw data, and accept a change only with evidence.

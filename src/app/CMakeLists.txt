@@ -13,7 +13,15 @@ target_link_libraries(aer_sui PUBLIC aer_app aer_config aer_layout aer_render ae
 
 add_executable(aer main.c gui.c)
 target_compile_definitions(aer PRIVATE AER_VERSION="${PROJECT_VERSION}")
-target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_wl aer_desktop aer_warnings)
+if(APPLE)
+  # aer.app: the window and desktop libraries are defined in src/mac (added after this directory).
+  set_target_properties(aer PROPERTIES MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION} MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/data/macos/Info.plist.in)
+  target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_macwin aer_desktop aer_warnings)
+else()
+  target_link_libraries(aer PRIVATE aer_app aer_sui aer_config aer_layout aer_render aer_font aer_wl aer_desktop aer_warnings)
+endif()
 
 add_executable(test_input ${PROJECT_SOURCE_DIR}/tests/app/test_input.c)
 target_link_libraries(test_input PRIVATE aer_app aer_warnings)

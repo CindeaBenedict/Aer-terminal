@@ -37,6 +37,15 @@
 #include "icon_data.h"
 
 #define TITLEBAR_LOGICAL 36
+#ifdef __APPLE__
+#include <libproc.h>
+#include <mach/mach.h>
+#define AER_WIN_HINT ""
+#define AER_MEM_KIND "footprint"
+#else
+#define AER_MEM_KIND "PSS"
+#define AER_WIN_HINT " (no Wayland compositor)"
+#endif
 #define EDGE_LOGICAL 6
 #define BLINK_MS 530
 #define BLINK_IDLE_STOP_MS 10000
@@ -1443,11 +1452,19 @@ static bool pane_cwd(pane *p, char *out, size_t cap)
     pid_t pid = tcgetpgrp(p->s.pty.master);
     if (pid <= 0) pid = p->s.pty.pid;
     if (pid <= 0) return false;
+#ifdef __APPLE__
+    struct proc_vnodepathinfo vpi;
+    if (proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &vpi, (int)sizeof vpi) != (int)sizeof vpi) return false;
+    size_t n = strnlen(vpi.pvi_cdir.vip_path, sizeof vpi.pvi_cdir.vip_path);
+    if (!n || n >= cap) return false;
+    memcpy(out, vpi.pvi_cdir.vip_path, n + 1);
+#else
     char link[64];
     snprintf(link, sizeof link, "/proc/%d/cwd", (int)pid);
     ssize_t n = readlink(link, out, cap - 1);
     if (n <= 0) return false;
     out[n] = 0;
+#endif
     return out[0] == '/';
 }
 
@@ -2468,7 +2485,12 @@ static void side_action(gui *g, int i)
 
 static void about_lines(gui *g, sui_env *e)
 {
-    long pss = -1;
+    long pss = -1; /* KiB */
+#ifdef __APPLE__
+    task_vm_info_data_t vm; /* phys_footprint: what Activity Monitor reports as Memory */
+    mach_msg_type_number_t cnt = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &cnt) == KERN_SUCCESS) pss = (long)(vm.phys_footprint / 1024);
+#else
     FILE *f = fopen("/proc/self/smaps_rollup", "re");
     if (f) {
         char line[128];
@@ -2476,6 +2498,7 @@ static void about_lines(gui *g, sui_env *e)
             if (!strncmp(line, "Pss:", 4)) { pss = strtol(line + 4, NULL, 10); break; }
         fclose(f);
     }
+#endif
     int panes = 0;
     for (int i = 0; i < MAX_PANES; i++) panes += g->panes[i] != NULL;
     snprintf(g->about[0], sizeof g->about[0], "Version\t%s", AER_VERSION);
@@ -2489,8 +2512,12 @@ static void about_lines(gui *g, sui_env *e)
 #else
              ", debug");
 #endif
+#ifdef __APPLE__
+    snprintf(g->about[2], sizeof g->about[2], "Renderer\tCPU, Core Animation, display scale %.2f", g->wst.scale);
+#else
     snprintf(g->about[2], sizeof g->about[2], "Renderer\tCPU, Wayland, display scale %.2f", g->wst.scale);
-    if (pss >= 0) snprintf(g->about[3], sizeof g->about[3], "Memory\t%.1f MiB PSS (this process)", (double)pss / 1024.0);
+#endif
+    if (pss >= 0) snprintf(g->about[3], sizeof g->about[3], "Memory\t%.1f MiB %s (this process)", (double)pss / 1024.0, AER_MEM_KIND);
     else snprintf(g->about[3], sizeof g->about[3], "Memory\tunavailable");
     snprintf(g->about[4], sizeof g->about[4], "Sessions\t%d pane%s in %d tab%s", panes, panes == 1 ? "" : "s",
              g->ntabs, g->ntabs == 1 ? "" : "s");
@@ -3232,7 +3259,7 @@ int aer_gui_main(const char *const *cmd)
     aer_win_handler hd = { g, on_configure, on_close, on_key, on_focus, on_pointer, on_scroll,
                           on_frame, on_paste, on_watch, on_ime_commit, on_ime_preedit };
     g->win = aer_win_open(&hd, "dev.aer.terminal", "aer", 800, 600, aer_cfg_n(&g->cfg, AER_SET_OPACITY) < 1.0);
-    if (!g->win) { fprintf(stderr, "aer: cannot connect to a Wayland compositor\n"); aer_session_stop(&focused(g)->s); return 1; }
+    if (!g->win) { fprintf(stderr, "aer: cannot open a window%s\n", AER_WIN_HINT); aer_session_stop(&focused(g)->s); return 1; }
     trace("window requested");
 
     /* Initial geometry from 1x metrics: 100x30 cells. */
