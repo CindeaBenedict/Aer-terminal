@@ -299,3 +299,34 @@ reader thread gives `T ≥ max(N/B_pty, N/B_parse)`, i.e. ≤ 100 MiB/s, at most
 and nothing for interactive use. That revises Lemma 9's scope: Lemma 9 holds per wake, but on
 macOS the PTY's ~1 KiB read size makes the wake count `N/1 KiB` for any reader, so a thread could
 only help by overlapping relay with parsing. Candidate, not done.
+
+**Design D1 (proposed, not implemented): PTY reader thread, to reach Prop. 13's overlap bound.**
+Written before implementing, per the optimisation loop's rule; to be built and measured on mains
+power (the session ended on battery at 10 %, where timings are not trustworthy).
+- *Shape.* One reader thread per session blocks in `read(master)` and appends to a bounded
+  single-producer/single-consumer byte ring (1 MiB, power of two; head/tail `_Atomic size_t`,
+  release on publish, acquire on consume). `aer_session_pump` takes bytes from the ring instead of
+  calling `aer_pty_read`; everything else (parser, replies, writes, resize, `TIOCSWINSZ`) stays on
+  the main thread. Read and write on the same fd from two threads is allowed by POSIX.
+- *Wakes.* The reader signals the main loop (`EVFILT_USER` on the existing kqueue) only on the
+  ring's empty → non-empty transition, tracked by an atomic flag the consumer clears before it
+  drains. So main-thread wakes are at most one per pump, never one per 1 KiB read: this is what
+  removes the `N/1 KiB` wake count from the main thread (the revised Lemma 9).
+- *Backpressure (correctness).* When the ring is full the reader stops reading; the child then
+  blocks in `write()` on the slave, exactly as today when the main thread is busy. The output side
+  of a macOS PTY blocks rather than discards (only canonical *input* discards), so no byte is lost
+  and memory stays bounded at the ring size.
+- *EOF and teardown.* The reader publishes EOF/error with a release store after its last bytes;
+  the consumer sets `s->eof` only after draining the ring, so the final output is never dropped.
+  Close: main closes the master (the reader's `read` returns), then joins.
+- *Idle cost.* A blocked `read` has no timer, so idle wakeups stay 0. The thread's stack is set
+  to 64 KiB; the ring is touched only as far as output reaches it.
+- *Expected effect.* Floods: `T ≥ max(N/B_pty, N/B_parse)`, at most +40 % (≈ 65 → ≤ 100 MiB/s).
+  Interactive: one extra cross-thread handoff per echo, expected in microseconds; must not move
+  key→commit p99 (8.5 ms now, i.e. a frame).
+- *Acceptance.* Drain A/B (ascii, scroll; SUITE.md rule: CI lower bound > 1.05, no significant
+  regression); key→commit p50/p99 not worse; idle main-thread wakeups still 0; footprint delta
+  reported; TSan run over a flood plus resize plus exit; ASan/UBSan gates; a test that a child
+  writing 4× the ring size loses no byte (checksum) and that the reader stops at a full ring.
+- *Scope.* macOS first (the 1 KiB read size is the reason). Linux reads 4 KiB+ per call and
+  Lemma 9 holds there, so Linux keeps the single-thread path unless measured otherwise.
