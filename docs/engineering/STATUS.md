@@ -46,6 +46,13 @@ version, then optimise every macOS part until it is on par with Linux.
     Ir (`docs/benchmarks/mac/`).
   - **Type checks:** kqueue loop and macOS `pty.c` against scratch declarations of the Apple
     APIs (syntax and types only).
+- **Shim type check (2026-12-08):** `win_mac.m`, `desktop_mac.m`, `font_ct.c` and `gui.c`
+  (`__APPLE__`) pass `clang -fsyntax-only -Wall -Wextra -Wshadow -Wconversion` with 0
+  diagnostics. The Apple declarations used are scratch stand-ins written from Apple's docs, not
+  the SDK. This catches syntax and type errors in aer's code, not wrong API signatures or
+  behaviour.
+- **Wayland idle buffers:** Mutter keeps one `aer-shm` buffer at idle, so the Prop. 4 trim would
+  save nothing there (MACOS-PORT.md §1).
 - **Not verified (blocker B-MAC: no Mac, no SDK, no Mach-O linker here):** `win_mac.m`,
   `desktop_mac.m` and `font_ct.c` have never been compiled. The whole macOS runtime is
   unexercised, including the kqueue backend, Core Text metrics, IOSurface orientation (the

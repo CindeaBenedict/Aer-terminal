@@ -73,7 +73,10 @@ everything else aer owns (~3 MiB). After an idle period `τ` with no frame, the 
 freed: memory falls to `M`. Cost: the next frame has `F_b = 0` and must render fully, i.e.
 `ρ·W·H ≈ 1.2 ms` at that size, once. Freeing after `τ = 1 s` caps that cost at 1.2 ms per
 second of idleness turning into activity (< 0.12 % CPU even if activity restarts every second),
-and halves idle memory. **Do it** (also applies to Wayland; recorded as a candidate there).
+and halves idle memory. **Do it** on macOS. Wayland check (2026-12-08, Mutter): after 2 s of output
+and 6 s idle, aer holds **one** `aer-shm` buffer. Mutter copies wl_shm buffers on commit and
+releases them at once, so aer never allocates a second one and the trim would save 0 bytes. It
+is not added to the Wayland path; compositors that hold buffers (Sway, KDE) are unmeasured here.
 
 **Corollary 5 (pixel format).** aer's canvas is premultiplied ARGB8888 in native 32-bit words,
 i.e. bytes B,G,R,A in memory on little-endian. IOSurface pixel format `'BGRA'` and Core Graphics
