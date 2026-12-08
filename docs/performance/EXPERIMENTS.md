@@ -436,3 +436,13 @@ Interpretation: v4 costs one pause per KiB (8.7 s ≈ 32 768 × 265 µs), so the
 only ~1 KiB and the writer blocks until it is drained. Throughput is a per-KiB round trip, not
 two independent rates; see Prop. 14. Two variants rejected on this bottleneck → stop, per the
 loop rule. The ring and thread are removed (no dead code); the design stays in MACOS-PORT.md.
+
+## E23 — 16-bit blend lanes — REJECTED (reverted)
+Profile after E21 (`bench_render`, scale 2.0): `aer_blend_mask` 88–91 % self on ascii, mixed, sgr.
+Bound: per channel c·a + e·(255 − a) ≤ 255² = 65 025 and div255 adds ≤ 255, so every intermediate of
+`blend` fits in 16 bits; truncating to `uint16_t` is exact (checksums identical on all four
+workloads) and the loop still vectorises at width 16, in 16-bit lanes instead of 32-bit.
+A/B (`docs/benchmarks/mac/render-2026-12-08/ab-e23-blend16.json`, 15 rounds, base cadd333):
+sgr **−11.9 % [0.868, 0.986], significant regression**; mixed −9.1 %, unicode −7.2 %, ascii
++2.9 % (all n.s.). Interpretation: the pixels are 32-bit words, so 16-bit lanes cost extra
+deinterleave/narrow shuffles that outweigh the narrower multiplies. Arithmetic is not the limit.
