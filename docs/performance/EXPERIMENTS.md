@@ -510,3 +510,17 @@ interleaving keeps the ratio fair): ascii 42.4 vs 42.5 MiB/s, scroll 39.7 vs 43.
 (`docs/benchmarks/mac/throughput-2026-12-08/ab-e26-spin-*.json`). No gain. With E22, two
 experiments on the flood-throughput bottleneck are rejected: stop per the loop rule; the bound
 stays Prop. 14.
+
+## E27 — unpaced first commit after a key (macOS) — ACCEPTED
+Bottleneck: key → commit p95/p99 ≈ one refresh, caused by pacing anchored at the last commit
+(MACOS-PORT Prop. 15 proves the visible cost equals the wait). Change (`src/mac/win_mac.m`):
+`keyDown` sets `key_urgent`; `aer_win_frame_pending` returns false while it is set; a commit
+clears it. Shared code and Linux untouched. Workload: `docs/benchmarks/mac/latency-2026-12-09/`
+(`keys.c` posts 300 key events 3–28 ms apart to `cat` in raw mode; `klab.sh`, 6 interleaved
+rounds, AC power).
+| | p50 | p95 | p99 |
+|---|---|---|---|
+| before | 0.37–0.44 ms | 7.27–8.63 ms | 9.50–10.72 ms |
+| E27 | 0.36–0.38 ms | 1.30–2.97 ms | 4.94–8.83 ms |
+p95 median 8.09 → 2.06 ms (3.9×), better in 6/6 rounds (p = 0.031), p99 better in 6/6. Gates:
+macOS debug, sanitize, release 16/16.

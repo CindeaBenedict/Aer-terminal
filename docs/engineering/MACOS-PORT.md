@@ -357,7 +357,7 @@ it materially. "Floor" means a cost outside aer's code, measured on the same mac
 | Idle footprint | 21.7 MB | 14.0 MB AppKit + 5.2 MB frame | Refined 2026-12-09 (`heap -s`, `malloc_history -allBySize`, `footprint`): the heap holds 6.5 MB in ~35 000 nodes, almost all AppKit/Swift/Core Text objects from window, appearance, menu and font set-up. aer's own largest allocations: glyph cache 272 KB, PTY write queue 272 KB, grids 98 KB, font tables 64 KB, about 0.7 MB (~3 % of the footprint). The 5.3 MB IOSurface is the only frame (no second CPU copy). |
 | Idle wakeups | 0 in aer's code | 0 | No timers; kqueue wake only on input (Prop. 11). |
 | Flood throughput | 59–74 MiB/s | ~1 KiB PTY round trip (Prop. 14) | `T = (N/q)·L`; a reader thread only lengthens L (E22, −30 to −40 %). |
-| Key → commit | p50 0.23 ms, p99 8.5 ms | one 120 Hz frame (8.3 ms) | p99 is frame pacing; aer's own work per keystroke is one damaged row (~50 µs render). |
+| Key → commit | p50 0.37 ms, p95 1.3–3.0 ms, p99 4.9–8.8 ms (fast typing, E27) | one 120 Hz frame (8.3 ms) | Was p95 7.3–8.6 ms: frame pacing delayed echoes (Prop. 15); the first commit after a key now skips pacing. aer's own work per keystroke is one damaged row (~50 µs render). |
 | Binary size | 338 792 B stripped (arm64, -O3, -dead_strip) | 2 MiB stretch goal | 214 KB is code; -O2 saves 16 KB (one 16 KiB page) and risks the vectorised paths, so not taken. The .app is 352 KB. |
 | Warm full frame | 0.26–0.34 ms (scale 2) | — | `aer_blend_mask` is ~90 % and branch-free and vectorised (E20), over tight boxes (E21); 16-bit lanes lose (E23). Rendering is damage-driven per row, so this cost is not the largest term of any user-visible metric above: stop condition met. |
 
@@ -428,3 +428,19 @@ Checklist (scripted with System Events and a CoreGraphics event tool):
   OSC 777 notification from an unfocused aer is now accepted by the notification centre with no
   error. No banner was seen because a Focus mode was active (not changed); delivery to the screen
   is therefore accepted-but-unseen.
+
+### Prop. 15 — pacing from the last commit costs a key's echo up to one refresh (2026-12-09)
+Model: the compositor shows the newest committed surface at each vsync, vsyncs at `V_k = V_0 + kP`
+(P = 8.33 ms). aer paced commits as `c_next ≥ c_prev + P`. Let a key's echo be ready at time
+`e` with `c_prev < e < c_prev + P`.
+- Immediate commit at `e`: shown at `min{V_k > e}` (a newer surface replaces a not-yet-shown one).
+- Paced commit at `c_prev + P`: shown at `min{V_k > c_prev + P}`.
+The interval `(e, c_prev + P]` is shorter than P, so it contains at most one vsync, and it
+contains one with probability `(c_prev + P − e)/P` for a uniform vsync phase. When it does, the
+paced echo is shown one refresh later; otherwise both appear at the same vsync. So the expected
+extra visible delay is `(c_prev + P − e)`, the whole wait, and it is never negative: an
+immediate commit is never later. Cost of skipping pacing for the first commit after each key:
+at most one extra commit per key event (bounded by the key rate), each a one-row damaged
+render (~50 µs). Floods without keys keep the pacing unchanged, so Prop. 11 and Prop. 14 hold.
+Measured (E27): p95 key → commit 7.3–8.6 ms → 1.3–3.0 ms, better in 6 of 6 interleaved rounds
+(sign test p = 0.031), p99 better in 6 of 6.

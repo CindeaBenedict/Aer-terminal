@@ -44,6 +44,7 @@ struct aer_win {
     int cur, shown;             /* buffer being drawn / on screen, -1 none */
     aer_canvas canvas;
     bool frame_pending;
+    bool key_urgent;            /* a key since the last commit: its echo skips frame pacing (E27) */
     double frame_ms;            /* 1000 / display refresh */
     aer_loop *loop;
     int pace_t, trim_t;
@@ -193,6 +194,7 @@ static void send_key(aer_win *w, NSEvent *e, uint8_t action, const char *text, s
  * must not type its letter). */
 - (void)keyDown:(NSEvent *)e
 {
+    w->key_urgent = true;
     NSEventModifierFlags f = [e modifierFlags];
     uint8_t action = [e isARepeat] ? AER_KEY_REPEAT : AER_KEY_PRESS;
     bool chord = (f & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0;
@@ -496,6 +498,7 @@ void aer_win_commit(aer_win *w, uint64_t frame_id)
         w->shown = w->cur;
         w->cur = -1;
         w->frame_pending = true;
+        w->key_urgent = false;
         w->events_dirty = true; /* AppKit ran; also bounds a flood's input delay to one frame */
         uint32_t ms = (uint32_t)ceil(w->frame_ms);
         if (w->loop && w->pace_t >= 0) aer_loop_timer_set(w->loop, w->pace_t, ms ? ms : 1, false);
@@ -504,7 +507,11 @@ void aer_win_commit(aer_win *w, uint64_t frame_id)
     }
 }
 
-bool aer_win_frame_pending(const aer_win *w) { return w->frame_pending; }
+/* Pacing spaces commits a refresh apart, counted from the last commit, not from vsync. A key's echo
+ * arriving inside that window would wait for it and, when a vsync falls in the wait, show a refresh
+ * later than an immediate commit would (MACOS-PORT Prop. 15). So the first commit after a key is
+ * not paced: at most one extra commit per key. */
+bool aer_win_frame_pending(const aer_win *w) { return w->frame_pending && !w->key_urgent; }
 
 static void on_pace(void *ctx, int id, uint32_t ev)
 {

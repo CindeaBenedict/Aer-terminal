@@ -1,0 +1,12 @@
+k0 seed=1 aer: key->commit n=291 p50=0.366 p95=7.266 p99=9.573 max=16.857 ms
+k0 seed=2 aer: key->commit n=295 p50=0.389 p95=8.178 p99=9.617 max=11.534 ms
+k0 seed=3 aer: key->commit n=290 p50=0.413 p95=7.816 p99=10.720 max=17.104 ms
+k0 seed=4 aer: key->commit n=294 p50=0.385 p95=8.633 p99=9.500 max=9.835 ms
+k0 seed=5 aer: key->commit n=294 p50=0.441 p95=8.395 p99=9.968 max=29.869 ms
+k0 seed=6 aer: key->commit n=287 p50=0.399 p95=7.996 p99=9.946 max=32.956 ms
+k1 seed=1 aer: key->commit n=298 p50=0.363 p95=2.971 p99=6.584 max=8.365 ms
+k1 seed=2 aer: key->commit n=299 p50=0.360 p95=1.864 p99=4.941 max=8.880 ms
+k1 seed=3 aer: key->commit n=296 p50=0.371 p95=1.304 p99=6.968 max=26.168 ms
+k1 seed=4 aer: key->commit n=296 p50=0.383 p95=2.275 p99=8.825 max=18.263 ms
+k1 seed=5 aer: key->commit n=297 p50=0.374 p95=2.140 p99=8.365 max=9.878 ms
+k1 seed=6 aer: key->commit n=298 p50=0.365 p95=1.844 p99=8.492 max=10.331 ms
