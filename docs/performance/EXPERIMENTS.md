@@ -469,3 +469,21 @@ sgr 1.21, none significant (noise as above). Rejected. Second experiment on this
 E23 → stop micro-tuning per the loop rule. Alternative design, if native Linux confirms an E20
 regression: select per compiler at build time (the loop shape each one vectorises well), backed
 by the existing exhaustive identity test, rather than one loop shape for both.
+
+### E20 on Linux: instruction counts (callgrind, deterministic; 2026-12-09)
+Ir per warm frame = (Ir at 120 frames − Ir at 20 frames) / 100, scale 2.0, base 4b4b45a vs HEAD
+(`docs/benchmarks/linux-arm64-vm-2026-12-09/ir_per_frame.sh`):
+
+| Workload | GCC 14 base → E20 | ratio | Clang 19 base → E20 | ratio |
+|---|---|---|---|---|
+| ascii | 5.51 M → 9.04 M | 1.64 | 4.72 M → 6.25 M | 1.33 |
+| mixed | 6.53 M → 10.16 M | 1.56 | 5.73 M → 7.14 M | 1.25 |
+| unicode | 4.97 M → 7.53 M | 1.52 | 4.23 M → 5.23 M | 1.24 |
+| sgr | 7.05 M → 11.23 M | 1.59 | 6.22 M → 7.94 M | 1.28 |
+
+Reading: E20 always executes more instructions (it blends zero-coverage pixels instead of
+branching past them). With clang that trade wins in wall time on macOS (+12–17 %, E20), so Ir is
+not the cost model here: the branchy loop's mispredictions are invisible to Ir. GCC's increase is
+twice clang's (4-lane vectors vs 16), so a Linux/GCC wall-time regression is plausible but **not
+established**. Decision stays open for native Linux timing; the per-compiler loop selection in
+E24's note is the prepared fallback.
