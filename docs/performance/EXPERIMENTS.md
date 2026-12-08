@@ -492,3 +492,21 @@ clang (`#if defined(__clang__)`); GCC builds use the pre-E20 branches again, res
 its previously measured behaviour until native Linux timing decides. Same pixels by the E20 lemma;
 `test_blend_exact_ends` covers both paths (gcc and clang debug gates 18/18 in the Linux VM; macOS
 checksums unchanged).
+
+## E25 — drop the menu separator (start-up) — REJECTED (reverted)
+Start-up phases (`AER_TRACE_STARTUP`, 3 runs): "window requested" (AppKit set-up in
+`aer_win_open`) is 125–166 ms; everything aer does after it (font, configure, first frame) is
+~6 ms. `malloc_history` showed `+[NSMenuItem separatorItem]` loading the SF Symbols catalog, so
+the cosmetic separator was removed. A/B (15 interleaved rounds, first frame): median 164.6 vs
+171.0 ms, minimum 128.6 vs 124.6: within noise, not kept. A Time Profiler trace of a whole
+start-up (185 samples) is spread across the Objective-C runtime (method lookup, `objc_msgSend`),
+dyld and Mach messaging; no aer symbol appears. Start-up is at the AppKit floor.
+
+## E26 — bounded non-blocking read retry (20 µs) mid-flood — REJECTED (reverted)
+Idea from Prop. 14: per 1 KiB round trip, a sleep/wake through the run loop may cost more than
+the writer's refill, so retry the read for up to 20 µs after bytes arrived (never when idle).
+A/B (`ab3.py`, 12 rounds; Chrome helpers used ~230 % CPU throughout, absolute numbers depressed,
+interleaving keeps the ratio fair): ascii 42.4 vs 42.5 MiB/s, scroll 39.7 vs 43.7 MiB/s
+(`docs/benchmarks/mac/throughput-2026-12-08/ab-e26-spin-*.json`). No gain. With E22, two
+experiments on the flood-throughput bottleneck are rejected: stop per the loop rule; the bound
+stays Prop. 14.
