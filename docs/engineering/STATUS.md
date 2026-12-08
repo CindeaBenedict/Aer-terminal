@@ -22,15 +22,13 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
   (`stty size` 31 107 → 25 89).
 - **Not yet checked on hardware:** IME (Japanese), ⌘C (needs a mouse selection), full screen,
   trackpad scrolling, dark/light switching, notifications, Intel Macs.
-- **Blocker this session:** battery at 9–10 % (power-saving), so no timing runs after E21;
-  reader thread design D1 is written (MACOS-PORT.md §10); step 1 (SPSC ring `src/app/ring.h`,
-  TSan-clean two-thread test, mutant caught) is committed as 4bf28f3. Next: wire the reader thread
-  into `aer_session_pump` and the GUI loop (wake via EVFILT_USER), then the D1 acceptance A/B.
+- **E22 (reader thread, D1) rejected:** built in full and measured on AC power; three variants were
+  30–40 % slower on floods. The macOS PTY moves ~1 KiB per writer/reader round trip (Prop. 14),
+  so flood throughput is bounded by the kernel round trip; the single-thread loop stays.
 - **Next:**
-  1. Reader thread for PTY floods (Prop. 13: up to +40 % drain; needs design and TSan).
-  2. Remaining hardware checklist above.
-  3. Competitor matrix on this Mac (iTerm2, Terminal.app installed; kitty/Ghostty/Alacritty not).
-  4. Linux gates and Linux A/B for E20.
+  1. Remaining hardware checklist above.
+  2. Competitor matrix on this Mac (iTerm2, Terminal.app installed; kitty/Ghostty/Alacritty not).
+  3. Linux gates and Linux A/B for E20.
 - **Environment notes:** miniforge's `tic` segfaults (CMake now prefers /usr/bin/tic); a hook
   requires `uv run python` instead of `python3`; xctrace leaves launched targets stopped (kill them).
 

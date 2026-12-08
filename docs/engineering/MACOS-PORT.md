@@ -330,3 +330,19 @@ power (the session ended on battery at 10 %, where timings are not trustworthy).
   writing 4× the ring size loses no byte (checksum) and that the reader stops at a full ring.
 - *Scope.* macOS first (the 1 KiB read size is the reason). Linux reads 4 KiB+ per call and
   Lemma 9 holds there, so Linux keeps the single-thread path unless measured otherwise.
+
+**D1 outcome: rejected (E22).** Built, tested and measured in three variants; every one was
+30–40 % *slower* on floods (e.g. ascii 73.9 → 43.2 MiB/s). Details in EXPERIMENTS.md E22.
+
+**Proposition 14 (relay round-trip bound; replaces Prop. 13's overlap model).** The macOS PTY
+buffers about q ≈ 1 KiB (E22 v4: a 200 µs pause per drained batch gave exactly one pause per
+KiB). The writer blocks until the reader drains, so the stream moves in rounds of q bytes and
+`T = (N/q) · L`, where L is one round: writer wake + write, reader wake + read, plus whatever the
+reader does before its next read. Prop. 13 treated `B_pty` as a rate independent of the reader;
+it is not, because L includes the reader's own wake. For aer at 64.8 MiB/s, L ≈ 1 KiB / 64.8 MiB/s
+≈ 15 µs, of which parsing 1 KiB at ~300 MiB/s is ≈ 3.3 µs. A second thread can at best remove that
+parse share, i.e. ≤ 15/(15 − 3.3) ≈ +28 %, and only if its own handoff costs nothing. Each handoff
+adds a cross-thread wake (several µs), and v1–v3 measured the net as −30 to −40 %. So on macOS
+the single-thread loop is the better design: the remaining levers are L's fixed parts (kernel
+wakes), which aer does not control. **Bound recorded: aer's flood throughput on macOS is limited
+by the kernel's ~1 KiB PTY round trip.** Not further optimised.

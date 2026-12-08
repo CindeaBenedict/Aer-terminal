@@ -417,3 +417,22 @@ fails it (200 failures). Gates: AppleClang debug, ASan+UBSan, release 16/16, 0 w
 A/B against E20 (`docs/benchmarks/mac/render-2026-12-08/ab-e21-tight-glyphs.json`, 15 rounds):
 **unicode +10.5 % [1.082, 1.119], sgr +11.8 % [1.071, 1.148]**, mixed +6.5 % [1.038, 1.110],
 ascii +1.0 % [0.969, 1.081]; no regression.
+
+## E22 — PTY reader thread (design D1) — REJECTED (removed; Prop. 13 falsified)
+Hypothesis (MACOS-PORT.md Prop. 13): relay and parse are serial on one thread, so a reader thread
+overlapping them reaches `max(N/B_pty, N/B_parse)`, up to +40 % on floods. Built in full: bounded
+SPSC ring (release/acquire, TSan-clean two-thread test, bound mutant caught), reader thread with a
+quit pipe, Dekker-paired wake pipe, session-level loop registration shared by GUI and headless;
+16/16 + ring test in release, debug, ASan/UBSan; TSan: no race reports (the `pty` and `session`
+tests fail under TSan before and after the change alike: a pre-existing TSan-environment issue).
+Drain A/B (`ab3.py`, 32 MiB `cat`, interleaved, release, AC power; medians, base vs candidate):
+- v1, poll before every read, wake per read: ascii 60.9 → 40.7 MiB/s, scroll 59.7 → 38.6.
+- v2, read first, wake once per batch (PTY empty, full ring or 64 KiB): ascii 73.9 → 43.2,
+  scroll 53.6 → 34.7. GUI stats: main thread busy ~165 ms of ~740 ms, so the reader is the limit.
+- v3, v2 + reader at QOS_CLASS_USER_INTERACTIVE: ascii 59.1 → 39.6, scroll 57.0 → 37.2.
+- v4 (diagnostic), v2 + 200 µs pause after each drained batch: ascii 58.1 → 3.7 MiB/s
+  (`docs/benchmarks/mac/throughput-2026-12-08/ab-e22-d4-coalesce-ascii.json`).
+Interpretation: v4 costs one pause per KiB (8.7 s ≈ 32 768 × 265 µs), so the macOS PTY holds
+only ~1 KiB and the writer blocks until it is drained. Throughput is a per-KiB round trip, not
+two independent rates; see Prop. 14. Two variants rejected on this bottleneck → stop, per the
+loop rule. The ring and thread are removed (no dead code); the design stays in MACOS-PORT.md.
