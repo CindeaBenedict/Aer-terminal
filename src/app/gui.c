@@ -19,9 +19,8 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
-#include <xkbcommon/xkbcommon.h>
 
+#include "keysym.h"
 #include "font.h"
 #include "input.h"
 #include "keymap.h"
@@ -1783,14 +1782,14 @@ static void search_close(gui *g)
 static void search_key(gui *g, uint32_t ks, const char *text, size_t len, unsigned mods)
 {
     switch (ks) {
-    case XKB_KEY_Escape: search_close(g); return;
-    case XKB_KEY_Return:
-    case XKB_KEY_KP_Enter:
+    case AER_KS_Escape: search_close(g); return;
+    case AER_KS_Return:
+    case AER_KS_KP_Enter:
         if (!g->search_has) { search_go(g, g->search_anchor.line, g->search_anchor.x, -1); return; }
         if (mods & AER_MOD_SHIFT) search_go(g, g->search_m.line0, g->search_m.x0, 1);
         else search_go(g, g->search_m.line0, g->search_m.x0, -1);
         return;
-    case XKB_KEY_BackSpace:
+    case AER_KS_BackSpace:
         while (g->search_len > 0 && ((unsigned char)g->search_q[g->search_len - 1] & 0xc0) == 0x80) g->search_len--;
         if (g->search_len > 0) g->search_len--;
         break;
@@ -1914,63 +1913,63 @@ static void copy_key(gui *g, uint32_t ks, unsigned mods)
     sel_pt q;
     if (mods & AER_MOD_CTRL) {
         switch (ks) {
-        case XKB_KEY_u: c.line -= half; break;
-        case XKB_KEY_d: c.line += half; break;
-        case XKB_KEY_b: c.line -= page; break;
-        case XKB_KEY_f: c.line += page; break;
-        case XKB_KEY_c: copy_close(g); return;
+        case AER_KS_u: c.line -= half; break;
+        case AER_KS_d: c.line += half; break;
+        case AER_KS_b: c.line -= page; break;
+        case AER_KS_f: c.line += page; break;
+        case AER_KS_c: copy_close(g); return;
         default: return;
         }
     } else {
         switch (ks) {
-        case XKB_KEY_Escape:
+        case AER_KS_Escape:
             if (!g->copy_vis) { copy_close(g); return; }
             g->copy_vis = 0;
             p->has_sel = false;
             break;
-        case XKB_KEY_q: copy_close(g); return;
-        case XKB_KEY_y: case XKB_KEY_Return: case XKB_KEY_KP_Enter: copy_yank(g, p); return;
-        case XKB_KEY_v: case XKB_KEY_V: {
-            int want = ks == XKB_KEY_v ? 1 : 2;
+        case AER_KS_q: copy_close(g); return;
+        case AER_KS_y: case AER_KS_Return: case AER_KS_KP_Enter: copy_yank(g, p); return;
+        case AER_KS_v: case AER_KS_V: {
+            int want = ks == AER_KS_v ? 1 : 2;
             if (g->copy_vis == want) { g->copy_vis = 0; p->has_sel = false; break; }
             if (!g->copy_vis) g->copy_a = c;
             g->copy_vis = want;
             break;
         }
-        case XKB_KEY_h: case XKB_KEY_Left: if (c.x > 0) c.x--; break;
-        case XKB_KEY_l: case XKB_KEY_Right: if (c.x < p->cols - 1) c.x++; break;
-        case XKB_KEY_k: case XKB_KEY_Up: c.line--; break;
-        case XKB_KEY_j: case XKB_KEY_Down: c.line++; break;
-        case XKB_KEY_Page_Up: c.line -= page; break;
-        case XKB_KEY_Page_Down: c.line += page; break;
-        case XKB_KEY_w: /* start of the next word */
+        case AER_KS_h: case AER_KS_Left: if (c.x > 0) c.x--; break;
+        case AER_KS_l: case AER_KS_Right: if (c.x < p->cols - 1) c.x++; break;
+        case AER_KS_k: case AER_KS_Up: c.line--; break;
+        case AER_KS_j: case AER_KS_Down: c.line++; break;
+        case AER_KS_Page_Up: c.line -= page; break;
+        case AER_KS_Page_Down: c.line += page; break;
+        case AER_KS_w: /* start of the next word */
             if ((k = copy_class(p, c)) != 0) while (copy_step(p, &c, 1) && copy_class(p, c) == k) {}
             while (copy_class(p, c) == 0 && copy_step(p, &c, 1)) {}
             break;
-        case XKB_KEY_b: /* start of this or the previous word */
+        case AER_KS_b: /* start of this or the previous word */
             copy_step(p, &c, -1);
             while (copy_class(p, c) == 0 && copy_step(p, &c, -1)) {}
             k = copy_class(p, c);
             for (q = c; k && copy_step(p, &q, -1) && copy_class(p, q) == k;) c = q;
             break;
-        case XKB_KEY_e: /* end of this or the next word */
+        case AER_KS_e: /* end of this or the next word */
             copy_step(p, &c, 1);
             while (copy_class(p, c) == 0 && copy_step(p, &c, 1)) {}
             k = copy_class(p, c);
             for (q = c; k && copy_step(p, &q, 1) && copy_class(p, q) == k;) c = q;
             break;
-        case XKB_KEY_0: case XKB_KEY_Home: c.x = 0; break;
-        case XKB_KEY_asciicircum:
+        case AER_KS_0: case AER_KS_Home: c.x = 0; break;
+        case AER_KS_asciicircum:
             for (c.x = 0; c.x < end - 1 && copy_class(p, c) == 0; c.x++) {}
             break;
-        case XKB_KEY_dollar: case XKB_KEY_End:
+        case AER_KS_dollar: case AER_KS_End:
             for (c.x = end > 0 ? end - 1 : 0; c.x > 0 && copy_class(p, c) == 0; c.x--) {}
             break;
-        case XKB_KEY_g: c = (sel_pt){ 0, copy_first(p) }; break;
-        case XKB_KEY_G: c = (sel_pt){ 0, copy_last(p) }; break;
-        case XKB_KEY_H: c.line = top; break;
-        case XKB_KEY_M: c.line = top + p->rows / 2; break;
-        case XKB_KEY_L: c.line = top + p->rows - 1; break;
+        case AER_KS_g: c = (sel_pt){ 0, copy_first(p) }; break;
+        case AER_KS_G: c = (sel_pt){ 0, copy_last(p) }; break;
+        case AER_KS_H: c.line = top; break;
+        case AER_KS_M: c.line = top + p->rows / 2; break;
+        case AER_KS_L: c.line = top + p->rows - 1; break;
         default: return;
         }
     }
@@ -2117,8 +2116,8 @@ static const char qs_labels[] = "asdfghjklqwertyuiopzxcvbnm";
 
 static void qs_key(gui *g, uint32_t ks, const char *text, size_t len)
 {
-    if (ks >= XKB_KEY_Shift_L && ks <= XKB_KEY_Hyper_R) return; /* a lone modifier press */
-    if (ks == XKB_KEY_ISO_Level3_Shift || ks == XKB_KEY_ISO_Level5_Shift) return;
+    if (ks >= AER_KS_Shift_L && ks <= AER_KS_Hyper_R) return; /* a lone modifier press */
+    if (ks == AER_KS_ISO_Level3_Shift || ks == AER_KS_ISO_Level5_Shift) return;
     const char *l = len == 1 ? strchr(qs_labels, text[0]) : NULL;
     if (l && text[0] && l - qs_labels < g->qs_n) {
         const struct qs_match *m = &g->qs[l - qs_labels];
@@ -2822,14 +2821,14 @@ static bool menu_key(gui *g, uint32_t ks, const char *text, size_t len)
     int n = g->menu.n, s = g->menu.sel;
     if (g->menu.palette) {
         switch (ks) {
-        case XKB_KEY_BackSpace:
+        case AER_KS_BackSpace:
             while (g->menu.qn > 0 && ((unsigned char)g->menu.q[g->menu.qn - 1] & 0xc0) == 0x80) g->menu.qn--;
             if (g->menu.qn > 0) g->menu.qn--;
             g->menu.q[g->menu.qn] = 0;
             palette_fill(g);
             return true;
-        case XKB_KEY_Escape: case XKB_KEY_Down: case XKB_KEY_Up: case XKB_KEY_Tab: case XKB_KEY_ISO_Left_Tab:
-        case XKB_KEY_Return: case XKB_KEY_KP_Enter: case XKB_KEY_Page_Up: case XKB_KEY_Page_Down:
+        case AER_KS_Escape: case AER_KS_Down: case AER_KS_Up: case AER_KS_Tab: case AER_KS_ISO_Left_Tab:
+        case AER_KS_Return: case AER_KS_KP_Enter: case AER_KS_Page_Up: case AER_KS_Page_Down:
             break;
         default:
             if (len && (unsigned char)text[0] >= 0x20 && text[0] != 0x7f && len < sizeof g->menu.q - g->menu.qn) {
@@ -2840,20 +2839,20 @@ static bool menu_key(gui *g, uint32_t ks, const char *text, size_t len)
             }
             return true;
         }
-        if (n == 0 && ks != XKB_KEY_Escape) return true;
-        if (ks == XKB_KEY_Page_Up) { s = s - g->menu.vis < 0 ? 0 : s - g->menu.vis; goto moved; }
-        if (ks == XKB_KEY_Page_Down) { s = s + g->menu.vis >= n ? n - 1 : s + g->menu.vis; goto moved; }
+        if (n == 0 && ks != AER_KS_Escape) return true;
+        if (ks == AER_KS_Page_Up) { s = s - g->menu.vis < 0 ? 0 : s - g->menu.vis; goto moved; }
+        if (ks == AER_KS_Page_Down) { s = s + g->menu.vis >= n ? n - 1 : s + g->menu.vis; goto moved; }
     } else {
         (void)text;
         (void)len;
     }
     switch (ks) {
-    case XKB_KEY_Escape: menu_close(g); return true;
-    case XKB_KEY_Down: case XKB_KEY_Tab: s = s < 0 ? 0 : (s + 1) % n; break;
-    case XKB_KEY_Up: case XKB_KEY_ISO_Left_Tab: s = s <= 0 ? n - 1 : s - 1; break;
-    case XKB_KEY_Home: s = 0; break;
-    case XKB_KEY_End: s = n - 1; break;
-    case XKB_KEY_Return: case XKB_KEY_KP_Enter: case XKB_KEY_space:
+    case AER_KS_Escape: menu_close(g); return true;
+    case AER_KS_Down: case AER_KS_Tab: s = s < 0 ? 0 : (s + 1) % n; break;
+    case AER_KS_Up: case AER_KS_ISO_Left_Tab: s = s <= 0 ? n - 1 : s - 1; break;
+    case AER_KS_Home: s = 0; break;
+    case AER_KS_End: s = n - 1; break;
+    case AER_KS_Return: case AER_KS_KP_Enter: case AER_KS_space:
         if (s >= 0) menu_run(g, s);
         return true;
     default: return true; /* other keys are swallowed while the menu is open */
@@ -3090,7 +3089,7 @@ static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
     if ((modes & (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL)) == (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL)) {
         /* Alternate-scroll: wheel becomes arrow keys in full-screen apps (less, vim). */
         char out[16];
-        uint32_t ks = n < 0 ? XKB_KEY_Up : XKB_KEY_Down;
+        uint32_t ks = n < 0 ? AER_KS_Up : AER_KS_Down;
         size_t len = aer_key_encode(ks, "", 0, 0, modes, out, sizeof out);
         for (int i = 0; i < abs(n) * 3; i++) send_bytes(p, out, len);
     } else {
@@ -3178,15 +3177,15 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
         else if (!strncmp(name, "alt+", 4)) { mods |= AER_MOD_ALT; name += 4; }
         else break;
     }
-    xkb_keysym_t ks = xkb_keysym_from_name(name, XKB_KEYSYM_NO_FLAGS);
+    uint32_t ks = aer_keysym_from_name(name, false);
     char text[8] = { 0 };
     int tl = 0;
-    if (ks != XKB_KEY_NoSymbol && !(mods & AER_MOD_CTRL)) {
-        uint32_t cp = xkb_keysym_to_utf32(ks);
+    if (ks != AER_KS_NoSymbol && !(mods & AER_MOD_CTRL)) {
+        uint32_t cp = aer_keysym_to_utf32(ks);
         if (cp >= 0x20 && cp != 0x7f) tl = (int)aer_utf8_encode(cp, text);
     }
-    if (ks != XKB_KEY_NoSymbol) {
-        uint32_t lc = xkb_keysym_to_utf32(xkb_keysym_to_lower(ks));
+    if (ks != AER_KS_NoSymbol) {
+        uint32_t lc = aer_keysym_to_utf32(aer_keysym_to_lower(ks));
         aer_key_event kev = { ks, text, (size_t)tl, mods, lc >= 0x20 ? lc : 0, 0, 0, AER_KEY_PRESS };
         on_key(g, &kev);
     }

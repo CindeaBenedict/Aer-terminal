@@ -2,11 +2,11 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <xkbcommon/xkbcommon.h>
 
+#include "keysym.h"
 #include "input.h"
 
-static uint32_t norm(uint32_t ks) { return xkb_keysym_to_lower(ks); }
+static uint32_t norm(uint32_t ks) { return aer_keysym_to_lower(ks); }
 
 void aer_keymap_build(aer_keymap *km, const aer_config *c, aer_cfg_report rep, void *ctx)
 {
@@ -33,9 +33,9 @@ void aer_keymap_build(aer_keymap *km, const aer_config *c, aer_cfg_report rep, v
             while (p[n] && p[n] != ' ' && n < sizeof name - 1) { name[n] = p[n]; n++; }
             name[n] = 0;
             while (*p && *p != ' ') p++;
-            xkb_keysym_t ks = xkb_keysym_from_name(name, XKB_KEYSYM_NO_FLAGS);
-            if (ks == XKB_KEY_NoSymbol) ks = xkb_keysym_from_name(name, XKB_KEYSYM_CASE_INSENSITIVE);
-            if (ks == XKB_KEY_NoSymbol) {
+            uint32_t ks = aer_keysym_from_name(name, false);
+            if (ks == AER_KS_NoSymbol) ks = aer_keysym_from_name(name, true);
+            if (ks == AER_KS_NoSymbol) {
                 snprintf(msg, sizeof msg, "keybindings.%s: unknown key name \"%s\"", d->key, name);
                 if (rep) rep(ctx, 0, msg);
                 continue;

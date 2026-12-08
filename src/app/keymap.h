@@ -1,5 +1,5 @@
 /* Key bindings from the [keybindings] schema section (AER_CFG_KEYS settings). Pure: keysyms are
- * resolved with xkbcommon's name table, no keyboard state. */
+ * resolved with the in-tree name table (keysym.h), no keyboard state. */
 #ifndef AER_KEYMAP_H
 #define AER_KEYMAP_H
 #include <stddef.h>

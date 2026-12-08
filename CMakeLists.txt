@@ -40,6 +40,7 @@ add_subdirectory(src/wl)
 add_subdirectory(src/pty)
 add_subdirectory(src/dbus)
 add_subdirectory(src/app)
+add_subdirectory(src/mac)
 
 include(GNUInstallDirs)
 install(TARGETS aer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

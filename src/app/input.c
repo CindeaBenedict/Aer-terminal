@@ -2,8 +2,8 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
 
+#include "keysym.h"
 #include "aer/term.h"
 
 static size_t put(char *out, size_t cap, const char *s, size_t n)
@@ -53,43 +53,43 @@ size_t aer_key_encode(uint32_t ks, const char *text, size_t tlen, unsigned mods,
 {
     bool app = modes & AER_MODE_CURSOR_KEYS_APP;
     switch (ks) {
-    case XKB_KEY_Up: return letter_key('A', app, mods, out, cap);
-    case XKB_KEY_Down: return letter_key('B', app, mods, out, cap);
-    case XKB_KEY_Right: return letter_key('C', app, mods, out, cap);
-    case XKB_KEY_Left: return letter_key('D', app, mods, out, cap);
-    case XKB_KEY_Home: return letter_key('H', app, mods, out, cap);
-    case XKB_KEY_End: return letter_key('F', app, mods, out, cap);
-    case XKB_KEY_F1: return letter_key('P', true, mods, out, cap);
-    case XKB_KEY_F2: return letter_key('Q', true, mods, out, cap);
-    case XKB_KEY_F3: return letter_key('R', true, mods, out, cap);
-    case XKB_KEY_F4: return letter_key('S', true, mods, out, cap);
-    case XKB_KEY_Insert: return tilde_key(2, mods, out, cap);
-    case XKB_KEY_Delete: case XKB_KEY_KP_Delete: return tilde_key(3, mods, out, cap);
-    case XKB_KEY_Page_Up: return tilde_key(5, mods, out, cap);
-    case XKB_KEY_Page_Down: return tilde_key(6, mods, out, cap);
-    case XKB_KEY_F5: return tilde_key(15, mods, out, cap);
-    case XKB_KEY_F6: return tilde_key(17, mods, out, cap);
-    case XKB_KEY_F7: return tilde_key(18, mods, out, cap);
-    case XKB_KEY_F8: return tilde_key(19, mods, out, cap);
-    case XKB_KEY_F9: return tilde_key(20, mods, out, cap);
-    case XKB_KEY_F10: return tilde_key(21, mods, out, cap);
-    case XKB_KEY_F11: return tilde_key(23, mods, out, cap);
-    case XKB_KEY_F12: return tilde_key(24, mods, out, cap);
-    case XKB_KEY_ISO_Left_Tab: return put(out, cap, "\x1b[Z", 3);
-    case XKB_KEY_Tab:
+    case AER_KS_Up: return letter_key('A', app, mods, out, cap);
+    case AER_KS_Down: return letter_key('B', app, mods, out, cap);
+    case AER_KS_Right: return letter_key('C', app, mods, out, cap);
+    case AER_KS_Left: return letter_key('D', app, mods, out, cap);
+    case AER_KS_Home: return letter_key('H', app, mods, out, cap);
+    case AER_KS_End: return letter_key('F', app, mods, out, cap);
+    case AER_KS_F1: return letter_key('P', true, mods, out, cap);
+    case AER_KS_F2: return letter_key('Q', true, mods, out, cap);
+    case AER_KS_F3: return letter_key('R', true, mods, out, cap);
+    case AER_KS_F4: return letter_key('S', true, mods, out, cap);
+    case AER_KS_Insert: return tilde_key(2, mods, out, cap);
+    case AER_KS_Delete: case AER_KS_KP_Delete: return tilde_key(3, mods, out, cap);
+    case AER_KS_Page_Up: return tilde_key(5, mods, out, cap);
+    case AER_KS_Page_Down: return tilde_key(6, mods, out, cap);
+    case AER_KS_F5: return tilde_key(15, mods, out, cap);
+    case AER_KS_F6: return tilde_key(17, mods, out, cap);
+    case AER_KS_F7: return tilde_key(18, mods, out, cap);
+    case AER_KS_F8: return tilde_key(19, mods, out, cap);
+    case AER_KS_F9: return tilde_key(20, mods, out, cap);
+    case AER_KS_F10: return tilde_key(21, mods, out, cap);
+    case AER_KS_F11: return tilde_key(23, mods, out, cap);
+    case AER_KS_F12: return tilde_key(24, mods, out, cap);
+    case AER_KS_ISO_Left_Tab: return put(out, cap, "\x1b[Z", 3);
+    case AER_KS_Tab:
         if (mods & AER_MOD_SHIFT) return put(out, cap, "\x1b[Z", 3);
         return (mods & AER_MOD_ALT) ? put(out, cap, "\x1b\t", 2) : put(out, cap, "\t", 1);
-    case XKB_KEY_Return: case XKB_KEY_KP_Enter: {
+    case AER_KS_Return: case AER_KS_KP_Enter: {
         bool lnm = modes & AER_MODE_LNM;
         return put_alt(out, cap, mods & AER_MOD_ALT, lnm ? "\r\n" : "\r", lnm ? 2 : 1);
     }
-    case XKB_KEY_BackSpace: {
+    case AER_KS_BackSpace: {
         return put_alt(out, cap, mods & AER_MOD_ALT, (mods & AER_MOD_CTRL) ? "\x08" : "\x7f", 1);
     }
-    case XKB_KEY_Escape: return put(out, cap, "\x1b", 1);
+    case AER_KS_Escape: return put(out, cap, "\x1b", 1);
     default: break;
     }
-    if ((mods & AER_MOD_CTRL) && (ks == XKB_KEY_space || ks == XKB_KEY_2 || ks == XKB_KEY_at))
+    if ((mods & AER_MOD_CTRL) && (ks == AER_KS_space || ks == AER_KS_2 || ks == AER_KS_at))
         return put(out, cap, "\0", 1);
     if (!tlen) return 0;
     return put_alt(out, cap, mods & AER_MOD_ALT, text, tlen);
@@ -208,43 +208,43 @@ static kfunc key_func(uint32_t ks)
 #define U(k, n) case k: f.form = KF_U; f.num = n; return f;
 #define M(k, n, b) case k: f.form = KF_U; f.num = n; f.modbit = b; return f;
     switch (ks) {
-    L(XKB_KEY_Up, 'A') L(XKB_KEY_Down, 'B') L(XKB_KEY_Right, 'C') L(XKB_KEY_Left, 'D')
-    L(XKB_KEY_Home, 'H') L(XKB_KEY_End, 'F') L(XKB_KEY_F1, 'P') L(XKB_KEY_F2, 'Q') L(XKB_KEY_F4, 'S')
-    T(XKB_KEY_Insert, 2) T(XKB_KEY_Delete, 3) T(XKB_KEY_Page_Up, 5) T(XKB_KEY_Page_Down, 6)
-    T(XKB_KEY_F3, 13) T(XKB_KEY_F5, 15) T(XKB_KEY_F6, 17) T(XKB_KEY_F7, 18) T(XKB_KEY_F8, 19)
-    T(XKB_KEY_F9, 20) T(XKB_KEY_F10, 21) T(XKB_KEY_F11, 23) T(XKB_KEY_F12, 24)
-    U(XKB_KEY_Escape, 27) U(XKB_KEY_Return, 13) U(XKB_KEY_Tab, 9) U(XKB_KEY_ISO_Left_Tab, 9)
-    U(XKB_KEY_BackSpace, 127)
-    U(XKB_KEY_Caps_Lock, 57358) U(XKB_KEY_Scroll_Lock, 57359) U(XKB_KEY_Num_Lock, 57360)
-    U(XKB_KEY_Print, 57361) U(XKB_KEY_Pause, 57362) U(XKB_KEY_Menu, 57363)
-    U(XKB_KEY_KP_0, 57399) U(XKB_KEY_KP_1, 57400) U(XKB_KEY_KP_2, 57401) U(XKB_KEY_KP_3, 57402)
-    U(XKB_KEY_KP_4, 57403) U(XKB_KEY_KP_5, 57404) U(XKB_KEY_KP_6, 57405) U(XKB_KEY_KP_7, 57406)
-    U(XKB_KEY_KP_8, 57407) U(XKB_KEY_KP_9, 57408) U(XKB_KEY_KP_Decimal, 57409)
-    U(XKB_KEY_KP_Divide, 57410) U(XKB_KEY_KP_Multiply, 57411) U(XKB_KEY_KP_Subtract, 57412)
-    U(XKB_KEY_KP_Add, 57413) U(XKB_KEY_KP_Enter, 57414) U(XKB_KEY_KP_Equal, 57415)
-    U(XKB_KEY_KP_Separator, 57416) U(XKB_KEY_KP_Left, 57417) U(XKB_KEY_KP_Right, 57418)
-    U(XKB_KEY_KP_Up, 57419) U(XKB_KEY_KP_Down, 57420) U(XKB_KEY_KP_Page_Up, 57421)
-    U(XKB_KEY_KP_Page_Down, 57422) U(XKB_KEY_KP_Home, 57423) U(XKB_KEY_KP_End, 57424)
-    U(XKB_KEY_KP_Insert, 57425) U(XKB_KEY_KP_Delete, 57426) U(XKB_KEY_KP_Begin, 57427)
-    U(XKB_KEY_XF86AudioPlay, 57428) U(XKB_KEY_XF86AudioPause, 57429) U(XKB_KEY_XF86AudioStop, 57432)
-    U(XKB_KEY_XF86AudioForward, 57433) U(XKB_KEY_XF86AudioRewind, 57434)
-    U(XKB_KEY_XF86AudioNext, 57435) U(XKB_KEY_XF86AudioPrev, 57436) U(XKB_KEY_XF86AudioRecord, 57437)
-    U(XKB_KEY_XF86AudioLowerVolume, 57438) U(XKB_KEY_XF86AudioRaiseVolume, 57439)
-    U(XKB_KEY_XF86AudioMute, 57440)
-    M(XKB_KEY_Shift_L, 57441, AER_MOD_SHIFT) M(XKB_KEY_Control_L, 57442, AER_MOD_CTRL)
-    M(XKB_KEY_Alt_L, 57443, AER_MOD_ALT) M(XKB_KEY_Super_L, 57444, AER_MOD_SUPER)
-    M(XKB_KEY_Hyper_L, 57445, 0) M(XKB_KEY_Meta_L, 57446, 0)
-    M(XKB_KEY_Shift_R, 57447, AER_MOD_SHIFT) M(XKB_KEY_Control_R, 57448, AER_MOD_CTRL)
-    M(XKB_KEY_Alt_R, 57449, AER_MOD_ALT) M(XKB_KEY_Super_R, 57450, AER_MOD_SUPER)
-    M(XKB_KEY_Hyper_R, 57451, 0) M(XKB_KEY_Meta_R, 57452, 0)
-    M(XKB_KEY_ISO_Level3_Shift, 57453, 0) M(XKB_KEY_ISO_Level5_Shift, 57454, 0)
+    L(AER_KS_Up, 'A') L(AER_KS_Down, 'B') L(AER_KS_Right, 'C') L(AER_KS_Left, 'D')
+    L(AER_KS_Home, 'H') L(AER_KS_End, 'F') L(AER_KS_F1, 'P') L(AER_KS_F2, 'Q') L(AER_KS_F4, 'S')
+    T(AER_KS_Insert, 2) T(AER_KS_Delete, 3) T(AER_KS_Page_Up, 5) T(AER_KS_Page_Down, 6)
+    T(AER_KS_F3, 13) T(AER_KS_F5, 15) T(AER_KS_F6, 17) T(AER_KS_F7, 18) T(AER_KS_F8, 19)
+    T(AER_KS_F9, 20) T(AER_KS_F10, 21) T(AER_KS_F11, 23) T(AER_KS_F12, 24)
+    U(AER_KS_Escape, 27) U(AER_KS_Return, 13) U(AER_KS_Tab, 9) U(AER_KS_ISO_Left_Tab, 9)
+    U(AER_KS_BackSpace, 127)
+    U(AER_KS_Caps_Lock, 57358) U(AER_KS_Scroll_Lock, 57359) U(AER_KS_Num_Lock, 57360)
+    U(AER_KS_Print, 57361) U(AER_KS_Pause, 57362) U(AER_KS_Menu, 57363)
+    U(AER_KS_KP_0, 57399) U(AER_KS_KP_1, 57400) U(AER_KS_KP_2, 57401) U(AER_KS_KP_3, 57402)
+    U(AER_KS_KP_4, 57403) U(AER_KS_KP_5, 57404) U(AER_KS_KP_6, 57405) U(AER_KS_KP_7, 57406)
+    U(AER_KS_KP_8, 57407) U(AER_KS_KP_9, 57408) U(AER_KS_KP_Decimal, 57409)
+    U(AER_KS_KP_Divide, 57410) U(AER_KS_KP_Multiply, 57411) U(AER_KS_KP_Subtract, 57412)
+    U(AER_KS_KP_Add, 57413) U(AER_KS_KP_Enter, 57414) U(AER_KS_KP_Equal, 57415)
+    U(AER_KS_KP_Separator, 57416) U(AER_KS_KP_Left, 57417) U(AER_KS_KP_Right, 57418)
+    U(AER_KS_KP_Up, 57419) U(AER_KS_KP_Down, 57420) U(AER_KS_KP_Page_Up, 57421)
+    U(AER_KS_KP_Page_Down, 57422) U(AER_KS_KP_Home, 57423) U(AER_KS_KP_End, 57424)
+    U(AER_KS_KP_Insert, 57425) U(AER_KS_KP_Delete, 57426) U(AER_KS_KP_Begin, 57427)
+    U(AER_KS_XF86AudioPlay, 57428) U(AER_KS_XF86AudioPause, 57429) U(AER_KS_XF86AudioStop, 57432)
+    U(AER_KS_XF86AudioForward, 57433) U(AER_KS_XF86AudioRewind, 57434)
+    U(AER_KS_XF86AudioNext, 57435) U(AER_KS_XF86AudioPrev, 57436) U(AER_KS_XF86AudioRecord, 57437)
+    U(AER_KS_XF86AudioLowerVolume, 57438) U(AER_KS_XF86AudioRaiseVolume, 57439)
+    U(AER_KS_XF86AudioMute, 57440)
+    M(AER_KS_Shift_L, 57441, AER_MOD_SHIFT) M(AER_KS_Control_L, 57442, AER_MOD_CTRL)
+    M(AER_KS_Alt_L, 57443, AER_MOD_ALT) M(AER_KS_Super_L, 57444, AER_MOD_SUPER)
+    M(AER_KS_Hyper_L, 57445, 0) M(AER_KS_Meta_L, 57446, 0)
+    M(AER_KS_Shift_R, 57447, AER_MOD_SHIFT) M(AER_KS_Control_R, 57448, AER_MOD_CTRL)
+    M(AER_KS_Alt_R, 57449, AER_MOD_ALT) M(AER_KS_Super_R, 57450, AER_MOD_SUPER)
+    M(AER_KS_Hyper_R, 57451, 0) M(AER_KS_Meta_R, 57452, 0)
+    M(AER_KS_ISO_Level3_Shift, 57453, 0) M(AER_KS_ISO_Level5_Shift, 57454, 0)
     default: break;
     }
 #undef L
 #undef T
 #undef U
 #undef M
-    if (ks >= XKB_KEY_F13 && ks <= XKB_KEY_F35) { f.form = KF_U; f.num = 57376 + (ks - XKB_KEY_F13); }
+    if (ks >= AER_KS_F13 && ks <= AER_KS_F35) { f.form = KF_U; f.num = 57376 + (ks - AER_KS_F13); }
     return f;
 }
 

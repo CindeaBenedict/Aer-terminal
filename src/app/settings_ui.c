@@ -7,8 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
 
+#include "keysym.h"
 #include "aer/term.h"
 #include "input.h"
 #include "keymap.h"
@@ -599,42 +599,42 @@ int sui_key(sui *s, const sui_env *e, uint32_t ks, const char *text, size_t len,
     bool ctrl = mods & AER_MOD_CTRL;
     if (s->edit >= 0) { /* text field */
         switch (ks) {
-        case XKB_KEY_Escape: s->edit = -1; return SUI_REDRAW;
-        case XKB_KEY_Return: case XKB_KEY_KP_Enter: return commit_edit(s, e);
-        case XKB_KEY_BackSpace: text_backspace(s->ebuf, &s->elen); return SUI_REDRAW;
-        case XKB_KEY_u: if (ctrl) { s->elen = 0; s->ebuf[0] = 0; return SUI_REDRAW; } break;
+        case AER_KS_Escape: s->edit = -1; return SUI_REDRAW;
+        case AER_KS_Return: case AER_KS_KP_Enter: return commit_edit(s, e);
+        case AER_KS_BackSpace: text_backspace(s->ebuf, &s->elen); return SUI_REDRAW;
+        case AER_KS_u: if (ctrl) { s->elen = 0; s->ebuf[0] = 0; return SUI_REDRAW; } break;
         default: break;
         }
         if (len && !ctrl) { text_insert(s->ebuf, &s->elen, sizeof s->ebuf, text, len); return SUI_REDRAW; }
         return SUI_NONE;
     }
     switch (ks) {
-    case XKB_KEY_Escape:
+    case AER_KS_Escape:
         if (s->qlen || s->search_focus) { s->qlen = 0; s->q[0] = 0; s->search_focus = false; s->scroll = 0; return SUI_REDRAW; }
         if (s->confirm_reset) { s->confirm_reset = false; set_status(s, false, ""); return SUI_REDRAW; }
         return SUI_NONE;
-    case XKB_KEY_Down: case XKB_KEY_Tab: return move_focus(s, 1);
-    case XKB_KEY_Up: case XKB_KEY_ISO_Left_Tab: return move_focus(s, -1);
-    case XKB_KEY_Page_Down: case XKB_KEY_Page_Up:
+    case AER_KS_Down: case AER_KS_Tab: return move_focus(s, 1);
+    case AER_KS_Up: case AER_KS_ISO_Left_Tab: return move_focus(s, -1);
+    case AER_KS_Page_Down: case AER_KS_Page_Up:
         if (s->qlen) return SUI_NONE;
-        s->page = (enum sui_page)((s->page + (ks == XKB_KEY_Page_Down ? 1 : SUI_NPAGES - 1)) % SUI_NPAGES);
+        s->page = (enum sui_page)((s->page + (ks == AER_KS_Page_Down ? 1 : SUI_NPAGES - 1)) % SUI_NPAGES);
         s->focus = -1;
         s->scroll = 0;
         s->confirm_reset = false;
         return SUI_REDRAW;
-    case XKB_KEY_Left: case XKB_KEY_Right:
+    case AER_KS_Left: case AER_KS_Right:
         if (s->focus < 0) return SUI_NONE;
-        return step(s, e, (size_t)s->rows[s->focus].idx, ks == XKB_KEY_Right ? 1 : -1, -1);
-    case XKB_KEY_Return: case XKB_KEY_KP_Enter: case XKB_KEY_space:
-        if (s->focus < 0 || (ks == XKB_KEY_space && s->search_focus)) break;
+        return step(s, e, (size_t)s->rows[s->focus].idx, ks == AER_KS_Right ? 1 : -1, -1);
+    case AER_KS_Return: case AER_KS_KP_Enter: case AER_KS_space:
+        if (s->focus < 0 || (ks == AER_KS_space && s->search_focus)) break;
         return activate(s, e, (target){ T_CTRL, s->focus, 0 });
-    case XKB_KEY_BackSpace:
+    case AER_KS_BackSpace:
         if (!s->qlen) return SUI_NONE;
         text_backspace(s->q, &s->qlen);
         s->focus = -1;
         s->scroll = 0;
         return SUI_REDRAW;
-    case XKB_KEY_Delete:
+    case AER_KS_Delete:
         if (s->focus < 0) return SUI_NONE;
         return write_setting(s, e, (size_t)s->rows[s->focus].idx, NULL);
     default: break;

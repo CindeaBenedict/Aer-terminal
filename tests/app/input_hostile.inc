@@ -111,14 +111,14 @@ static void h_key_bounds(void)
     /* multi-byte text is passed through with Alt prefix, but long text with a small cap is the
      * regression K3 below */
     char o[32];
-    size_t n = aer_key_encode(XKB_KEY_eacute, "\xc3\xa9", 2, AER_MOD_ALT, 0, o, sizeof o);
+    size_t n = aer_key_encode(AER_KS_eacute, "\xc3\xa9", 2, AER_MOD_ALT, 0, o, sizeof o);
     if (n != 3 || memcmp(o, "\x1b\xc3\xa9", 3)) HFAIL("alt+e-acute");
     /* SUPER-only is not a modifier parameter */
-    n = aer_key_encode(XKB_KEY_Up, "", 0, AER_MOD_SUPER, 0, o, sizeof o);
+    n = aer_key_encode(AER_KS_Up, "", 0, AER_MOD_SUPER, 0, o, sizeof o);
     if (n != 3 || memcmp(o, "\x1b[A", 3)) HFAIL("super+up");
     /* cap 0: nothing written, nothing returned */
-    if (aer_key_encode(XKB_KEY_Up, "", 0, 0, 0, o, 0) != 0) HFAIL("cap 0 arrow");
-    if (aer_key_encode(XKB_KEY_a, "a", 1, 0, 0, o, 0) != 0) HFAIL("cap 0 text");
+    if (aer_key_encode(AER_KS_Up, "", 0, 0, 0, o, 0) != 0) HFAIL("cap 0 arrow");
+    if (aer_key_encode(AER_KS_a, "a", 1, 0, 0, o, 0) != 0) HFAIL("cap 0 text");
 }
 
 /* REGRESSION K3 (fixed in M1.4; was low, not reachable with the GUI's 64-byte buffer and xkb's short text): with
@@ -128,9 +128,9 @@ static void h_key_bounds(void)
 static void h_key_alltornothing_k3(void)
 {
     char o[8];
-    size_t n = aer_key_encode(XKB_KEY_a, "abcdefgh", 8, AER_MOD_ALT, 0, o, 4);
+    size_t n = aer_key_encode(AER_KS_a, "abcdefgh", 8, AER_MOD_ALT, 0, o, 4);
     if (n != 0) HFAIL("K3: Alt+overlong text with cap 4 returned %zu bytes (want 0)", n);
-    n = aer_key_encode(XKB_KEY_Return, "\r", 1, AER_MOD_ALT, 0, o, 1);
+    n = aer_key_encode(AER_KS_Return, "\r", 1, AER_MOD_ALT, 0, o, 1);
     if (n != 0) HFAIL("K3: Alt+Return with cap 1 returned %zu bytes (want 0)", n);
 }
 

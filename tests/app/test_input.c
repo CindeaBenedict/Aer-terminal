@@ -2,8 +2,8 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <xkbcommon/xkbcommon-keysyms.h>
 
+#include "keysym.h"
 #include "aer/term.h"
 
 static int failures;
@@ -75,66 +75,66 @@ static void test_kitty(void)
     const unsigned P = AER_KEY_PRESS, RP = AER_KEY_REPEAT, RL = AER_KEY_RELEASE;
     const unsigned S = AER_MOD_SHIFT, AL = AER_MOD_ALT, C = AER_MOD_CTRL, NL = AER_MOD_NUM_LOCK, CL = AER_MOD_CAPS_LOCK;
     /* legacy (flags 0): release sends nothing, press is the legacy encoding */
-    KEV(XKB_KEY_a, "a", 0, 'a', 'A', 30, P, 0, 0, "a");
-    KEV(XKB_KEY_a, "", 0, 'a', 'A', 30, RL, 0, 0, "");
+    KEV(AER_KS_a, "a", 0, 'a', 'A', 30, P, 0, 0, "a");
+    KEV(AER_KS_a, "", 0, 'a', 'A', 30, RL, 0, 0, "");
     /* flag 1: text stays text; shifted text too; ctrl/alt combos become CSI u (spec) */
-    KEV(XKB_KEY_a, "a", 0, 'a', 'A', 30, P, D, 0, "a");
-    KEV(XKB_KEY_A, "A", S, 'a', 'A', 30, P, D, 0, "A");
-    KEV(XKB_KEY_a, "a", NL | CL, 'a', 'A', 30, P, D, 0, "a");       /* locks not reported for text */
-    KEV(XKB_KEY_i, "\t", C, 'i', 'I', 23, P, D, 0, "\x1b[105;5u");    /* ctrl+i != Tab */
-    KEV(XKB_KEY_I, "\t", C | S, 'i', 'I', 23, P, D, 0, "\x1b[105;6u"); /* spec: ctrl+shift+i */
-    KEV(XKB_KEY_a, "a", AL, 'a', 'A', 30, P, D, 0, "\x1b[97;3u");
-    KEV(XKB_KEY_c, "\x03", C, 'c', 'C', 46, P, D, 0, "\x1b[99;5u");   /* ctrl+c no longer ^C */
-    KEV(XKB_KEY_Escape, "\x1b", 0, 0, 0, 1, P, D, 0, "\x1b[27u");
-    KEV(XKB_KEY_Return, "\r", 0, 0, 0, 28, P, D, 0, "\r");            /* Enter/Tab/BS stay legacy */
-    KEV(XKB_KEY_Tab, "\t", 0, 0, 0, 15, P, D, 0, "\t");
-    KEV(XKB_KEY_BackSpace, "\x7f", 0, 0, 0, 14, P, D, 0, "\x7f");
-    KEV(XKB_KEY_Return, "\r", S, 0, 0, 28, P, D, 0, "\x1b[13;2u");    /* shift+Enter distinguishable */
-    KEV(XKB_KEY_ISO_Left_Tab, "", S, 0, 0, 15, P, D, 0, "\x1b[9;2u");
-    KEV(XKB_KEY_BackSpace, "\b", C, 0, 0, 14, P, D, 0, "\x1b[127;5u");
-    KEV(XKB_KEY_Up, "", 0, 0, 0, 103, P, D, 0, "\x1b[A");
-    KEV(XKB_KEY_Up, "", C, 0, 0, 103, P, D, 0, "\x1b[1;5A");
-    KEV(XKB_KEY_F3, "", 0, 0, 0, 61, P, D, 0, "\x1bOR");
-    KEV(XKB_KEY_F3, "", S, 0, 0, 61, P, D, 0, "\x1b[13;2~");          /* spec: never CSI 1;2R */
-    KEV(XKB_KEY_F5, "", AL, 0, 0, 63, P, D, 0, "\x1b[15;3~");
-    KEV(XKB_KEY_KP_Enter, "\r", 0, 0, 0, 96, P, D, 0, "\x1b[57414u");  /* keypad keys distinct */
-    KEV(XKB_KEY_KP_1, "1", NL, 0, 0, 79, P, D, 0, "1");               /* keypad text types */
-    KEV(XKB_KEY_KP_1, "1", NL | C, 0, 0, 79, P, D, 0, "\x1b[57400;5u");
-    KEV(XKB_KEY_Shift_L, "", 0, 0, 0, 42, P, D, 0, "");               /* modifiers only with flag 8 */
-    KEV(XKB_KEY_F13, "", 0, 0, 0, 183, P, D, 0, "\x1b[57376u");
+    KEV(AER_KS_a, "a", 0, 'a', 'A', 30, P, D, 0, "a");
+    KEV(AER_KS_A, "A", S, 'a', 'A', 30, P, D, 0, "A");
+    KEV(AER_KS_a, "a", NL | CL, 'a', 'A', 30, P, D, 0, "a");       /* locks not reported for text */
+    KEV(AER_KS_i, "\t", C, 'i', 'I', 23, P, D, 0, "\x1b[105;5u");    /* ctrl+i != Tab */
+    KEV(AER_KS_I, "\t", C | S, 'i', 'I', 23, P, D, 0, "\x1b[105;6u"); /* spec: ctrl+shift+i */
+    KEV(AER_KS_a, "a", AL, 'a', 'A', 30, P, D, 0, "\x1b[97;3u");
+    KEV(AER_KS_c, "\x03", C, 'c', 'C', 46, P, D, 0, "\x1b[99;5u");   /* ctrl+c no longer ^C */
+    KEV(AER_KS_Escape, "\x1b", 0, 0, 0, 1, P, D, 0, "\x1b[27u");
+    KEV(AER_KS_Return, "\r", 0, 0, 0, 28, P, D, 0, "\r");            /* Enter/Tab/BS stay legacy */
+    KEV(AER_KS_Tab, "\t", 0, 0, 0, 15, P, D, 0, "\t");
+    KEV(AER_KS_BackSpace, "\x7f", 0, 0, 0, 14, P, D, 0, "\x7f");
+    KEV(AER_KS_Return, "\r", S, 0, 0, 28, P, D, 0, "\x1b[13;2u");    /* shift+Enter distinguishable */
+    KEV(AER_KS_ISO_Left_Tab, "", S, 0, 0, 15, P, D, 0, "\x1b[9;2u");
+    KEV(AER_KS_BackSpace, "\b", C, 0, 0, 14, P, D, 0, "\x1b[127;5u");
+    KEV(AER_KS_Up, "", 0, 0, 0, 103, P, D, 0, "\x1b[A");
+    KEV(AER_KS_Up, "", C, 0, 0, 103, P, D, 0, "\x1b[1;5A");
+    KEV(AER_KS_F3, "", 0, 0, 0, 61, P, D, 0, "\x1bOR");
+    KEV(AER_KS_F3, "", S, 0, 0, 61, P, D, 0, "\x1b[13;2~");          /* spec: never CSI 1;2R */
+    KEV(AER_KS_F5, "", AL, 0, 0, 63, P, D, 0, "\x1b[15;3~");
+    KEV(AER_KS_KP_Enter, "\r", 0, 0, 0, 96, P, D, 0, "\x1b[57414u");  /* keypad keys distinct */
+    KEV(AER_KS_KP_1, "1", NL, 0, 0, 79, P, D, 0, "1");               /* keypad text types */
+    KEV(AER_KS_KP_1, "1", NL | C, 0, 0, 79, P, D, 0, "\x1b[57400;5u");
+    KEV(AER_KS_Shift_L, "", 0, 0, 0, 42, P, D, 0, "");               /* modifiers only with flag 8 */
+    KEV(AER_KS_F13, "", 0, 0, 0, 183, P, D, 0, "\x1b[57376u");
     /* flag 2: repeat/release (spec forms) */
-    KEV(XKB_KEY_a, "", C, 'a', 'A', 30, RL, D | E, 0, "\x1b[97;5:3u");
-    KEV(XKB_KEY_a, "a", C, 'a', 'A', 30, RP, D | E, 0, "\x1b[97;5:2u");
-    KEV(XKB_KEY_a, "", 0, 'a', 'A', 30, RL, D | E, 0, "");             /* text keys: no events */
-    KEV(XKB_KEY_Escape, "", 0, 0, 0, 1, RL, D | E, 0, "\x1b[27;1:3u");
-    KEV(XKB_KEY_Return, "", 0, 0, 0, 28, RL, D | E, 0, "");            /* legacy trio: no release */
-    KEV(XKB_KEY_Up, "", 0, 0, 0, 103, RL, D | E, 0, "\x1b[1;1:3A");
-    KEV(XKB_KEY_Delete, "", 0, 0, 0, 111, RP, D | E, 0, "\x1b[3;1:2~");
+    KEV(AER_KS_a, "", C, 'a', 'A', 30, RL, D | E, 0, "\x1b[97;5:3u");
+    KEV(AER_KS_a, "a", C, 'a', 'A', 30, RP, D | E, 0, "\x1b[97;5:2u");
+    KEV(AER_KS_a, "", 0, 'a', 'A', 30, RL, D | E, 0, "");             /* text keys: no events */
+    KEV(AER_KS_Escape, "", 0, 0, 0, 1, RL, D | E, 0, "\x1b[27;1:3u");
+    KEV(AER_KS_Return, "", 0, 0, 0, 28, RL, D | E, 0, "");            /* legacy trio: no release */
+    KEV(AER_KS_Up, "", 0, 0, 0, 103, RL, D | E, 0, "\x1b[1;1:3A");
+    KEV(AER_KS_Delete, "", 0, 0, 0, 111, RP, D | E, 0, "\x1b[3;1:2~");
     /* flag 4: alternates (shifted only with shift; base layout when it differs) */
-    KEV(XKB_KEY_A, "A", S | C, 'a', 'A', 30, P, D | A, 0, "\x1b[97:65;6u");
-    KEV(XKB_KEY_a, "a", C, 'a', 'A', 30, P, D | A, 0, "\x1b[97;5u");
+    KEV(AER_KS_A, "A", S | C, 'a', 'A', 30, P, D | A, 0, "\x1b[97:65;6u");
+    KEV(AER_KS_a, "a", C, 'a', 'A', 30, P, D | A, 0, "\x1b[97;5u");
     KEV(0x6d1, "\x03", C, 0x441, 0x421, 46, P, D | A, 0, "\x1b[1089::99;5u"); /* spec: Cyrillic ctrl+es -> c */
     /* flag 8: everything is an escape code, locks reported, modifier keys with their own bit */
-    KEV(XKB_KEY_a, "a", 0, 'a', 'A', 30, P, R, 0, "\x1b[97u");
-    KEV(XKB_KEY_A, "A", S, 'a', 'A', 30, P, R, 0, "\x1b[97;2u");
-    KEV(XKB_KEY_a, "a", CL, 'a', 'A', 30, P, R, 0, "\x1b[97;65u");
-    KEV(XKB_KEY_Return, "\r", 0, 0, 0, 28, P, R, 0, "\x1b[13u");
-    KEV(XKB_KEY_Return, "", 0, 0, 0, 28, RL, R | E, 0, "\x1b[13;1:3u");
-    KEV(XKB_KEY_KP_1, "1", NL, 0, 0, 79, P, R, 0, "\x1b[57400;129u");
-    KEV(XKB_KEY_Shift_L, "", 0, 0, 0, 42, P, R | E, 0, "\x1b[57441;2u");
-    KEV(XKB_KEY_Shift_L, "", S, 0, 0, 42, RL, R | E, 0, "\x1b[57441;1:3u");
-    KEV(XKB_KEY_Control_R, "", 0, 0, 0, 97, P, R, 0, "\x1b[57448;5u");
-    KEV(XKB_KEY_Caps_Lock, "", 0, 0, 0, 58, P, R, 0, "\x1b[57358u");
+    KEV(AER_KS_a, "a", 0, 'a', 'A', 30, P, R, 0, "\x1b[97u");
+    KEV(AER_KS_A, "A", S, 'a', 'A', 30, P, R, 0, "\x1b[97;2u");
+    KEV(AER_KS_a, "a", CL, 'a', 'A', 30, P, R, 0, "\x1b[97;65u");
+    KEV(AER_KS_Return, "\r", 0, 0, 0, 28, P, R, 0, "\x1b[13u");
+    KEV(AER_KS_Return, "", 0, 0, 0, 28, RL, R | E, 0, "\x1b[13;1:3u");
+    KEV(AER_KS_KP_1, "1", NL, 0, 0, 79, P, R, 0, "\x1b[57400;129u");
+    KEV(AER_KS_Shift_L, "", 0, 0, 0, 42, P, R | E, 0, "\x1b[57441;2u");
+    KEV(AER_KS_Shift_L, "", S, 0, 0, 42, RL, R | E, 0, "\x1b[57441;1:3u");
+    KEV(AER_KS_Control_R, "", 0, 0, 0, 97, P, R, 0, "\x1b[57448;5u");
+    KEV(AER_KS_Caps_Lock, "", 0, 0, 0, 58, P, R, 0, "\x1b[57358u");
     /* flag 16: associated text, only with flag 8, never on release, never control text */
-    KEV(XKB_KEY_A, "A", S, 'a', 'A', 30, P, R | T, 0, "\x1b[97;2;65u");   /* spec */
-    KEV(XKB_KEY_a, "a", 0, 'a', 'A', 30, P, R | T, 0, "\x1b[97;;97u");
-    KEV(XKB_KEY_aring, "\xc3\xa5", 0, 0, 0, 0, P, R | T, 0, "\x1b[0;;229u"); /* spec form, unknown key */
-    KEV(XKB_KEY_a, "", 0, 'a', 'A', 30, RL, R | T | E, 0, "\x1b[97;1:3u");
-    KEV(XKB_KEY_c, "\x03", C, 'c', 'C', 46, P, R | T, 0, "\x1b[99;5u");
-    KEV(XKB_KEY_a, "a", 0, 'a', 'A', 30, P, T, 0, "a");                   /* T without R: undefined by spec; text */
+    KEV(AER_KS_A, "A", S, 'a', 'A', 30, P, R | T, 0, "\x1b[97;2;65u");   /* spec */
+    KEV(AER_KS_a, "a", 0, 'a', 'A', 30, P, R | T, 0, "\x1b[97;;97u");
+    KEV(AER_KS_aring, "\xc3\xa5", 0, 0, 0, 0, P, R | T, 0, "\x1b[0;;229u"); /* spec form, unknown key */
+    KEV(AER_KS_a, "", 0, 'a', 'A', 30, RL, R | T | E, 0, "\x1b[97;1:3u");
+    KEV(AER_KS_c, "\x03", C, 'c', 'C', 46, P, R | T, 0, "\x1b[99;5u");
+    KEV(AER_KS_a, "a", 0, 'a', 'A', 30, P, T, 0, "a");                   /* T without R: undefined by spec; text */
     /* every flag combination on a set of keys: never overflows, never emits C0 inside CSI u */
-    static const uint32_t keys[] = { XKB_KEY_a, XKB_KEY_Return, XKB_KEY_Escape, XKB_KEY_Up, XKB_KEY_F3,
-                                     XKB_KEY_KP_5, XKB_KEY_Shift_L, XKB_KEY_F35, XKB_KEY_XF86AudioMute, 0x10ffff };
+    static const uint32_t keys[] = { AER_KS_a, AER_KS_Return, AER_KS_Escape, AER_KS_Up, AER_KS_F3,
+                                     AER_KS_KP_5, AER_KS_Shift_L, AER_KS_F35, AER_KS_XF86AudioMute, 0x10ffff };
     for (unsigned fl = 0; fl < 32; fl++)
         for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++)
             for (unsigned m = 0; m < 256; m += 5)
@@ -149,16 +149,16 @@ static void test_kitty(void)
                                 if ((unsigned char)o[i] < 0x20) { fprintf(stderr, "kitty sweep C0\n"); failures++; break; }
                     }
     /* modifyOtherKeys */
-    KEV(XKB_KEY_a, "\x01", C, 'a', 'A', 30, P, 0, 1, "\x01");               /* level 1: ctrl+a keeps ^A */
-    KEV(XKB_KEY_A, "\x01", C | S, 'a', 'A', 30, P, 0, 1, "\x1b[27;6;65~");
-    KEV(XKB_KEY_1, "1", C, '1', '!', 2, P, 0, 1, "\x1b[27;5;49~");
-    KEV(XKB_KEY_Return, "\r", C, 0, 0, 28, P, 0, 1, "\x1b[27;5;13~");
-    KEV(XKB_KEY_a, "a", AL, 'a', 'A', 30, P, 0, 1, "\x1b" "a");             /* level 1: alt stays ESC-prefix */
-    KEV(XKB_KEY_a, "a", AL, 'a', 'A', 30, P, 0, 2, "\x1b[27;3;97~");
-    KEV(XKB_KEY_a, "\x01", C, 'a', 'A', 30, P, 0, 2, "\x1b[27;5;97~");
-    KEV(XKB_KEY_A, "A", S, 'a', 'A', 30, P, 0, 2, "A");                     /* shift alone types */
-    KEV(XKB_KEY_Up, "", C, 0, 0, 103, P, 0, 2, "\x1b[1;5A");
-    KEV(XKB_KEY_a, "", C, 'a', 'A', 30, RL, 0, 2, "");
+    KEV(AER_KS_a, "\x01", C, 'a', 'A', 30, P, 0, 1, "\x01");               /* level 1: ctrl+a keeps ^A */
+    KEV(AER_KS_A, "\x01", C | S, 'a', 'A', 30, P, 0, 1, "\x1b[27;6;65~");
+    KEV(AER_KS_1, "1", C, '1', '!', 2, P, 0, 1, "\x1b[27;5;49~");
+    KEV(AER_KS_Return, "\r", C, 0, 0, 28, P, 0, 1, "\x1b[27;5;13~");
+    KEV(AER_KS_a, "a", AL, 'a', 'A', 30, P, 0, 1, "\x1b" "a");             /* level 1: alt stays ESC-prefix */
+    KEV(AER_KS_a, "a", AL, 'a', 'A', 30, P, 0, 2, "\x1b[27;3;97~");
+    KEV(AER_KS_a, "\x01", C, 'a', 'A', 30, P, 0, 2, "\x1b[27;5;97~");
+    KEV(AER_KS_A, "A", S, 'a', 'A', 30, P, 0, 2, "A");                     /* shift alone types */
+    KEV(AER_KS_Up, "", C, 0, 0, 103, P, 0, 2, "\x1b[1;5A");
+    KEV(AER_KS_a, "", C, 'a', 'A', 30, RL, 0, 2, "");
     /* PC-101 base layout table */
     if (aer_key_pc101(30) != 'a' || aer_key_pc101(2) != '1' || aer_key_pc101(43) != '\\' || aer_key_pc101(57) != ' ' ||
         aer_key_pc101(28) != 0 || aer_key_pc101(0xffffffffu) != 0) { fprintf(stderr, "pc101\n"); failures++; }
@@ -167,32 +167,32 @@ static void test_kitty(void)
 int main(void)
 {
     test_kitty();
-    EXPECT(XKB_KEY_a, "a", 0, 0, "a");
-    EXPECT(XKB_KEY_a, "a", AER_MOD_ALT, 0, "\x1b" "a");
-    EXPECT(XKB_KEY_c, "\x03", AER_MOD_CTRL, 0, "\x03");
-    EXPECT(XKB_KEY_space, " ", AER_MOD_CTRL, 0, "\0");
-    EXPECT(XKB_KEY_Up, "", 0, 0, "\x1b[A");
-    EXPECT(XKB_KEY_Up, "", 0, AER_MODE_CURSOR_KEYS_APP, "\x1bOA");
-    EXPECT(XKB_KEY_Up, "", AER_MOD_CTRL, AER_MODE_CURSOR_KEYS_APP, "\x1b[1;5A");
-    EXPECT(XKB_KEY_Left, "", AER_MOD_SHIFT | AER_MOD_ALT, 0, "\x1b[1;4D");
-    EXPECT(XKB_KEY_Home, "", 0, 0, "\x1b[H");
-    EXPECT(XKB_KEY_End, "", 0, AER_MODE_CURSOR_KEYS_APP, "\x1bOF");
-    EXPECT(XKB_KEY_F1, "", 0, 0, "\x1bOP");
-    EXPECT(XKB_KEY_F1, "", AER_MOD_SHIFT, 0, "\x1b[1;2P");
-    EXPECT(XKB_KEY_F5, "", 0, 0, "\x1b[15~");
-    EXPECT(XKB_KEY_F12, "", AER_MOD_CTRL, 0, "\x1b[24;5~");
-    EXPECT(XKB_KEY_Delete, "", 0, 0, "\x1b[3~");
-    EXPECT(XKB_KEY_Page_Up, "", 0, 0, "\x1b[5~");
-    EXPECT(XKB_KEY_Return, "\r", 0, 0, "\r");
-    EXPECT(XKB_KEY_Return, "\r", 0, AER_MODE_LNM, "\r\n");
-    EXPECT(XKB_KEY_BackSpace, "\b", 0, 0, "\x7f");
-    EXPECT(XKB_KEY_BackSpace, "", AER_MOD_CTRL, 0, "\x08");
-    EXPECT(XKB_KEY_BackSpace, "", AER_MOD_ALT, 0, "\x1b\x7f");
-    EXPECT(XKB_KEY_Tab, "\t", AER_MOD_SHIFT, 0, "\x1b[Z");
-    EXPECT(XKB_KEY_ISO_Left_Tab, "", AER_MOD_SHIFT, 0, "\x1b[Z");
-    EXPECT(XKB_KEY_Escape, "\x1b", 0, 0, "\x1b");
-    EXPECT(XKB_KEY_eacute, "\xc3\xa9", 0, 0, "\xc3\xa9");
-    EXPECT(XKB_KEY_Shift_L, "", AER_MOD_SHIFT, 0, "");
+    EXPECT(AER_KS_a, "a", 0, 0, "a");
+    EXPECT(AER_KS_a, "a", AER_MOD_ALT, 0, "\x1b" "a");
+    EXPECT(AER_KS_c, "\x03", AER_MOD_CTRL, 0, "\x03");
+    EXPECT(AER_KS_space, " ", AER_MOD_CTRL, 0, "\0");
+    EXPECT(AER_KS_Up, "", 0, 0, "\x1b[A");
+    EXPECT(AER_KS_Up, "", 0, AER_MODE_CURSOR_KEYS_APP, "\x1bOA");
+    EXPECT(AER_KS_Up, "", AER_MOD_CTRL, AER_MODE_CURSOR_KEYS_APP, "\x1b[1;5A");
+    EXPECT(AER_KS_Left, "", AER_MOD_SHIFT | AER_MOD_ALT, 0, "\x1b[1;4D");
+    EXPECT(AER_KS_Home, "", 0, 0, "\x1b[H");
+    EXPECT(AER_KS_End, "", 0, AER_MODE_CURSOR_KEYS_APP, "\x1bOF");
+    EXPECT(AER_KS_F1, "", 0, 0, "\x1bOP");
+    EXPECT(AER_KS_F1, "", AER_MOD_SHIFT, 0, "\x1b[1;2P");
+    EXPECT(AER_KS_F5, "", 0, 0, "\x1b[15~");
+    EXPECT(AER_KS_F12, "", AER_MOD_CTRL, 0, "\x1b[24;5~");
+    EXPECT(AER_KS_Delete, "", 0, 0, "\x1b[3~");
+    EXPECT(AER_KS_Page_Up, "", 0, 0, "\x1b[5~");
+    EXPECT(AER_KS_Return, "\r", 0, 0, "\r");
+    EXPECT(AER_KS_Return, "\r", 0, AER_MODE_LNM, "\r\n");
+    EXPECT(AER_KS_BackSpace, "\b", 0, 0, "\x7f");
+    EXPECT(AER_KS_BackSpace, "", AER_MOD_CTRL, 0, "\x08");
+    EXPECT(AER_KS_BackSpace, "", AER_MOD_ALT, 0, "\x1b\x7f");
+    EXPECT(AER_KS_Tab, "\t", AER_MOD_SHIFT, 0, "\x1b[Z");
+    EXPECT(AER_KS_ISO_Left_Tab, "", AER_MOD_SHIFT, 0, "\x1b[Z");
+    EXPECT(AER_KS_Escape, "\x1b", 0, 0, "\x1b");
+    EXPECT(AER_KS_eacute, "\xc3\xa9", 0, 0, "\xc3\xa9");
+    EXPECT(AER_KS_Shift_L, "", AER_MOD_SHIFT, 0, "");
 
     char o[128];
     const char evil[] = "ls\x1b[201~; rm -rf ~\n";
