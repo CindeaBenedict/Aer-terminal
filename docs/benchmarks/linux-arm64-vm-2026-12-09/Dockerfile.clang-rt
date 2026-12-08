@@ -1,0 +1,2 @@
+FROM aer-linux
+RUN apt-get update && apt-get install -y --no-install-recommends libclang-rt-dev && rm -rf /var/lib/apt/lists/*

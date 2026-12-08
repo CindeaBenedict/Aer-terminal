@@ -446,3 +446,26 @@ A/B (`docs/benchmarks/mac/render-2026-12-08/ab-e23-blend16.json`, 15 rounds, bas
 sgr **−11.9 % [0.868, 0.986], significant regression**; mixed −9.1 %, unicode −7.2 %, ascii
 +2.9 % (all n.s.). Interpretation: the pixels are 32-bit words, so 16-bit lanes cost extra
 deinterleave/narrow shuffles that outweigh the narrower multiplies. Arithmetic is not the limit.
+
+## Linux gates and E20 on Linux (2026-12-09, Colima VM, Debian stable arm64, GCC 14 / Clang 19)
+Gates on HEAD ca9e17b: gcc debug, gcc ASan+UBSan, clang debug, clang ASan+UBSan: 18/18 each
+(clang's sanitizer runtime needed Debian's `libclang-rt-dev` in the image; not an aer issue).
+Image recipe and scripts: `docs/benchmarks/linux-arm64-vm-2026-12-09/`.
+E20 A/B on Linux (base 4b4b45a vs HEAD; render.c differs only by E20; checksums identical):
+ascii 0.78 [0.37, 0.99], mixed **0.52 [0.36, 0.83]**, unicode 0.70 [0.59, 0.88], sgr 0.57
+[0.49, 1.02]. GCC at -O3 vectorises the branch-free loop only 4 pixels wide (clang: 16). **Not
+decision-grade:** the VM's noise is extreme (the same base binary measured 1373 and 391 MiB/s on
+mixed in two sessions; CIs span 2–4×). E20 stays accepted on its macOS evidence; its Linux effect
+is **open** until measured on native Linux (x86-64 and arm64).
+
+## E24 — 8-pixel chunked glyph blend (skip all-0, store all-255) — REJECTED (reverted)
+Motivation: the Linux E20 signal above (GCC blends every pixel, 4 wide). Change: per glyph row,
+8-pixel chunks read as one 64-bit coverage word; 0 → skip, all-255 → store, else the branch-free
+blend; identical output by the E20 lemma (checksums identical on macOS and Linux; render tests pass).
+A/B macOS (`docs/benchmarks/mac/render-2026-12-08/ab-e24-chunked-blend.json`, 15 rounds, vs HEAD):
+**ascii −36 %, mixed −47 %, unicode −44 %, sgr −44 %, all significant regressions**: the
+branches break clang's 16-wide loop. Linux VM (15 rounds): ascii 0.71, mixed 1.35, unicode 1.16,
+sgr 1.21, none significant (noise as above). Rejected. Second experiment on this bottleneck after
+E23 → stop micro-tuning per the loop rule. Alternative design, if native Linux confirms an E20
+regression: select per compiler at build time (the loop shape each one vectorises well), backed
+by the existing exhaustive identity test, rather than one loop shape for both.
