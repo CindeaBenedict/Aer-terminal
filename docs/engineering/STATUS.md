@@ -30,7 +30,9 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
   so flood throughput is bounded by the kernel round trip; the single-thread loop stays.
 - **Next:**
   1. Remaining hardware checklist above.
-  2. Linux gates and Linux A/B for E20.
+  2. Linux gates and Linux A/B for E20: Colima installed (owner-approved), VM starts; next: a Debian
+     container with gcc, clang, cmake, ninja, freetype/fontconfig/wayland dev packages. Note: arm64
+     Linux on this Mac, not x86-64; x86 perf still needs native hardware.
 - **Environment notes:** miniforge's `tic` segfaults (CMake now prefers /usr/bin/tic); a hook
   requires `uv run python` instead of `python3`; xctrace leaves launched targets stopped (kill them).
 
