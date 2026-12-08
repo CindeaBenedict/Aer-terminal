@@ -24,10 +24,18 @@ if "--terms" in args:
     i = args.index("--terms"); terms = args[i + 1].split(","); del args[i:i + 2]
 out, aer, workloads = args[0], args[1], args[2:]
 rng = random.Random(11)
+# The child times cat. BSD date (macOS) has no %N: zsh's EPOCHREALTIME is a builtin, no fork.
+if sys.platform == "darwin":
+    SHELL = "zsh"
+    TIMED = ('zmodload zsh/datetime; t0=$EPOCHREALTIME; cat "{w}"; t1=$EPOCHREALTIME; '
+             'printf "%d\\n" $(( (t1 - t0) * 1e9 )) > "{res}"')
+else:
+    SHELL = "sh"
+    TIMED = 't0=$(date +%s%N); cat "{w}"; t1=$(date +%s%N); echo $((t1-t0)) > "{res}"'
 
 
 def argv(term, script):
-    cmd = ["sh", "-c", script]
+    cmd = [SHELL, "-c", script]
     if term == "aer":
         return [aer, "-e", *cmd]
     if term == "kitty":
@@ -60,7 +68,7 @@ def argv(term, script):
 def once(term, w):
     with tempfile.NamedTemporaryFile(delete=False) as tf:
         res = tf.name
-    script = f't0=$(date +%s%N); cat "{w}"; t1=$(date +%s%N); echo $((t1-t0)) > "{res}"'
+    script = TIMED.format(w=w, res=res)
     p = subprocess.Popen(argv(term, script), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     p.wait(timeout=300)
     try:

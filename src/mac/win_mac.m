@@ -50,6 +50,7 @@ struct aer_win {
     CFFileDescriptorRef kq;
     CFRunLoopSourceRef kq_src;
     bool kq_fired, in_wait;
+    bool events_dirty;          /* NSApp's event queue may hold events (see mac_wait) */
     int nested;                 /* depth of AppKit-driven callbacks outside our wait */
     unsigned mods;
     enum aer_ptr_shape shape;
@@ -466,6 +467,7 @@ void aer_win_commit(aer_win *w, uint64_t frame_id)
         w->shown = w->cur;
         w->cur = -1;
         w->frame_pending = true;
+        w->events_dirty = true; /* AppKit ran; also bounds a flood's input delay to one frame */
         uint32_t ms = (uint32_t)ceil(w->frame_ms);
         if (w->loop && w->pace_t >= 0) aer_loop_timer_set(w->loop, w->pace_t, ms ? ms : 1, false);
         else w->frame_pending = false;
@@ -529,11 +531,15 @@ static int mac_wait(void *ctx, int fd, int timeout_ms)
             w->kq_src = CFFileDescriptorCreateRunLoopSource(kCFAllocatorDefault, w->kq, 0);
             CFRunLoopAddSource(CFRunLoopGetMain(), w->kq_src, kCFRunLoopCommonModes);
         }
-        if (!(w->need_configure || w->paste_ready || event_queued())) {
+        if (!(w->need_configure || w->paste_ready || (w->events_dirty && event_queued()))) {
             w->kq_fired = false;
             CFFileDescriptorEnableCallBacks(w->kq, kCFFileDescriptorReadCallBack);
             CFTimeInterval secs = timeout_ms < 0 ? 1.0e10 : timeout_ms / 1000.0;
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, secs, true);
+            /* One source is handled per return. If it was the kqueue, no window-server message was
+             * received, so NSApp's queue is as empty as dispatch left it: skip the event probes
+             * (two run-loop passes, about half of a PTY wake; MACOS-PORT §3, Prop. 11). */
+            if (!(CFRunLoopRunInMode(kCFRunLoopDefaultMode, secs, true) == kCFRunLoopRunHandledSource && w->kq_fired))
+                w->events_dirty = true;
         }
     }
     w->in_wait = false;
@@ -560,11 +566,14 @@ int aer_win_dispatch(aer_win *w, bool readable)
     @autoreleasepool {
         if (w->need_configure) emit_configure(w);
         report_focus(w);
-        NSEvent *e;
-        while ((e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
-                                           inMode:NSDefaultRunLoopMode dequeue:YES]))
-            [NSApp sendEvent:e];
-        [NSApp updateWindows];
+        if (w->events_dirty) {
+            w->events_dirty = false;
+            NSEvent *e;
+            while ((e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
+                                               inMode:NSDefaultRunLoopMode dequeue:YES]))
+                [NSApp sendEvent:e];
+            [NSApp updateWindows];
+        }
         if (w->paste_ready) {
             w->paste_ready = false;
             if (w->h.paste) w->h.paste(w->h.ud, w->paste ? w->paste : "", w->paste_len);
@@ -608,6 +617,7 @@ aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char 
     w->pace_t = w->trim_t = -1;
     w->translucent = translucent;
     w->frame_ms = 1000.0 / 60.0;
+    w->events_dirty = true;
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];

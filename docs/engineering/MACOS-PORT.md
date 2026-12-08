@@ -230,3 +230,72 @@ signed release builds.
    - the same workloads in Terminal.app, iTerm2, kitty, Alacritty, Ghostty and WezTerm.
 4. Optimise each macOS part against its proposition. Record every change in
    `docs/benchmarks/mac/` with raw data, and accept a change only with evidence.
+
+## 10. Measured on hardware (2026-12-08: Apple M2 Pro, macOS 26.6.2, AppleClang 21, Release)
+
+Raw data and reproduction sources: `docs/benchmarks/mac/startup-2026-12-08/`,
+`docs/benchmarks/mac/throughput-2026-12-08/`. The machine was in normal use (browser and other
+apps running), so every comparison is interleaved and reported as a median.
+
+**Build.** clang debug, ASan+UBSan and release: 15/15 tests, 0 compiler warnings. Port defects
+found and fixed: TIOCSWINSZ on a never-opened slave (macOS refuses it and resets the size when
+the last slave closes, so the parent now holds the slave across fork); a malformed `Setulc` in
+macOS's ncurses 6.0 xterm-256color (cancelled in aer's entry); test assumptions about `/dev/fd`,
+`ls` and canonical-mode backpressure (macOS discards a full canonical line instead of blocking).
+
+**Startup (§7).** First frame, n = 15, interleaved with a minimal AppKit app that only opens a
+window and commits one frame (`minimal_appkit.m`): aer median **125.1 ms** (p10 121.6, p90
+132.7); minimal app median 139.1 ms. Of a bare app's time, `[NSApplication sharedApplication]`
+(WindowServer connection, screen setup) is 58–63 ms and `NSWindow` creation ~40 ms. These are
+fixed costs of any AppKit process. aer's own work before the window (config, shell spawn) is
+~1 ms and the font ~4 ms, so overlapping more of it could save at most ~5 ms. Conclusion: startup
+is at the platform floor.
+
+**Idle memory (§1, Prop. 4).** Physical footprint (`footprint`) 21.7 MB = bare AppKit app 14.0 MB
++ one IOSurface frame 5.2 MB (window 100×30 cells at 2×) + ~2.5 MB for Core Text, the other
+frameworks and aer's own heap (≈ 0.5 MB: glyph cache 349 KB, grid 99 KB, font 79 KB; the
+256 KiB PTY write queue stays untouched and is not resident). The idle trim leaves exactly one
+surface, as Prop. 4 predicts. `malloc_zone_pressure_relief` after the idle trim was tried and
+returned nothing (live heap = dirty heap), so it was not kept.
+
+**Idle wakeups (Prop. 7).** System Trace over 10 s of idle: 2 system calls in total, 0 wakeups
+of the main thread after the trim timer; the residue (~1 context switch per second) is a
+libdispatch worker thread inside the frameworks. Bare AppKit app: ~0.15/s. Prop. 7 holds for
+aer's own code.
+
+**Throughput.** `bench_core` (in-process parse): ascii 270–320, sgr 250–305, unicode 140–167,
+scroll 173–307, holdout 326–339 MiB/s. Kernel PTY relay (`script -q /dev/null cat`):
+≈ 123 MiB/s. A PTY read on macOS returns at most ~1 KiB (1015 B mean measured under `cat`).
+
+**Proposition 11 (event probes are needed only after a non-kqueue wake).** `CFRunLoopRunInMode`
+with `returnAfterSourceHandled` services exactly one source and returns. If that source was the
+kqueue's `CFFileDescriptor`, no WindowServer message was received in that pass, so NSApp's event
+queue holds exactly what it held before the wait. `aer_win_dispatch` drained it to empty, so it is
+still empty, and both probes (`nextEventMatchingMask` with `dequeue:NO` before waiting, the drain
+loop after) are no-ops that each run a full run-loop pass. Events can also enter the queue when
+other AppKit calls run the run loop. aer makes such calls only when committing a frame, so the
+flag `events_dirty` is set (a) after any wake that was not the kqueue alone, (b) after each
+commit, (c) at creation. Under an output flood, window events therefore wait at most one frame
+period, which is when their effect could appear on screen anyway. Microbenchmark
+(`wake.m`, same PTY workload): direct `kevent` 102 MiB/s at 9.5 µs/wake; run loop +
+`CFFileDescriptor` 97 MiB/s at 10 µs; plus both NSApp probes per wake **45 MiB/s at 22 µs**.
+In aer (drain of 32 MiB `cat`, 12 interleaved rounds): ascii **41.9 → 64.8 MiB/s (+55 %)**,
+scroll **46.9 → 62.6 MiB/s (+33 %)**. Keys typed during a flood reach the shell within 20 ms
+(System Events keystroke while a 64 MiB `cat` runs; the line arrived 640 ms before the flood
+ended).
+
+**Proposition 12 (rejected: waiting on the kqueue directly after a kqueue-only wake).** Idea:
+after a kqueue-only wake, `select()` on the kqueue for ≤ 200 µs instead of entering the run loop,
+with a run-loop pass forced at least once per frame. Measured: ascii 63.5 vs 64.8 MiB/s,
+scroll 60.6 vs 62.6 (same rounds as above), i.e. no gain within noise. Once the probes are gone,
+the run loop's own pass costs about what a direct wake costs (the microbenchmark shows the same).
+Not kept.
+
+**Proposition 13 (single-thread serial bound).** A single thread that both relays and parses
+spends `T ≥ N/B_pty + N/B_parse`. With `B_pty ≈ 100` MiB/s (cooked-mode relay floor measured by
+`wake.m`) and `B_parse ≈ 300` MiB/s (ascii), 32 MiB takes ≥ 0.45 s, i.e. ≤ 75 MiB/s. aer takes
+0.49 s (64.8 MiB/s), about 92 % of this bound with rendering on top. Exceeding it needs overlap: a
+reader thread gives `T ≥ max(N/B_pty, N/B_parse)`, i.e. ≤ 100 MiB/s, at most +40 % on floods
+and nothing for interactive use. That revises Lemma 9's scope: Lemma 9 holds per wake, but on
+macOS the PTY's ~1 KiB read size makes the wake count `N/1 KiB` for any reader, so a thread could
+only help by overlapping relay with parsing. Candidate, not done.
