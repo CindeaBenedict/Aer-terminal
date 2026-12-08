@@ -72,6 +72,7 @@ struct aer_win {
 /* ---- helpers ---- */
 
 static void emit_configure(aer_win *w);
+static void update_frame_rate(aer_win *w);
 
 static void st_update(aer_win *w)
 {
@@ -334,6 +335,15 @@ static int button_of(NSEvent *e)
 
 /* ---- window delegate ---- */
 
+/* Frame pacing period (MACOS-PORT §2): the screen's maximum refresh rate, 60 Hz before macOS 12. */
+static void update_frame_rate(aer_win *w)
+{
+    NSScreen *s = [w->win screen];
+    double fps = 60;
+    if (@available(macOS 12.0, *)) fps = s ? (double)[s maximumFramesPerSecond] : 60;
+    w->frame_ms = 1000.0 / (fps > 0 ? fps : 60);
+}
+
 @interface AerDelegate : NSObject <NSWindowDelegate> {
 @public
     aer_win *w;
@@ -366,10 +376,7 @@ static int button_of(NSEvent *e)
 - (void)windowDidChangeScreen:(NSNotification *)n
 {
     (void)n;
-    NSScreen *s = [w->win screen];
-    double fps = 60;
-    if (@available(macOS 12.0, *)) fps = s ? (double)[s maximumFramesPerSecond] : 60;
-    w->frame_ms = 1000.0 / (fps > 0 ? fps : 60);
+    update_frame_rate(w);
 }
 @end
 
@@ -632,7 +639,7 @@ aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char 
         d->w = w;
         w->delegate = d;
         [w->win setDelegate:d];
-        [d windowDidChangeScreen:nil];
+        update_frame_rate(w);
         [w->win center];
         [w->win makeKeyAndOrderFront:nil];
         [w->win makeFirstResponder:w->view];

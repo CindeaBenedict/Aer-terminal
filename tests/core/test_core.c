@@ -1252,7 +1252,7 @@ static void test_osc52(void)
     char *seq = malloc(enc + 16);
     for (size_t i = 0; i < raw; i++) src[i] = (uint8_t)(i * 7 + 3);
     static const char al[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t k = (size_t)sprintf(seq, "\x1b]52;c;");
+    size_t k = (size_t)snprintf(seq, enc + 16, "\x1b]52;c;");
     for (size_t i = 0; i < raw; i += 3) {
         uint32_t v = (uint32_t)src[i] << 16 | (i + 1 < raw ? (uint32_t)src[i + 1] << 8 : 0) | (i + 2 < raw ? src[i + 2] : 0);
         seq[k++] = al[v >> 18 & 63]; seq[k++] = al[v >> 12 & 63];

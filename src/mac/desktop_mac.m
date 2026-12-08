@@ -82,8 +82,9 @@ void aer_desktop_notify(aer_desktop *d, const char *title, const char *body)
                              completionHandler:^(BOOL granted, NSError *err) { (void)granted; (void)err; }];
         }
         UNMutableNotificationContent *n = [[[UNMutableNotificationContent alloc] init] autorelease];
-        n.title = [NSString stringWithUTF8String:title] ?: @"aer";
-        n.body = [NSString stringWithUTF8String:body] ?: @"";
+        NSString *t = [NSString stringWithUTF8String:title], *b = [NSString stringWithUTF8String:body];
+        n.title = t ? t : @"aer";
+        n.body = b ? b : @"";
         NSString *ident = [[NSUUID UUID] UUIDString];
         UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:ident content:n trigger:nil];
         [c addNotificationRequest:r withCompletionHandler:nil];

@@ -66,7 +66,11 @@ static void test_large_input_ordered(void)
 
 static void test_bound(void)
 {
+#ifdef __APPLE__
+    const char *argv[] = { "/bin/sh", "-c", "stty raw; sleep 2", NULL }; /* see h_test_write_queue_bound */
+#else
     const char *argv[] = { "/bin/sh", "-c", "sleep 2", NULL };
+#endif
     aer_session s;
     CHECK(aer_session_start(&s, argv, NULL, 80, 24, 0) == 0);
     size_t chunk = 4u << 20;

@@ -71,12 +71,20 @@ target_include_directories(terminfo_probe PRIVATE src/core)
 target_link_libraries(terminfo_probe PRIVATE aer_core aer_warnings)
 add_test(NAME terminfo COMMAND ${PROJECT_SOURCE_DIR}/tests/terminfo/check.sh $<TARGET_FILE:terminfo_probe>
          ${PROJECT_SOURCE_DIR}/data/terminfo/aer.terminfo ${CMAKE_CURRENT_BINARY_DIR}/terminfo-test)
-set_tests_properties(terminfo PROPERTIES SKIP_RETURN_CODE 77)
-find_program(AER_TIC tic)
+# The system ncurses first (HINTS precede PATH): a tic from a user environment may be a broken build.
+find_program(AER_TIC tic HINTS /usr/bin)
 if(AER_TIC)
-  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/terminfo/a/aer
+  get_filename_component(AER_TIC_DIR ${AER_TIC} DIRECTORY)
+  set_tests_properties(terminfo PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT "PATH=${AER_TIC_DIR}:$ENV{PATH}")
+else()
+  set_tests_properties(terminfo PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+if(AER_TIC)
+  # Stamp: tic hashes the directory by first letter ("a/" on Linux, "61/" on case-insensitive macOS).
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/terminfo.stamp
                      COMMAND ${AER_TIC} -x -o ${CMAKE_CURRENT_BINARY_DIR}/terminfo ${PROJECT_SOURCE_DIR}/data/terminfo/aer.terminfo
+                     COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_BINARY_DIR}/terminfo.stamp
                      DEPENDS ${PROJECT_SOURCE_DIR}/data/terminfo/aer.terminfo)
-  add_custom_target(aer_terminfo ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/terminfo/a/aer)
+  add_custom_target(aer_terminfo ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/terminfo.stamp)
   install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/terminfo/ DESTINATION ${CMAKE_INSTALL_DATADIR}/terminfo)
 endif()

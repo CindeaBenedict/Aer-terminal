@@ -18,7 +18,11 @@ static int h_fd_count(void)
     int n = 0;
     while (readdir(d)) n++;
     closedir(d);
+#ifdef __APPLE__
+    return n - 1; /* the DIR's own fd (macOS fdesc lists no "." or "..") */
+#else
     return n - 3; /* ".", "..", and the DIR's own fd */
+#endif
 }
 
 static int h_max_fd(void)
@@ -48,8 +52,16 @@ static int h_reap(aer_pty *p)
 static void h_test_write_queue_bound(void)
 {
     aer_pty p;
+#ifdef __APPLE__
+    /* macOS discards input past a full canonical line (MAX_CANON) instead of blocking the
+     * writer, so only a raw-mode reader exerts backpressure. */
+    const char *argv[] = { "/bin/sh", "-c", "stty raw; exec sleep 100", NULL };
+    CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+    usleep(200000); /* stty has run */
+#else
     const char *argv[] = { "/bin/sleep", "100", NULL };
     CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
+#endif
     pid_t pid = p.pid;
     uint8_t chunk[1024];
     memset(chunk, 'x', sizeof chunk);
@@ -183,11 +195,13 @@ static void h_test_spawn_failures(void)
     }
 }
 
+#ifndef __APPLE__
 static uint64_t h_sig_field(const char *out, const char *key)
 {
     const char *l = strstr(out, key);
     return l ? strtoull(l + strlen(key), NULL, 16) : ~0ull;
 }
+#endif
 
 /* The child must start with default signal dispositions and an empty mask even when the parent
  * ignores/blocks signals, and with COLUMNS/LINES scrubbed. */

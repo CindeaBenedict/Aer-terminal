@@ -169,7 +169,7 @@ static int plan_build(spawn_plan *sp, const char *const *argv, const char *term,
 }
 
 /* Child side after fork: only async-signal-safe calls until exec. Never returns. */
-static void child_exec(const char *slave_name, const spawn_plan *sp, const char *cwd)
+static void child_exec(int s, const spawn_plan *sp, const char *cwd)
 {
     /* Default dispositions first, then unblock: no parent handler can run in the child. */
     struct sigaction dfl;
@@ -181,9 +181,7 @@ static void child_exec(const char *slave_name, const spawn_plan *sp, const char 
     sigprocmask(SIG_SETMASK, &all, NULL);
 
     if (setsid() < 0) _exit(127);
-    int s = open(slave_name, O_RDWR | O_NOCTTY);
-    if (s < 0) _exit(127);
-    if (ioctl(s, TIOCSCTTY, 0) < 0) _exit(127);
+    if (ioctl(s, TIOCSCTTY, 0) < 0) _exit(127); /* the slave opened by the parent */
     if (dup2(s, 0) < 0 || dup2(s, 1) < 0 || dup2(s, 2) < 0) _exit(127);
     if (s > 2) close(s);
     /* Do not leak descriptors we inherited (from a launcher, IDE or test runner) to the shell.
@@ -234,15 +232,21 @@ int aer_pty_spawn(aer_pty *p, const char *const *argv, const char *cwd, const ch
     if (grantpt(m) < 0 || unlockpt(m) < 0 || ptsname_r(m, name, sizeof name) != 0) {
         err = -errno; close(m); goto fail;
     }
+    /* The parent opens the slave and holds it across fork (openpty order). macOS refuses
+     * TIOCSWINSZ on a master whose slave was never opened, and resets the size when the last
+     * slave descriptor closes, so the size is set here and the child inherits the open slave. */
+    int sl = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (sl < 0) { err = -errno; close(m); goto fail; }
     struct winsize ws = { .ws_row = rows, .ws_col = cols };
-    if (ioctl(m, TIOCSWINSZ, &ws) < 0) { err = -errno; close(m); goto fail; }
+    if (ioctl(sl, TIOCSWINSZ, &ws) < 0) { err = -errno; close(sl); close(m); goto fail; }
 
     /* Resolve the shell, PATH and environment before fork (see spawn_plan). */
     spawn_plan sp;
-    if ((err = plan_build(&sp, argv, term, user_shell())) < 0) { close(m); goto fail; }
+    if ((err = plan_build(&sp, argv, term, user_shell())) < 0) { close(sl); close(m); goto fail; }
     pid_t pid = fork();
-    if (pid < 0) { err = -errno; plan_free(&sp); close(m); goto fail; }
-    if (pid == 0) child_exec(name, &sp, cwd);
+    if (pid < 0) { err = -errno; plan_free(&sp); close(sl); close(m); goto fail; }
+    if (pid == 0) child_exec(sl, &sp, cwd); /* dup2 onto 0-2 clears FD_CLOEXEC on the copies */
+    close(sl);
     plan_free(&sp);
 
     int fl = fcntl(m, F_GETFL);

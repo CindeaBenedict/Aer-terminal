@@ -127,7 +127,7 @@ int main(void)
     for (uint16_t k = 0; k < 128; k++) /* exactly the modifier keys answer */
         CHECK((aer_mac_modifier_down(k, 0) >= 0) == (aer_mac_modifier_key(k) != 0), "modifier set %#x", k);
 #if defined(__APPLE__)
-    CHECK(NSEventModifierFlagShift == AER_NS_SHIFT && NSEventModifierFlagCommand == AER_NS_COMMAND, "flag values");
+    CHECK(kCGEventFlagMaskShift == AER_NS_SHIFT && kCGEventFlagMaskCommand == AER_NS_COMMAND, "flag values");
 #endif
     if (fails) return 1;
     printf("mackeys: ok (%zu keys)\n", n);

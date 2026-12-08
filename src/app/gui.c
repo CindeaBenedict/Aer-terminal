@@ -2502,15 +2502,15 @@ static void about_lines(gui *g, sui_env *e)
     int panes = 0;
     for (int i = 0; i < MAX_PANES; i++) panes += g->panes[i] != NULL;
     snprintf(g->about[0], sizeof g->about[0], "Version\t%s", AER_VERSION);
-#if defined(__clang__)
-    snprintf(g->about[1], sizeof g->about[1], "Build\tclang %d.%d, C17%s", __clang_major__, __clang_minor__,
-#else
-    snprintf(g->about[1], sizeof g->about[1], "Build\tgcc %d.%d, C17%s", __GNUC__, __GNUC_MINOR__,
-#endif
 #ifdef NDEBUG
-             ", optimized");
+    const char *opt = ", optimized";
 #else
-             ", debug");
+    const char *opt = ", debug";
+#endif
+#if defined(__clang__)
+    snprintf(g->about[1], sizeof g->about[1], "Build\tclang %d.%d, C17%s", __clang_major__, __clang_minor__, opt);
+#else
+    snprintf(g->about[1], sizeof g->about[1], "Build\tgcc %d.%d, C17%s", __GNUC__, __GNUC_MINOR__, opt);
 #endif
 #ifdef __APPLE__
     snprintf(g->about[2], sizeof g->about[2], "Renderer\tCPU, Core Animation, display scale %.2f", g->wst.scale);

@@ -27,6 +27,13 @@ static const char *const mac_defaults[] = {
     AER_SETTINGS(X)
 #undef X
 };
+#undef AER_KD
+#define AER_KD(l, m) l
+static const char *const linux_defaults[] = { /* likewise, on any platform */
+#define X(id, sec, key, type, lo, hi, ch, def, apply, label, help) [AER_SET_##id] = type == AER_CFG_KEYS ? def : NULL,
+    AER_SETTINGS(X)
+#undef X
+};
 
 /* Every macOS default parses, nothing conflicts, and the Command shortcuts land where expected. */
 static void test_mac_defaults(void)
@@ -60,7 +67,10 @@ int main(void)
     aer_config c;
     aer_keymap km;
     const unsigned CS = AER_MOD_CTRL | AER_MOD_SHIFT;
+    char err[128];
     CHECK(aer_config_init(&c) == 0);
+    for (size_t i = 0; i < sizeof linux_defaults / sizeof linux_defaults[0]; i++)
+        if (linux_defaults[i]) CHECK(aer_config_set(&c, i, linux_defaults[i], err, sizeof err) == 0);
     aer_keymap_build(&km, &c, rep, NULL);
     CHECK(reports == 0);
     CHECK(aer_keymap_lookup(&km, AER_KS_C, CS) == AER_SET_KEY_COPY); /* shifted keysym */
@@ -76,7 +86,6 @@ int main(void)
     CHECK(aer_keymap_lookup(&km, AER_KS_Page_Up, 0) == -1);
     CHECK(aer_keymap_lookup(&km, AER_KS_End, AER_MOD_SHIFT) == AER_SET_KEY_SCROLL_BOTTOM);
     CHECK(aer_keymap_lookup(&km, AER_KS_C, CS | AER_MOD_ALT) == -1); /* extra modifier: no match */
-    char err[128];
     CHECK(aer_config_set(&c, AER_SET_KEY_COPY, "ctrl+Insert ctrl+shift+c", err, sizeof err) == 0);
     CHECK(aer_config_set(&c, AER_SET_KEY_SEARCH, "none", err, sizeof err) == 0);
     CHECK(aer_config_set(&c, AER_SET_KEY_PASTE, "shift+Insert super+v", err, sizeof err) == 0);

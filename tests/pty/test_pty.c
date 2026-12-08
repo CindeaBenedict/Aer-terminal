@@ -100,14 +100,17 @@ static void test_no_fd_leak(void)
     aer_pty p;
     /* Child's open fds: 0,1,2 plus the one ls uses to read the directory. */
 #ifdef __APPLE__
+    /* macOS ls (fts) also holds "." open: 0,1,2, cwd and /dev/fd. */
     const char *argv[] = { "/bin/sh", "-c", "ls /dev/fd | wc -l", NULL };
+    const char *want = "5";
 #else
     const char *argv[] = { "/bin/sh", "-c", "ls /proc/self/fd | wc -l", NULL };
+    const char *want = "4";
 #endif
     CHECK(aer_pty_spawn(&p, argv, NULL, NULL, 80, 24) == 0);
     char out[256];
     run(&p, out, sizeof out, 2000);
-    CHECK(strstr(out, "4") != NULL);
+    CHECK(strstr(out, want) != NULL);
     aer_pty_close(&p);
 }
 

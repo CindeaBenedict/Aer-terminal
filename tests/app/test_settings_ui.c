@@ -155,7 +155,7 @@ int main(void)
     CHECK(strstr(sui_status(s), "unknown key name") != NULL);
     key(s, AER_KS_Return, "\r");
     run(sui_key(s, &env, AER_KS_u, "", 0, AER_MOD_CTRL));
-    type(s, "ctrl+shift+c");                                        /* copy's chord */
+    type(s, AER_KD("ctrl+shift+c", "super+c"));                    /* copy's default chord */
     CHECK(key(s, AER_KS_Return, "\r") == SUI_REDRAW);
     CHECK(strstr(sui_status(s), "already bound") != NULL);
     key(s, AER_KS_Return, "\r");
