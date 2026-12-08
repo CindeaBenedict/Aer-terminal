@@ -30,7 +30,8 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
 - **2026-12-09, owner asked to keep optimising the Mac:** E25 (menu separator, start-up) and E26
   (20 µs read retry, floods) rejected with data; `5bcfa00` E27 accepted: the first commit after a
   key skips frame pacing (Prop. 15), key→commit p95 8.1 → 2.1 ms, 6/6 rounds. Idle memory: aer's
-  own heap is ~0.7 MB of 22 MB.
+  own heap is ~0.7 MB of 22 MB. Key latency decomposed after E27 (MACOS-PORT "Key latency after
+  E27"): aer's round trip equals the bare PTY floor; stop condition met for input latency.
 - **Next:**
   1. Remaining hardware checklist above.
   2. Linux: gates pass in a Colima VM (gcc/clang × debug/ASan+UBSan, 18/18). E20's Linux effect is

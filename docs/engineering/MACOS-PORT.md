@@ -444,3 +444,22 @@ at most one extra commit per key event (bounded by the key rate), each a one-row
 render (~50 µs). Floods without keys keep the pacing unchanged, so Prop. 11 and Prop. 14 hold.
 Measured (E27): p95 key → commit 7.3–8.6 ms → 1.3–3.0 ms, better in 6 of 6 interleaved rounds
 (sign test p = 0.031), p99 better in 6 of 6.
+
+### Key latency after E27: decomposition and bound (2026-12-09)
+Method: the child is `echots` (raw-mode echo that logs when it read each byte and wrote its echo);
+a temporary probe in `gui.c` logged key handled and echo read (same `CLOCK_MONOTONIC`); aer
+launched through LaunchServices (`klabo.sh`), 300 keys held 40–100 ms (`keysh.c`). Floor:
+`ptyrt.c`, a bare PTY + `cat` round trip without a terminal.
+| Segment (p50 / p95 / p99) | ms |
+|---|---|
+| key handled → child reads it (kernel + child scheduling) | 0.04 / 0.73 / 2.97 |
+| child writes echo → aer reads it (aer's wake) | 0.10 / 0.24 / 1.78 |
+| aer: key → echo read, whole round trip | 0.17 / 0.57–0.60 / 1.6–2.6 |
+| bare PTY + `cat` round trip (floor) | 0.06 / 0.41–0.50 / 1.3–9.9 |
+| echo read → commit (render) | 0.19 / 0.38 / ≤ 1.1 |
+The round trip matches the floor at p95/p99; the 0.1 ms at p50 is the run-loop wake (Prop. 12
+rejected the alternative). Rendering adds ≤ 1.1 ms at p99. No aer-side term remains above the
+platform's. Caution for later runs: processes started in the background from the agent's shell
+run at nice 5 (their children too), which lengthened the child's tail to 12–20 ms; all latency
+A/Bs so far used the same launcher for both arms, so E27's comparison stands, but absolute
+latency must be measured through `open` (nice 0, as a user launches it).
