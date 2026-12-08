@@ -76,6 +76,7 @@ typedef struct pane {
     aer_cursor last_cur;
     long view_off;         /* lines scrolled back from the live view */
     double scroll_acc;
+    double row_acc;   /* scrollback view: whole rows, so trackpads move one row at a time */
     bool selecting, has_sel;
     sel_pt sel_a, sel_b;
     unsigned mouse_held;   /* reported buttons down (1 << button) */
@@ -3074,11 +3075,21 @@ static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
     }
     pane *p = pane_at(g, x, y);
     if (!p) return;
+    uint32_t modes = aer_term_modes(p->s.term);
+    bool to_app = ((modes & AER_MODE_MOUSE_TRACKING) && !(mods & AER_MOD_SHIFT) && !p->view_off) ||
+                  (modes & (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL)) == (AER_MODE_ALT_SCREEN | AER_MODE_ALT_SCROLL);
+    if (!to_app) {
+        /* The view moves by rows (3 per line), each as soon as it is whole: whole-line steps made
+         * trackpad scrolling jump 3 rows at a time. */
+        p->row_acc += lines * 3;
+        int r = (int)p->row_acc;
+        if (r) { p->row_acc -= r; set_view(p, p->view_off - r); }
+        return;
+    }
     p->scroll_acc += lines;
     int n = (int)p->scroll_acc;
     if (!n) return;
     p->scroll_acc -= n;
-    uint32_t modes = aer_term_modes(p->s.term);
     if ((modes & AER_MODE_MOUSE_TRACKING) && !(mods & AER_MOD_SHIFT) && !p->view_off) {
         /* Wheel as buttons 4 (up) / 5 (down), one report per line. */
         for (int i = 0; i < abs(n); i++) mouse_report(p, AER_PTR_PRESS, x, y, n < 0 ? 4 : 5, mods, false);
@@ -3091,8 +3102,6 @@ static void on_scroll(void *ud, double x, double y, double lines, unsigned mods)
         uint32_t ks = n < 0 ? AER_KS_Up : AER_KS_Down;
         size_t len = aer_key_encode(ks, "", 0, 0, modes, out, sizeof out);
         for (int i = 0; i < abs(n) * 3; i++) send_bytes(p, out, len);
-    } else {
-        set_view(p, p->view_off - n * 3);
     }
 }
 

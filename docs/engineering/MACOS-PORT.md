@@ -386,7 +386,14 @@ Checklist (scripted with System Events and a CoreGraphics event tool):
   `dy / 10` gave 0.3 rows/point, ~4× the finger at 13.5 pt cells (800 pt of synthetic scrolling
   moved ~240 rows). Now `lines = dy / (3 · cell_pt)`, cell height from the cursor rect (rounded up
   to whole points, ≤ 4 % slow): the same 800 pt moved 56–57 rows, predicted 800 / 14 = 57.1.
-  Feel on a physical trackpad not yet confirmed by a person.
+  Owner on a physical trackpad: "moves with the finger but jagged". Cause: the view moved only in
+  whole lines of 3 rows, so it jumped 3 rows at a time. Fixed in `gui.c` (shared): scrollback
+  scrolling accumulates rows and moves one row as soon as it is whole; mouse reports and
+  alternate-scroll arrows keep per-line steps. Check: 7 pt events moved the top line 270 → 269 →
+  268 → 267, one row per 14 pt. Wheel notches (1.5 lines = 4.5 rows) now alternate 4 and 5 rows.
+- Notifications (2026-12-09, owner reported "no banner"): permission authorised, alerts on, banner
+  style; requests are accepted and macOS lists them as delivered (Notification Centre). A Focus
+  mode was active in the menu bar during both checks, which suppresses banners. aer's side works.
 - Intel Macs (2026-12-09): x86_64 build (`-DCMAKE_OSX_ARCHITECTURES=x86_64`) compiles with no
   warnings, passes 16/16 tests under Rosetta 2, and the GUI starts and runs a shell (`uname -m`
   = x86_64). Native Intel hardware: not available (performance not measured there).
