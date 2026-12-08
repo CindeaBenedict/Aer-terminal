@@ -34,8 +34,9 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
   E27"): aer's round trip equals the bare PTY floor; stop condition met for input latency.
   Quiet-machine re-baseline: floods are not at the kernel floor (ascii 94.6, unicode 64.8 vs bare
   ~165 MiB/s); unicode parse is the gap. E28 (ThinLTO) and E29 (dirty mark per run) rejected;
-  E30 (branch-free UTF-8 decode) −16 %, rejected. Next: hardware-counter attribution of the
-  ~8 ns per unicode cell before any further change (EXPERIMENTS E30).
+  E30 (branch-free UTF-8 decode) −16 %, rejected. Counter attribution (EXPERIMENTS E30 section):
+  no dominant term (≈48 % useful, 31 % back end, 18 % bad speculation); remaining wins < 6 % end
+  to end, below the acceptance rule. Stop condition met for unicode parse.
 - **Next:**
   1. Remaining hardware checklist above.
   2. Linux: gates pass in a Colima VM (gcc/clang × debug/ASan+UBSan, 18/18). E20's Linux effect is

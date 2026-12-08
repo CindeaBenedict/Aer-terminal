@@ -573,3 +573,19 @@ run-based design above attacks per-cell bookkeeping, which E29 already suggests 
 step before any further change: attribute the ~8 ns per cell with hardware counters
 (instructions, branch misses, L1D misses per cell; Instruments "CPU Counters"), then pick the
 term that dominates. Until then no further micro-changes on this path.
+
+### Hardware-counter attribution of the unicode core (2026-12-09)
+Instruments "CPU Counters", mode CPU Bottlenecks, on `bench_ch` (1015-byte feeds, 80×24, 4× the
+suite file). Mean share of cycles per slot (the export does not name the slots; labels inferred
+from how each slot moves between the two workloads):
+| slot | unicode | ascii | inferred meaning |
+|---|---|---|---|
+| 0 | 47.8 % | 55.9 % | useful (retiring) |
+| 1 | 3.2 % | 9.7 % | delivery (front end) |
+| 2 | 17.9 % | 9.3 % | discarded (bad speculation) |
+| 3 | 31.1 % | 25.1 % | processing (back end, memory) |
+No term dominates. Bad speculation, the only term that grows sharply with unicode, bounds any
+branch-removal win at ~18 % of core time ≈ 6 % end to end (core is ~35 % of unicode flood wall
+time), and E30 shows removing it by table work costs more. Stop condition met for this
+bottleneck: the remaining gains are below the acceptance rule. The run-based design stays
+recorded but is not expected to pass.
