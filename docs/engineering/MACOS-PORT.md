@@ -354,7 +354,7 @@ it materially. "Floor" means a cost outside aer's code, measured on the same mac
 | Metric | aer | Floor / bound | Evidence and argument |
 |---|---|---|---|
 | First frame | 125 ms median | 139 ms, minimal AppKit app | aer is under the platform floor; what remains is AppKit/WindowServer start-up. |
-| Idle footprint | 21.7 MB | 14.0 MB AppKit + 5.2 MB frame | The frame is required to present; the rest (~2.5 MB) is the grid, glyph cache and font. |
+| Idle footprint | 21.7 MB | 14.0 MB AppKit + 5.2 MB frame | Refined 2026-12-09 (`heap -s`, `malloc_history -allBySize`, `footprint`): the heap holds 6.5 MB in ~35 000 nodes, almost all AppKit/Swift/Core Text objects from window, appearance, menu and font set-up. aer's own largest allocations: glyph cache 272 KB, PTY write queue 272 KB, grids 98 KB, font tables 64 KB, about 0.7 MB (~3 % of the footprint). The 5.3 MB IOSurface is the only frame (no second CPU copy). |
 | Idle wakeups | 0 in aer's code | 0 | No timers; kqueue wake only on input (Prop. 11). |
 | Flood throughput | 59–74 MiB/s | ~1 KiB PTY round trip (Prop. 14) | `T = (N/q)·L`; a reader thread only lengthens L (E22, −30 to −40 %). |
 | Key → commit | p50 0.23 ms, p99 8.5 ms | one 120 Hz frame (8.3 ms) | p99 is frame pacing; aer's own work per keystroke is one damaged row (~50 µs render). |
