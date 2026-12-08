@@ -1228,6 +1228,8 @@ int aer_win_dispatch(aer_win *w, bool readable)
     return wl_display_dispatch_pending(w->dpy) < 0 ? -1 : 0;
 }
 
+void aer_win_bind_loop(aer_win *w, struct aer_loop *loop) { (void)w; (void)loop; }
+
 const aer_win_state *aer_win_get_state(const aer_win *w) { return &w->st; }
 bool aer_win_has_ssd(const aer_win *w) { return w->ssd; }
 void aer_win_set_title(aer_win *w, const char *t) { xdg_toplevel_set_title(w->top, t); }

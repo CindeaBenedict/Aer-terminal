@@ -1,5 +1,5 @@
 /* GUI front-end: one window with tabs; each tab is a pane tree (aer_layout) of terminal sessions.
- * Event loop: Wayland fd, PTYs, signalfd, key-repeat timer, cursor-blink timer, config inotify.
+ * Event loop (loop.h): window fd or run loop, PTYs, signals, timers, config file watch.
  * Rendering is damage-driven at three levels: the title bar (title_mod), the whole content area
  * (bg_mod: gaps, padding, every pane) and per pane rows (row_mod); a level is redrawn when it
  * changed after the target buffer's last frame. Frames are paced by wl_surface.frame; nothing
@@ -15,11 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/epoll.h>
-#include <sys/inotify.h>
-#include <sys/signalfd.h>
 #include <sys/stat.h>
-#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -93,7 +89,7 @@ struct gui {
     aer_win_state wst;      /* last configured window state (valid before win is set) */
     aer_config cfg;
     char cfg_path[PATH_MAX];
-    int ino, sfd, blink_fd;
+    int blink_t;            /* cursor blink timer */
     aer_palette pal;
     aer_font *font;
     double font_scale, font_size;
@@ -174,9 +170,9 @@ struct gui {
     sel_pt search_anchor;
     aer_match search_m;
 
-    int keys_fd;            /* AER_DEBUG_KEYS replay */
+    int keys_t;             /* AER_DEBUG_KEYS replay timer */
     const char *keys_next;
-    int sync_fd;            /* mode 2026 cap timer, created on first use */
+    int sync_t;             /* mode 2026 cap timer, created on first use */
     bool sync_armed, sync_expired;
 };
 
@@ -1075,21 +1071,14 @@ static bool sync_hold(gui *g)
     for (int i = 0; i < MAX_PANES && !on; i++)
         if (g->panes[i] && pane_visible(g, g->panes[i]) && (aer_term_modes(g->panes[i]->s.term) & AER_MODE_SYNC_OUTPUT)) on = true;
     if (!on) {
-        if (g->sync_armed) {
-            struct itimerspec off = { 0 };
-            timerfd_settime(g->sync_fd, 0, &off, NULL);
-        }
+        if (g->sync_armed) aer_loop_timer_set(&g->loop, g->sync_t, 0, false);
         g->sync_armed = g->sync_expired = false;
         return false;
     }
     if (g->sync_expired) return false;
     if (!g->sync_armed) {
-        if (g->sync_fd < 0) {
-            g->sync_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-            if (g->sync_fd < 0 || aer_loop_add(&g->loop, g->sync_fd, EPOLLIN, on_sync_timer, g) < 0) return false;
-        }
-        struct itimerspec its = { .it_value = { 0, SYNC_MAX_MS * 1000000L } };
-        timerfd_settime(g->sync_fd, 0, &its, NULL);
+        if (g->sync_t < 0 && (g->sync_t = aer_loop_timer_add(&g->loop, on_sync_timer, g)) < 0) return false;
+        aer_loop_timer_set(&g->loop, g->sync_t, SYNC_MAX_MS, false);
         g->sync_armed = true;
     }
     return true;
@@ -1268,8 +1257,7 @@ static void render_frame(gui *g)
     if (g->frame == 1) trace("first frame committed");
     if (g->frame == 1 && aer_cfg_e(&g->cfg, AER_SET_THEME) == 2) watch_scheme(g); /* off the startup path */
     if (g->frame == 1 && getenv("AER_DEBUG_KEYS")) {
-        g->keys_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-        if (g->keys_fd >= 0 && aer_loop_add(&g->loop, g->keys_fd, EPOLLIN, on_keys_timer, g) == 0) {
+        if ((g->keys_t = aer_loop_timer_add(&g->loop, on_keys_timer, g)) >= 0) {
             g->keys_next = getenv("AER_DEBUG_KEYS");
             keys_arm(g, 300);
         }
@@ -1351,9 +1339,7 @@ static void arm_blink(gui *g)
                 now_ms() - g->last_activity < BLINK_IDLE_STOP_MS;
     if (want == g->blink_armed) return;
     g->blink_armed = want;
-    struct itimerspec its = { 0 };
-    if (want) its.it_value.tv_nsec = its.it_interval.tv_nsec = BLINK_MS * 1000000L;
-    timerfd_settime(g->blink_fd, 0, &its, NULL);
+    aer_loop_timer_set(&g->loop, g->blink_t, want ? BLINK_MS : 0, true);
     if (!want && !g->blink_on) { g->blink_on = true; mark_row(p, c.y); }
 }
 
@@ -1446,8 +1432,8 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
     pane *p = ctx;
     gui *g = p->g;
     (void)fd;
-    if (ev & EPOLLOUT) aer_session_flush(&p->s);
-    if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR)) {
+    if (ev & AER_EV_OUT) aer_session_flush(&p->s);
+    if (ev & (AER_EV_IN | AER_EV_HUP | AER_EV_ERR)) {
         bool more;
         double t = trace_on > 0 ? now_ms() : 0;
         size_t got = aer_session_pump(&p->s, &more);
@@ -1459,14 +1445,14 @@ static void on_pty(void *ctx, int fd, uint32_t ev)
         }
     }
     if (p->s.eof) aer_loop_del(&g->loop, p->s.pty.master);
-    else aer_loop_mod(&g->loop, p->s.pty.master, EPOLLIN | (aer_session_want_write(&p->s) ? EPOLLOUT : 0u));
+    else aer_loop_mod(&g->loop, p->s.pty.master, AER_EV_IN | (aer_session_want_write(&p->s) ? AER_EV_OUT : 0u));
 }
 
 static void send_bytes(pane *p, const char *b, size_t n)
 {
     if (!n || p->s.eof) return;
     if (aer_session_send(&p->s, b, n) < 0) fprintf(stderr, "aer: input dropped (child not reading)\n");
-    if (aer_session_want_write(&p->s)) aer_loop_mod(&p->g->loop, p->s.pty.master, EPOLLIN | EPOLLOUT);
+    if (aer_session_want_write(&p->s)) aer_loop_mod(&p->g->loop, p->s.pty.master, AER_EV_IN | AER_EV_OUT);
 }
 
 /* Working directory for a pane opened from p: the directory its shell reported with OSC 7 (when
@@ -1564,7 +1550,7 @@ static pane *pane_new(gui *g, aer_rect box, const char *const *cmd, const char *
     size_t sb = (size_t)aer_cfg_i(&g->cfg, AER_SET_SCROLLBACK_MIB) << 20;
     int r = aer_session_start(&p->s, cmd, cwd, p->cols, p->rows, sb);
     if (r < 0) { fprintf(stderr, "aer: cannot start shell: %s\n", strerror(-r)); pane_free(p); return NULL; }
-    if (aer_loop_add(&g->loop, p->s.pty.master, EPOLLIN, on_pty, p) < 0) {
+    if (aer_loop_add(&g->loop, p->s.pty.master, AER_EV_IN, on_pty, p) < 0) {
         aer_session_stop(&p->s);
         pane_free(p);
         return NULL;
@@ -3126,7 +3112,7 @@ static void on_watch(void *ud, int fd, unsigned events)
 {
     gui *g = ud;
     if (!events) { aer_loop_del(&g->loop, fd); return; }
-    uint32_t ev = ((events & AER_WATCH_IN) ? EPOLLIN : 0u) | ((events & AER_WATCH_OUT) ? EPOLLOUT : 0u);
+    uint32_t ev = ((events & AER_WATCH_IN) ? AER_EV_IN : 0u) | ((events & AER_WATCH_OUT) ? AER_EV_OUT : 0u);
     if (aer_loop_mod(&g->loop, fd, ev) < 0) aer_loop_add(&g->loop, fd, ev, on_watched, g);
 }
 
@@ -3138,8 +3124,7 @@ static void on_watch(void *ud, int fd, unsigned events)
  * Off unless the variable is set. */
 static void keys_arm(gui *g, long ms)
 {
-    struct itimerspec its = { .it_value = { ms / 1000, (ms % 1000) * 1000000L } };
-    timerfd_settime(g->keys_fd, 0, &its, NULL);
+    aer_loop_timer_set(&g->loop, g->keys_t, (uint32_t)ms, false);
 }
 
 static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int button, unsigned mods);
@@ -3150,8 +3135,8 @@ static void on_keys_timer(void *ctx, int fd, uint32_t ev)
 {
     gui *g = ctx;
     (void)ev;
-    uint64_t n;
-    if (read(fd, &n, sizeof n) != (ssize_t)sizeof n || !g->keys_next) return;
+    (void)fd;
+    if (!g->keys_next) return;
     const char *p = g->keys_next;
     while (*p == ' ') p++;
     if (!*p) { g->keys_next = NULL; return; }
@@ -3212,8 +3197,7 @@ static void on_sync_timer(void *ctx, int fd, uint32_t ev)
 {
     gui *g = ctx;
     (void)ev;
-    uint64_t n;
-    if (read(fd, &n, sizeof n) != (ssize_t)sizeof n) return;
+    (void)fd;
     g->sync_armed = false;
     g->sync_expired = true; /* present now; stays expired until the app resets 2026 */
     g->want_draw = true;
@@ -3223,82 +3207,38 @@ static void on_blink(void *ctx, int fd, uint32_t ev)
 {
     gui *g = ctx;
     (void)ev;
-    uint64_t n;
-    if (read(fd, &n, sizeof n) != (ssize_t)sizeof n) return;
+    (void)fd;
     g->blink_on = !g->blink_on;
     pane *p = focused(g);
     if (p) mark_row(p, p->last_cur.y);
     arm_blink(g); /* stops after idle */
 }
 
-static void on_inotify(void *ctx, int fd, uint32_t ev)
+static void on_config_changed(void *ctx) { reload_config(ctx); }
+
+static void on_signal(void *ctx, int signo)
 {
     gui *g = ctx;
-    (void)ev;
-    char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
-    bool hit = false;
-    ssize_t n;
-    const char *base = strrchr(g->cfg_path, '/');
-    base = base ? base + 1 : g->cfg_path;
-    while ((n = read(fd, buf, sizeof buf)) > 0)
-        for (char *p = buf; p < buf + n;) {
-            struct inotify_event *e = (struct inotify_event *)p;
-            if (e->len && !strcmp(e->name, base)) hit = true;
-            p += sizeof *e + e->len;
-        }
-    if (hit) reload_config(g);
+    if (signo != SIGCHLD) { g->quit = true; return; }
+    for (int i = 0; i < MAX_PANES; i++)
+        if (g->panes[i] && !g->panes[i]->s.exited && aer_pty_reap(&g->panes[i]->s.pty) == 1) g->panes[i]->s.exited = true;
+    for (size_t i = 0; i < sizeof g->orphans / sizeof g->orphans[0]; i++)
+        if (g->orphans[i] > 0 && waitpid(g->orphans[i], NULL, WNOHANG) != 0) g->orphans[i] = 0;
 }
 
-static void on_signal(void *ctx, int fd, uint32_t ev)
-{
-    gui *g = ctx;
-    (void)ev;
-    struct signalfd_siginfo si;
-    while (read(fd, &si, sizeof si) == (ssize_t)sizeof si) {
-        if (si.ssi_signo == SIGCHLD) {
-            for (int i = 0; i < MAX_PANES; i++)
-                if (g->panes[i] && !g->panes[i]->s.exited && aer_pty_reap(&g->panes[i]->s.pty) == 1) g->panes[i]->s.exited = true;
-            for (size_t i = 0; i < sizeof g->orphans / sizeof g->orphans[0]; i++)
-                if (g->orphans[i] > 0 && waitpid(g->orphans[i], NULL, WNOHANG) != 0) g->orphans[i] = 0;
-        } else {
-            g->quit = true;
-        }
-    }
-}
-
-static void watch_config(gui *g)
-{
-    char dir[PATH_MAX];
-    snprintf(dir, sizeof dir, "%s", g->cfg_path);
-    char *slash = strrchr(dir, '/');
-    if (!slash) return;
-    *slash = '\0';
-    g->ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (g->ino < 0) return;
-    /* Directory may not exist yet (no config): settings UI creates it; watch parent then. */
-    if (inotify_add_watch(g->ino, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE) < 0) {
-        close(g->ino);
-        g->ino = -1;
-        return;
-    }
-    aer_loop_add(&g->loop, g->ino, EPOLLIN, on_inotify, g);
-}
+/* Reload on change; if the config directory does not exist yet, there is no watch (the
+ * settings page creates it on first save). */
+static void watch_config(gui *g) { aer_loop_watch_file(&g->loop, g->cfg_path, on_config_changed, g); }
 
 int aer_gui_main(const char *const *cmd)
 {
     static gui G;
     gui *g = &G;
-    g->sfd = g->ino = g->blink_fd = g->sync_fd = g->keys_fd = g->drag_node = g->dbus_fd = -1;
+    g->blink_t = g->sync_t = g->keys_t = g->drag_node = g->dbus_fd = -1;
     g->blink_on = true;
     g->cmd = cmd;
     snprintf(g->title, sizeof g->title, "aer");
 
-    sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGCHLD);
-    sigaddset(&mask, SIGINT);
-    sigaddset(&mask, SIGTERM);
-    sigprocmask(SIG_BLOCK, &mask, NULL);
     signal(SIGPIPE, SIG_IGN);
 
     trace("enter");
@@ -3306,7 +3246,8 @@ int aer_gui_main(const char *const *cmd)
     if (aer_config_default_path(g->cfg_path, sizeof g->cfg_path) == 0)
         aer_config_load(&g->cfg, g->cfg_path, cfg_report, g);
     apply_config(g, true);
-    if (aer_loop_init(&g->loop) < 0) return 1;
+    static const int sigs[] = { SIGCHLD, SIGINT, SIGTERM };
+    if (aer_loop_init(&g->loop) < 0 || aer_loop_signals(&g->loop, sigs, 3, on_signal, g) < 0) return 1;
     trace("config loaded");
 
     /* Startup is ordered so waits overlap work: the shell starts first (100x30 until the window
@@ -3330,12 +3271,11 @@ int aer_gui_main(const char *const *cmd)
     int pad = (int)aer_cfg_i(&g->cfg, AER_SET_PADDING);
     aer_win_set_size_hint(g->win, 100 * m->cw + 2 * pad, 30 * m->ch + 2 * pad + TITLEBAR_LOGICAL);
 
-    g->sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
-    g->blink_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    aer_loop_add(&g->loop, g->sfd, EPOLLIN, on_signal, g);
-    aer_loop_add(&g->loop, g->blink_fd, EPOLLIN, on_blink, g);
-    aer_loop_add(&g->loop, aer_win_fd(g->win), EPOLLIN, on_wl, g);
-    aer_loop_add(&g->loop, aer_win_timer_fd(g->win), EPOLLIN, on_wl_timer, g);
+    g->blink_t = aer_loop_timer_add(&g->loop, on_blink, g);
+    /* Platforms without a display fd (macOS) wait inside their own run loop instead. */
+    if (aer_win_fd(g->win) >= 0) aer_loop_add(&g->loop, aer_win_fd(g->win), AER_EV_IN, on_wl, g);
+    if (aer_win_timer_fd(g->win) >= 0) aer_loop_add(&g->loop, aer_win_timer_fd(g->win), AER_EV_IN, on_wl_timer, g);
+    aer_win_bind_loop(g->win, &g->loop);
     watch_config(g);
 
     while (!g->quit) {
@@ -3364,11 +3304,6 @@ int aer_gui_main(const char *const *cmd)
     free(g->icon_px);
     sui_free(g->set);
     aer_config_free(&g->cfg);
-    if (g->ino >= 0) close(g->ino);
-    close(g->sfd);
-    close(g->blink_fd);
-    if (g->sync_fd >= 0) close(g->sync_fd);
-    if (g->keys_fd >= 0) close(g->keys_fd);
     aer_dbus_free(g->dbus); /* closes its socket */
     aer_loop_fini(&g->loop);
     int st = g->exit_status;

@@ -1,0 +1,203 @@
+# macOS port: cost model, proofs and design
+
+Goal (owner, 2026-12-08): port aer to macOS with the Linux mentality (as light and as fast as
+possible). Method: model every cost, prove which design minimises it, build the rough port, then
+measure and optimise each macOS-specific part until it matches Linux.
+
+Status of evidence: the Linux numbers below are measured (see STATUS.md, `docs/benchmarks/`). Every
+macOS number is a **model input to be measured on hardware**; none is claimed. No Mac, SDK or
+Mach-O linker is available on the development machine, so macOS code is written against the
+documented APIs and cannot be compiled or run here (blocker B-MAC in STATUS).
+
+## 0. Notation
+
+| Symbol | Meaning |
+|---|---|
+| `W, H` | window size in device pixels (`W = s·w`, `s` = backing scale, 2 on Retina) |
+| `c_w, c_h` | cell size in device pixels |
+| `R, C` | rows and columns, `R = ⌊H/c_h⌋`, `C = ⌊W/c_w⌋` |
+| `d` | damaged rows in a frame (`0 ≤ d ≤ R`) |
+| `f` | display refresh rate (60 Hz, 120 Hz ProMotion) |
+| `M = 4·W·H` | bytes of one ARGB8888 frame buffer |
+| `ρ` | render cost per device pixel of a warm row (Linux measured) |
+
+Measured anchors (Linux, this machine): warm full frame 0.27–0.30 ms for ~1265×764 px, so
+`ρ ≈ 0.29 ms / 0.97 Mpx ≈ 0.30 ns/px` on a P-core; in-process parse ≈ 270 MiB/s; first frame
+9–24 ms (compositor-dependent); idle PSS 4.5–5.1 MiB, of which the shm buffer is ~1.9 MiB.
+
+The shared C17 core (parser, grid, scrollback, reflow, search, layout, config, renderer) is
+platform-independent and is reused unchanged; its costs are identical on both platforms for the
+same CPU. Everything below concerns the platform layer only.
+
+## 1. Presentation: how pixels reach the screen
+
+Per-frame cost of a CPU renderer = render work + transfer work.
+
+**Render work** with damage tracking is `ρ·W·c_h·d`. The renderer already redraws only damaged
+rows given the buffer's previous contents (`aer_win_begin` returns `last_frame`).
+
+**Transfer work** depends on the presentation API:
+
+| Option | Bytes moved per frame | Buffers | Notes |
+|---|---|---|---|
+| A. `drawRect:` + `CGBitmapContextCreateImage` / `layer.contents = CGImage` | `M` (whole image copied/uploaded each frame) | 1 + CA copy | simplest |
+| B. `CALayer.contents = IOSurface`, CPU writes surface | `0` copy; WindowServer samples the surface directly | ≥ 2 | zero-copy |
+| C. Metal texture upload of damage | `4·W·c_h·d` | 2–3 + GPU | GPU dependency |
+
+**Proposition 1 (transfer).** For a single-row update (typing, `d = 1`) on a 13" Retina window
+of `W×H = 2560×1600`, option A moves `M = 16.4 MB`; option B moves 0 bytes and renders
+`4·W·c_h ≈ 0.36 MB` (`c_h ≈ 36`). The ratio is `H/c_h ≈ 44`. At `f = 120 Hz` under a full-rate
+flood, A sustains `M·f ≈ 1.97 GB/s` of copying in addition to rendering; B sustains none.
+∴ B dominates A on both bandwidth and power for every `d < R`, and equals it in render work at
+`d = R`. C adds a GPU context (tens of MB of driver memory, a GPU power domain wake per frame)
+for no reduction below B's zero copy. **Choose B.**
+
+**Lemma 2 (buffer count lower bound).** With zero-copy presentation the compositor reads the
+displayed buffer asynchronously. Writing it while displayed can tear. Hence at least one buffer
+is displayed and one is written: `n ≥ 2`. With `n = 2` the writer only blocks if the compositor
+still holds the back buffer; IOSurface's `IOSurfaceIsInUse` reports this, and a third buffer is
+needed only when that occurs. Linux allows up to 3 lazily; the macOS layer uses the same lazy
+policy (`NBUF = 3`, allocated only on demand), so steady state is 2.
+
+**Proposition 3 (buffer-age repair is exact).** Let buffer `b` last show frame `F_b` and the frame
+to draw be `N`. Pixels of `b` differ from frame `N` only inside `U = ⋃_{k=F_b+1}^{N} D_k`, where
+`D_k` is frame `k`'s damage. Redrawing exactly `U` therefore yields frame `N` (induction on `k`;
+every pixel outside `U` was not written by frames `F_b+1..N`, so it equals its value in `F_b`,
+which equals its value in `N`). If `F_b = 0` (new or lost buffer) `U` = everything. This is the
+same invariant the Wayland path relies on; the shared code already implements it, so the macOS
+backend only reports `F_b` per surface.
+
+**Proposition 4 (idle memory).** Steady memory for buffers is `n·M`. On Retina `M` is 4× the 1×
+size (e.g. 1265×764 logical → 2530×1528 device → `M = 15.5 MB`, `2M = 31 MB`). This dominates
+everything else aer owns (~3 MiB). After an idle period `τ` with no frame, the back buffer can be
+freed: memory falls to `M`. Cost: the next frame has `F_b = 0` and must render fully, i.e.
+`ρ·W·H ≈ 1.2 ms` at that size, once. Freeing after `τ = 1 s` caps that cost at 1.2 ms per
+second of idleness turning into activity (< 0.12 % CPU even if activity restarts every second),
+and halves idle memory. **Do it** (also applies to Wayland; recorded as a candidate there).
+
+**Corollary 5 (pixel format).** aer's canvas is premultiplied ARGB8888 in native 32-bit words,
+i.e. bytes B,G,R,A in memory on little-endian. IOSurface pixel format `'BGRA'` and Core Graphics
+`kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little` describe exactly that layout, so
+the renderer writes the surface directly with no conversion pass. Opaque windows set
+`layer.opaque = YES` so the compositor may skip blending.
+
+## 2. Frame pacing
+
+Rendering more often than the display refreshes is wasted work: renders per second
+`r = min(f_change, f)`. Linux gets the bound from `wl_surface.frame`. Options on macOS:
+
+| Option | Idle cost | Threads | Availability |
+|---|---|---|---|
+| CVDisplayLink | callbacks every vsync while running | +1 thread | all versions, deprecated in 15 |
+| `NSView.displayLink` (CADisplayLink) | none when paused | 0 | macOS 14+ |
+| one-shot timer to `t_last + 1/f` | none when unarmed | 0 | all versions |
+
+**Proposition 6.** With the one-shot timer armed only when a frame is pending and less than `1/f`
+has passed since the last commit, renders per second ≤ `f`, idle wakeups = 0, and added latency ≤
+`1/f` (the same bound as a vsync callback, since Core Animation composites at vsync regardless).
+It needs no thread and no version check. **Choose the one-shot timer**, `f` from
+`NSScreen.maximumFramesPerSecond`. Revisit CADisplayLink only if measured latency on hardware is
+worse than kitty/Ghostty/Terminal.app.
+
+## 3. Event loop and wakeups
+
+Sources: PTY masters, window-server events (Mach port inside the CFRunLoop), timers (blink, key
+repeat is native on macOS, frame pacing, synchronized-output timeout), SIGCHLD/SIGINT/SIGTERM,
+config file changes.
+
+**Proposition 7 (zero idle wakeups).** If every source is a blocking kernel wait (kqueue filters
+for fds, timers, signals and vnodes; the window server's Mach port for events) and timers are
+armed only while their effect is visible, a process with no input, no output and no visible
+blink performs no wakeups. Proof: a wakeup requires a ready source; none is ready by assumption.
+
+**Design.** One thread. The shared loop (`src/app/loop.c`) gets a kqueue backend with the same
+API as epoll (fds, timers, signals, file watch). AppKit owns the thread's CFRunLoop; the kqueue
+descriptor itself is pollable, so it is registered once as a `CFFileDescriptor` source in
+`kCFRunLoopCommonModes`. A wakeup is: Mach message *or* kqueue readable → one `kevent(…, 0)`
+drain → callbacks. Common modes keep PTY output flowing during live resize and menu tracking.
+
+**Proposition 8 (syscalls per wake).** Linux: `epoll_wait` + work. macOS: `mach_msg` (run loop
+wait) + `kevent` drain + work, i.e. one extra syscall per wake. Under a flood the PTY read
+drains up to the existing budget per wake (shared code), so the overhead per byte is
+`≤ 1 syscall / budget` → negligible (< 0.5 % at a 64 KiB budget: a syscall
+costs ~1 µs, parsing 64 KiB at 270 MiB/s ~231 µs).
+
+**Lemma 9 (no second thread for PTYs).** A reader thread would add one cross-thread wake (≥ 2
+context switches) per batch on top of the main-thread wake that must happen anyway to render, so
+it can only add work for a terminal whose parse and render run on the main thread. Single
+thread is optimal under this design.
+
+**Signals.** kqueue `EVFILT_SIGNAL` records delivery attempts even for ignored signals. SIGINT and
+SIGTERM are set to `SIG_IGN` and observed via kqueue. SIGCHLD keeps its default disposition (an
+ignored SIGCHLD would auto-reap children and break `waitpid` status). The kqueue filter still
+reports it.
+
+## 4. Text
+
+**Rasterisation.** Core Text draws glyphs into an 8-bit alpha-only `CGBitmapContext`
+(`kCGImageAlphaOnly`, 1 B/px), the same coverage format FreeType produces, so the cache, renderer
+and blending are shared. Colour glyphs (Apple Color Emoji) are drawn into a BGRA premultiplied
+context (Corollary 5), the `aer_glyph.color` path. Font smoothing (stem darkening) is off by
+default, matching macOS ≥ 10.14 system defaults.
+
+**Proposition 10 (rasterisation is off the hot path).** Glyph cache misses ≤ distinct
+`(codepoint, style)` pairs seen, which is bounded by the working set (~100 for ASCII TUIs, a few
+thousand for CJK). Each miss costs one Core Text draw (tens of µs). Each hit is the shared hash
+lookup. So steady-state cost per frame is independent of the platform rasteriser. The ASCII fast
+path is preserved because the rasteriser sits behind `aer_font_glyph`.
+
+**Fallback.** `CTFontCreateForString` gives the system fallback chain per code point (the
+fontconfig equivalent), cached per code point like Linux.
+
+**Discovery cost.** fontconfig needs a match cache on Linux (~15–20 ms). `CTFontCreateWithName`
+resolves through the system font server's in-memory database, so no aer cache file is needed on
+macOS. To be measured.
+
+## 5. Keyboard
+
+macOS reports virtual key codes (`kVK_*`, layout independent, like evdev codes) and characters
+from the active layout. A static 128-entry table maps `kVK_*` → evdev code, which reuses the
+shared PC-101 base-key logic of the kitty protocol encoder. `charactersIgnoringModifiers` gives
+`base`/`shifted`. Function and navigation keys map to the XKB keysym values the shared encoder
+already uses. Text and IME go through `NSTextInputClient` (`insertText:`, `setMarkedText:`), which
+map 1:1 onto the window interface's `ime_commit` and `ime_preedit`. The tables are pure C and
+are unit-tested on Linux.
+
+Option is Alt for the terminal (configurable later). Command is Super and stays reserved for
+standard macOS shortcuts (⌘C, ⌘V, ⌘Q, ⌘W, ⌘T, ⌘N, ⌘,), mapped onto the existing key actions.
+
+## 6. Dependencies removed or replaced on macOS
+
+| Linux | macOS | Reason |
+|---|---|---|
+| Wayland + xdg-shell | AppKit `NSWindow` + `CALayer` | native window |
+| xkbcommon (keysyms, names) | in-tree keysym constants + name table | no third-party library; the name table is tested against xkbcommon on Linux |
+| FreeType + fontconfig | Core Text + Core Graphics | system rasteriser and fallback |
+| epoll, timerfd, signalfd, inotify | kqueue (one fd, all filters) | kernel API |
+| D-Bus notifications | `UNUserNotificationCenter` (needs a bundle id) | native |
+| portal colour scheme | `NSApp.effectiveAppearance` KVO | native |
+| wl_shm | IOSurface | zero copy (§1) |
+
+No GUI framework beyond AppKit and Core Animation (which AppKit uses for every layer-backed view anyway).
+
+## 7. Startup model
+
+`T_first = T_dyld + T_appkit + max(T_shell, T_font) + T_window + T_render`. The Linux design already
+overlaps shell spawn and font discovery with the compositor round trip; the macOS layer keeps
+that ordering. `T_dyld` and `T_appkit` are fixed costs of every AppKit app (shared cache), so the
+measurable target is "first frame within a few ms of a minimal AppKit app on the same Mac". To be
+measured on hardware against Terminal.app, iTerm2, kitty, Alacritty, Ghostty and WezTerm (matched
+window size, font and shell, interleaved runs, confidence intervals, METHODOLOGY.md).
+
+## 8. Work order
+
+1. **Done/in progress on Linux (verifiable here):** portable loop API (fds, timers, signals, file
+   watch) with an epoll backend, used by the GUI and headless paths; xkbcommon removed from the
+   shared code (in-tree keysyms and name table, tested against xkbcommon); `kVK_*` translation
+   tables with tests.
+2. **Rough port (written here, built on a Mac):** kqueue loop backend, `src/mac/win_mac.m`
+   (window, IOSurface presentation, keyboard/IME, mouse, scroll, clipboard, title, appearance),
+   `src/font/font_ct.c`, CMake `APPLE` branch, app bundle.
+3. **On hardware:** build, run the test suite, then optimise each macOS part against this model:
+   first frame, idle footprint (`footprint`/`vmmap`), wakeups (`powermetrics`, Activity Monitor
+   energy), throughput, latency (typometer-style), against the competitors above.

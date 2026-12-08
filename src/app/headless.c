@@ -7,8 +7,6 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/epoll.h>
-#include <sys/signalfd.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -19,10 +17,9 @@
 struct hl {
     aer_loop loop;
     aer_session s;
-    int sfd;
     int quit_sig;      /* SIGINT/SIGTERM that stopped the loop, 0 if none */
     bool stdin_open;
-    bool stdin_paused; /* removed from epoll while the PTY write queue is over half full */
+    bool stdin_paused; /* removed from the loop while the PTY write queue is over half full */
 };
 
 static void on_stdin(void *ctx, int fd, uint32_t ev);
@@ -30,24 +27,24 @@ static void on_stdin(void *ctx, int fd, uint32_t ev);
 static void update_pty_interest(struct hl *h)
 {
     if (h->s.pty.master < 0) return;
-    /* Backpressure: a level-triggered stdin left in epoll would spin while we refuse to read. */
+    /* Backpressure: a level-triggered stdin left in the loop would spin while we refuse to read. */
     bool full = h->s.in_pend || aer_pty_pending(&h->s.pty) > AER_PTY_WQ_CAP / 2;
     if (h->stdin_open && full && !h->stdin_paused) {
         aer_loop_del(&h->loop, 0);
         h->stdin_paused = true;
     } else if (h->stdin_open && !full && h->stdin_paused) {
-        h->stdin_paused = aer_loop_add(&h->loop, 0, EPOLLIN, on_stdin, h) < 0;
+        h->stdin_paused = aer_loop_add(&h->loop, 0, AER_EV_IN, on_stdin, h) < 0;
     }
     aer_loop_mod(&h->loop, h->s.pty.master,
-                EPOLLIN | (aer_session_want_write(&h->s) ? EPOLLOUT : 0u));
+                AER_EV_IN | (aer_session_want_write(&h->s) ? AER_EV_OUT : 0u));
 }
 
 static void on_pty(void *ctx, int fd, uint32_t ev)
 {
     struct hl *h = ctx;
     (void)fd;
-    if (ev & EPOLLOUT) aer_session_flush(&h->s);
-    if (ev & (EPOLLIN | EPOLLHUP | EPOLLERR)) {
+    if (ev & AER_EV_OUT) aer_session_flush(&h->s);
+    if (ev & (AER_EV_IN | AER_EV_HUP | AER_EV_ERR)) {
         bool more;
         aer_session_pump(&h->s, &more);
     }
@@ -74,18 +71,14 @@ static void on_stdin(void *ctx, int fd, uint32_t ev)
     update_pty_interest(h);
 }
 
-static void on_signal(void *ctx, int fd, uint32_t ev)
+static void on_signal(void *ctx, int signo)
 {
     struct hl *h = ctx;
-    (void)ev;
-    struct signalfd_siginfo si;
-    while (read(fd, &si, sizeof si) == (ssize_t)sizeof si) {
-        if (si.ssi_signo == SIGCHLD) {
-            if (aer_pty_reap(&h->s.pty) == 1) h->s.exited = true;
-        } else {
-            h->loop.quit = true; /* SIGINT/SIGTERM */
-            h->quit_sig = (int)si.ssi_signo;
-        }
+    if (signo == SIGCHLD) {
+        if (aer_pty_reap(&h->s.pty) == 1) h->s.exited = true;
+    } else {
+        h->loop.quit = true; /* SIGINT/SIGTERM */
+        h->quit_sig = signo;
     }
 }
 
@@ -111,27 +104,20 @@ static void dump_screen(const aer_term *t, FILE *out)
 
 int aer_headless_main(const char *const *argv, uint16_t cols, uint16_t rows)
 {
-    struct hl h = { .sfd = -1, .stdin_open = true };
-    sigset_t mask;
-    sigemptyset(&mask);
-    sigaddset(&mask, SIGCHLD);
-    sigaddset(&mask, SIGINT);
-    sigaddset(&mask, SIGTERM);
-    sigprocmask(SIG_BLOCK, &mask, NULL);
+    struct hl h = { .stdin_open = true };
     signal(SIGPIPE, SIG_IGN);
-
-    if (aer_loop_init(&h.loop) < 0) { perror("aer: epoll"); return 1; }
-    h.sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
-    int r = aer_session_start(&h.s, argv, NULL, cols, rows, 4u << 20);
-    if (h.sfd < 0 || r < 0) {
-        fprintf(stderr, "aer: cannot start session: %s\n", strerror(r < 0 ? -r : errno));
+    static const int sigs[] = { SIGCHLD, SIGINT, SIGTERM };
+    if (aer_loop_init(&h.loop) < 0) { perror("aer: event loop"); return 1; }
+    int sr = aer_loop_signals(&h.loop, sigs, 3, on_signal, &h);
+    int r = sr < 0 ? -errno : aer_session_start(&h.s, argv, NULL, cols, rows, 4u << 20);
+    if (r < 0) {
+        fprintf(stderr, "aer: cannot start session: %s\n", strerror(-r));
         return 1;
     }
-    aer_loop_add(&h.loop, h.sfd, EPOLLIN, on_signal, &h);
-    aer_loop_add(&h.loop, h.s.pty.master, EPOLLIN, on_pty, &h);
+    aer_loop_add(&h.loop, h.s.pty.master, AER_EV_IN, on_pty, &h);
     int fl = fcntl(0, F_GETFL);
     if (fl < 0 || fcntl(0, F_SETFL, fl | O_NONBLOCK) < 0 ||
-        aer_loop_add(&h.loop, 0, EPOLLIN, on_stdin, &h) < 0)
+        aer_loop_add(&h.loop, 0, AER_EV_IN, on_stdin, &h) < 0)
         h.stdin_open = false; /* e.g. /dev/null cannot be polled: treat as closed */
     if (!h.stdin_open) {
         uint8_t eot = 4;
@@ -157,7 +143,6 @@ int aer_headless_main(const char *const *argv, uint16_t cols, uint16_t rows)
     dump_screen(h.s.term, stdout);
     int st = h.s.pty.exit_status;
     aer_session_stop(&h.s);
-    close(h.sfd);
     aer_loop_fini(&h.loop);
     if (fl >= 0) fcntl(0, F_SETFL, fl); /* stdin may be the user's tty: restore its flags */
     if (h.quit_sig) return 128 + h.quit_sig; /* interrupted run is never reported as success */

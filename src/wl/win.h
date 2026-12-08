@@ -63,6 +63,12 @@ int aer_win_dispatch(aer_win *w, bool readable); /* after polling; -1 if the con
 void aer_win_timer(aer_win *w);          /* timer fd readable */
 void aer_win_fd_ready(aer_win *w, int fd); /* an fd from watch_fd became ready (or hung up) */
 
+/* Hand the window the application's event loop. Backends whose events arrive on aer_win_fd
+ * (Wayland) ignore it; backends with their own run loop (macOS) install a wait hook so PTYs,
+ * timers and window events are served by one blocking wait. */
+struct aer_loop;
+void aer_win_bind_loop(aer_win *w, struct aer_loop *loop);
+
 const aer_win_state *aer_win_get_state(const aer_win *w);
 bool aer_win_has_ssd(const aer_win *w);  /* compositor draws decorations */
 
