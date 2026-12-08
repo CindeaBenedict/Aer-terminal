@@ -377,3 +377,25 @@ Next (E19b): decide plainness at write time with per-row metadata maintained onl
 writer (every other row mutation clears it). This removes detection and the trim pass for plain
 rows; non-plain rows take the base path unchanged. A debug/test verifier checks each fast
 decision against the full detector.
+
+## E20 — branch-free glyph blend (vectorises) — ACCEPTED (macOS arm64 measured; Linux x86-64 owed)
+Profile (Time Profiler, `bench_render` warm frames at scale 2.0, Apple M2 Pro): `aer_render_row`
+46 % self, `aer_blend_mask` 28 %. Clang reported the glyph loop as not vectorised ("not
+beneficial"): its per-pixel branch (coverage 255 → store, 0 → skip, else blend) blocks it.
+Cost model: per glyph pixel one byte load, a branch and, for partial coverage, 3 div255 and the
+alpha term; with no branch the loop runs 16 pixels per NEON iteration.
+Lemma: `div255(255·x) = x` for x in 0..255. For 1 ≤ x ≤ 255, 255x = 256x − x ∈ [256(x−1), 256x), so
+(255x) >> 8 = x − 1 and (255x + 1 + x − 1) >> 8 = x; for x = 0, (0 + 1 + 0) >> 8 = 0. ∎
+Hence `blend(d, rgb, 0)` = d on every channel including alpha (0 + div255(255·d_a) = d_a), and
+`blend(d, rgb, 255)` = 0xff000000 | rgb for 24-bit rgb (255 + div255(0) = 255). Change: the loop is
+`dst[i] = blend(dst[i], rgb, src[i])`, with `rgb &= 0xffffff` at entry so the identity holds for
+any argument. Vectorised: arm64 width 16; x86-64 `-march=x86-64` (SSE2) width 4, where the old
+loop was not vectorised either (cross-compile remark, not measured).
+Verification: `test_blend_exact_ends` checks both identities over all 65 536 (pixel byte, colour
+byte) pairs with junk above bit 23 of the colour; mutant `div255(x) = (x + (x >> 8)) >> 8` is
+caught (with 4 older render checks). `bench_render` checksums identical for ascii, mixed, unicode.
+Gates: AppleClang 21 debug, ASan+UBSan, release 15/15, 0 warnings (no GCC on macOS: `gcc` is
+Apple clang; GCC and Linux runs owed).
+A/B (`docs/benchmarks/mac/render-2026-12-08/ab-e20-branchfree-blend.json`, 15 rounds, warm
+frames per second at scale 2.0, canvas 1300×810): **mixed +16.7 % [1.141, 1.210], unicode
++13.9 % [1.061, 1.206], sgr +12.2 % [1.095, 1.179]**, ascii +8.1 % [1.048, 1.137]; no regression.

@@ -51,6 +51,7 @@ static void fill_over(aer_canvas *cv, int x, int y, int w, int h, uint32_t rgb, 
 void aer_blend_mask(aer_canvas *cv, int x, int y, const aer_glyph *g, uint32_t rgb)
 {
     if (!g || !g->alpha) return;
+    rgb &= 0xffffff;
     int x0 = x, y0 = y, w = g->w, h = g->h;
     if (!clip(cv, &x0, &y0, &w, &h)) return;
     if (g->color) {
@@ -73,11 +74,10 @@ void aer_blend_mask(aer_canvas *cv, int x, int y, const aer_glyph *g, uint32_t r
     for (int j = 0; j < h; j++) {
         const uint8_t *src = g->alpha + (ptrdiff_t)(y0 - y + j) * g->pitch + (x0 - x);
         uint32_t *dst = cv->px + (ptrdiff_t)(y0 + j) * cv->stride + x0;
-        for (int i = 0; i < w; i++) {
-            uint32_t a = src[i];
-            if (a == 255) dst[i] = 0xff000000u | rgb;
-            else if (a) dst[i] = blend(dst[i], rgb, a);
-        }
+        /* Branch-free, so it vectorises: blend() is exactly the identity at coverage 0 and exactly
+         * 0xff000000|rgb at 255, because div255(255x) == x for x in 0..255 (proof: E20 in
+         * docs/performance/EXPERIMENTS.md; exhaustive check in tests/render). */
+        for (int i = 0; i < w; i++) dst[i] = blend(dst[i], rgb, src[i]);
     }
 }
 

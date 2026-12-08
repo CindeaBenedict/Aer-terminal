@@ -134,8 +134,35 @@ static void test_rounded_and_clip(void)
     CHECK(px(W - 1, H - 1) == 0xffffff);
 }
 
+/* E20: the branch-free glyph blend equals the old branches exactly at coverage 0 (pixel kept) and
+ * 255 (0xff000000|rgb stored). Each channel depends only on its own byte, so a pixel with all four
+ * channels v and a colour with all three channels c, over every (v, c), covers the whole domain;
+ * the colour also carries junk above bit 23, which must not reach the pixel. */
+static void test_blend_exact_ends(void)
+{
+    uint8_t cov;
+    const aer_glyph g = { .left = 0, .top = 0, .w = 1, .h = 1, .pitch = 1, .alpha = &cov };
+    uint32_t one;
+    aer_canvas c1 = { &one, 1, 1, 1 };
+    int bad = 0;
+    for (uint32_t v = 0; v < 256; v++)
+        for (uint32_t c = 0; c < 256; c++) {
+            uint32_t d = v * 0x01010101u, rgb = c * 0x010101u;
+            cov = 0;
+            one = d;
+            aer_blend_mask(&c1, 0, 0, &g, rgb | 0x5a000000u);
+            bad += one != d;
+            cov = 255;
+            one = d;
+            aer_blend_mask(&c1, 0, 0, &g, rgb | 0x5a000000u);
+            bad += one != (0xff000000u | rgb);
+        }
+    CHECK(bad == 0);
+}
+
 int main(void)
 {
+    test_blend_exact_ends();
     test_palette_contrast();
     test_row_basic();
     test_opacity_and_spans();
