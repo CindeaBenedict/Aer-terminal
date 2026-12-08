@@ -394,6 +394,8 @@ Checklist (scripted with System Events and a CoreGraphics event tool):
 - Notifications (2026-12-09, owner reported "no banner"): permission authorised, alerts on, banner
   style; requests are accepted and macOS lists them as delivered (Notification Centre). A Focus
   mode was active in the menu bar during both checks, which suppresses banners. aer's side works.
+  Owner re-check with Focus off: banner appeared. ✔ Owner re-check of one-row scrolling on a
+  physical trackpad: smooth. ✔
 - Intel Macs (2026-12-09): x86_64 build (`-DCMAKE_OSX_ARCHITECTURES=x86_64`) compiles with no
   warnings, passes 16/16 tests under Rosetta 2, and the GUI starts and runs a shell (`uname -m`
   = x86_64). Native Intel hardware: not available (performance not measured there).
