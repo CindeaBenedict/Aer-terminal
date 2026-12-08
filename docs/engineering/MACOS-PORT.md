@@ -358,6 +358,7 @@ it materially. "Floor" means a cost outside aer's code, measured on the same mac
 | Idle wakeups | 0 in aer's code | 0 | No timers; kqueue wake only on input (Prop. 11). |
 | Flood throughput | 59–74 MiB/s | ~1 KiB PTY round trip (Prop. 14) | `T = (N/q)·L`; a reader thread only lengthens L (E22, −30 to −40 %). |
 | Key → commit | p50 0.23 ms, p99 8.5 ms | one 120 Hz frame (8.3 ms) | p99 is frame pacing; aer's own work per keystroke is one damaged row (~50 µs render). |
+| Binary size | 338 792 B stripped (arm64, -O3, -dead_strip) | 2 MiB stretch goal | 214 KB is code; -O2 saves 16 KB (one 16 KiB page) and risks the vectorised paths, so not taken. The .app is 352 KB. |
 | Warm full frame | 0.26–0.34 ms (scale 2) | — | `aer_blend_mask` is ~90 % and branch-free and vectorised (E20), over tight boxes (E21); 16-bit lanes lose (E23). Rendering is damage-driven per row, so this cost is not the largest term of any user-visible metric above: stop condition met. |
 
 Conclusion for this machine: every measured user-visible metric is at, or within a frame of, a
