@@ -475,7 +475,9 @@ bound for unicode? Evidence:
 - Same batch, 4 interleaved runs of 64 MiB each (`throughput-2026-12-09/cooked-vs-raw.txt`):
   unicode cooked 1.18–1.78 s vs ascii cooked 1.55–2.25 s; a raw child tty changes neither
   clearly. Background load (browser ~230 % CPU) makes run-to-run spread 2×.
-Conclusion: no reproducible unicode-specific penalty; the 2× gap in the comparison is within this
+**Corrected the same day on a quiet machine (EXPERIMENTS "Quiet-machine re-baseline"): there is a
+real unicode penalty, 64.8 vs 94.6 MiB/s, and aer's parse is ~half of unicode wall time; the
+loaded-machine conclusion below is withdrawn.** Original (loaded) conclusion: no reproducible unicode-specific penalty; the 2× gap in the comparison is within this
 machine's noise between runs. By Prop. 14, `T = (N/q)(L + a(q))` where `a(q)` is aer's work per
 read: aer's share is ~1/3, so a 20 % faster unicode parse would give at most ~7 % throughput,
 below the 1.05 CI-bound acceptance rule at the present noise; not attempted. Revisit on a quiet

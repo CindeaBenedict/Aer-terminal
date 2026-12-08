@@ -32,6 +32,10 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
   key skips frame pacing (Prop. 15), key→commit p95 8.1 → 2.1 ms, 6/6 rounds. Idle memory: aer's
   own heap is ~0.7 MB of 22 MB. Key latency decomposed after E27 (MACOS-PORT "Key latency after
   E27"): aer's round trip equals the bare PTY floor; stop condition met for input latency.
+  Quiet-machine re-baseline: floods are not at the kernel floor (ascii 94.6, unicode 64.8 vs bare
+  ~165 MiB/s); unicode parse is the gap. E28 (ThinLTO) and E29 (dirty mark per run) rejected;
+  next candidate is the run-based text-printing design in EXPERIMENTS (shared core, needs owner
+  priority and the fuzz gate).
 - **Next:**
   1. Remaining hardware checklist above.
   2. Linux: gates pass in a Colima VM (gcc/clang × debug/ASan+UBSan, 18/18). E20's Linux effect is

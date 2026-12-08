@@ -524,3 +524,36 @@ rounds, AC power).
 | E27 | 0.36–0.38 ms | 1.30–2.97 ms | 4.94–8.83 ms |
 p95 median 8.09 → 2.06 ms (3.9×), better in 6/6 rounds (p = 0.031), p99 better in 6/6. Gates:
 macOS debug, sanitize, release 16/16.
+
+## Quiet-machine re-baseline (2026-12-09, browser closed, AC power)
+`ab3.py`, 8 rounds, HEAD build: ascii 94.6 MiB/s (sd 37 ms of 338), unicode 64.8 (sd 6.8 of 494),
+sgr 95.0, scroll 90.6. Bare PTY floor (`throughput-2026-12-09/ptydrain.c`, cat → bare reader,
+no parsing): 162–164 MiB/s ascii, 168–171 unicode. So on a quiet machine aer is *not* at the
+kernel floor for floods: per MiB, unicode 15.4 ms = ~6 ms floor + 8.1 ms read+parse (`pump_ms`)
++ 0.5 ms render + loop; ascii 10.6 ms = 6 + 4.3 + 0.3 + loop. The earlier "no unicode penalty"
+note (MACOS-PORT, Unicode floods) was noise from a loaded machine; corrected there. Core alone
+(`bench_ch.c`, 1015-byte feeds as the PTY delivers, 80×24): unicode 193 MiB/s (5.2 ms/MiB,
+~8 ns per cell), ascii 379 MiB/s (2.6 ms/MiB). Profile of the core on unicode: print_text 23 %,
+print_ascii 11 %, memmove 11 %, wcwidth 11 %, scrollback push 16 %, parser_feed 8 %.
+
+## E28 — ThinLTO release build — REJECTED (screening)
+`-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON`: core unicode 183.4–184.2 → 189.7–191.7 MiB/s (+3.5 %,
+5 rounds, one outlier 162), ascii unchanged. Core is ~35 % of unicode wall time, so ≈ +1 % end to
+end: below the acceptance rule. Not taken.
+
+## E29 — one dirty mark per run in aer_grid_print_text — REJECTED
+Hypothesis: the per-character `t->dirty[cy] = 1` byte store may alias every field of `t`, forcing
+reloads of cx/cy/pending_wrap/rows each character. Deferred the mark to once per run (flushed
+before any call that can move rows). Core, 6 interleaved rounds, 1015-byte feeds: unicode
++0.6–2.2 % (median +1.0 %), ascii ±0.6 %. Not significant at the end-to-end scale. Reverted.
+
+Two rejections on the unicode-parse bottleneck: stop micro-tuning. Alternative design (not
+started, needs owner priority since it changes the shared core and needs the fuzz gate):
+**run-based text printing.** Decode a whole printable run (mixed ASCII and UTF-8) into a small
+code point + width buffer first (NEON/SSE2 classification of ASCII bytes, scalar for multibyte,
+widths via the O(1) table), then write the run's cells with one row lookup, one `fix_halves`
+for the span (interior checks are superseded: proof sketch: each per-character right-edge blank
+lands on the next character's first cell, which is then overwritten), one dirty mark and one
+cursor update. Cost model: per cell from ~8 ns toward the ascii bulk path's ~2.6 ns; bound on the
+end-to-end gain from Prop. 14 with the measured split: unicode 15.4 → ≥ 11.8 ms/MiB, at most
++30 % unicode throughput, ascii unchanged.
