@@ -23,6 +23,8 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
 - **Checked on hardware (owner-approved screen session):** ⌘C, full screen (fixed: Window menu),
   dark/light with `theme = system`, dead-key composition, pixel scrolling; comparison: aer 78.6 /
   Terminal.app 19.9 / iTerm2 10.2 MiB/s ascii, 38.6 / 17.7 / 2.0 unicode (MACOS-PORT.md §10.y).
+- **Owner sign-off (2026-12-09):** the Apple Silicon port is confirmed complete and optimised;
+  goal closed. Remaining ideas (run-based printing) stay recorded in EXPERIMENTS as optional.
 - **Scope decision (owner, 2026-12-09):** the Mac target is Apple Silicon only; no Intel Mac is
   available or required, and the owner considers Linux performance settled. Linux timing of E20
   and native Intel measurements are closed as out of scope (x86_64 build still passes 16/16
