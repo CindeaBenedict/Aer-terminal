@@ -557,3 +557,19 @@ lands on the next character's first cell, which is then overwritten), one dirty 
 cursor update. Cost model: per cell from ~8 ns toward the ascii bulk path's ~2.6 ns; bound on the
 end-to-end gain from Prop. 14 with the measured split: unicode 15.4 → ≥ 11.8 ms/MiB, at most
 +30 % unicode throughput, ascii unchanged.
+
+## E30 — branch-free UTF-8 decode in the text fast path — REJECTED
+Hypothesis: in mixed text the sequence length changes per character, so the decoder's length
+branches mispredict (~4 ns each on M2), a large part of the ~8 ns per unicode cell. Change: a
+table-driven decoder (length from `lead >> 3`, masks/shifts/range bounds per length, one validity
+test) for the first n−4 bytes; the old chain for the last three. Core, 5 interleaved rounds,
+1015-byte feeds, 80×24: unicode 191.7–194.7 → 138.5–163.4 MiB/s (−16 %), ascii unchanged.
+Reverted. Lesson: the table loads and the work done for all lengths cost more than the branches
+saved, so misprediction is not the dominant unicode cost either.
+
+Status of the unicode-parse bottleneck: three hypotheses measured and rejected (call overhead
+E28 +3.5 % core, aliasing reloads E29 +1 %, mispredicted length branches E30 −16 %). The
+run-based design above attacks per-cell bookkeeping, which E29 already suggests is small. Next
+step before any further change: attribute the ~8 ns per cell with hardware counters
+(instructions, branch misses, L1D misses per cell; Instruments "CPU Counters"), then pick the
+term that dominates. Until then no further micro-changes on this path.
