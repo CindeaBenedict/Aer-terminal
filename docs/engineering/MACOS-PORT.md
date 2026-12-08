@@ -381,9 +381,15 @@ iTerm2 3.7.7, aer release at 6735b4d.
 Checklist (scripted with System Events and a CoreGraphics event tool):
 - ⌘C: drag-selecting `COPYME-12345` and ⌘C put exactly that text on the clipboard. ✔
 - ⌘V, live resize: see STATUS (checked earlier). ✔
-- Trackpad-style scrolling (pixel-unit scroll events): scrolls back through scrollback. ✔ The
-  distance per synthetic event was larger than the code's `dy / 10` predicts; check the feel on a
-  real trackpad (open).
+- Trackpad-style scrolling (pixel-unit scroll events): scrolls back through scrollback. ✔
+  Rate fixed (2026-12-09): the GUI moves 3 rows per "line" and precise deltas are points, so
+  `dy / 10` gave 0.3 rows/point, ~4× the finger at 13.5 pt cells (800 pt of synthetic scrolling
+  moved ~240 rows). Now `lines = dy / (3 · cell_pt)`, cell height from the cursor rect (rounded up
+  to whole points, ≤ 4 % slow): the same 800 pt moved 56–57 rows, predicted 800 / 14 = 57.1.
+  Feel on a physical trackpad not yet confirmed by a person.
+- Intel Macs (2026-12-09): x86_64 build (`-DCMAKE_OSX_ARCHITECTURES=x86_64`) compiles with no
+  warnings, passes 16/16 tests under Rosetta 2, and the GUI starts and runs a shell (`uname -m`
+  = x86_64). Native Intel hardware: not available (performance not measured there).
 - Full screen: **was missing** (no menu item, so ⌃⌘F did nothing). Fixed: standard Window menu
   with Minimize ⌘M and Enter Full Screen ⌃⌘F. Shell size 31×107 → 82×274 → 31×107. ✔
 - Dark/light: with `theme = system`, aer switches live within 2 s both ways. ✔ (Default theme is

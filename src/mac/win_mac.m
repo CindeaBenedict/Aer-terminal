@@ -353,8 +353,12 @@ static int button_of(NSEvent *e)
     if (!w->h.scroll) return;
     NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
     double dy = [e scrollingDeltaY];
-    /* Same scale as Wayland: 1.5 lines per wheel notch, 10 units of continuous scroll a line. */
-    double lines = [e hasPreciseScrollingDeltas] ? -dy / 10.0 : -dy * 1.5;
+    /* Trackpad deltas are points; the GUI moves 3 rows per "line". For the text to follow the
+     * finger (rows = dy / cell height in points), a line is 3 cell heights; the cell height comes
+     * from the cursor rect the GUI sets each frame (rounded up to whole points, so <= 4 % slow).
+     * Was dy / 10: 0.3 rows per point, ~4x the finger at 13.5 pt cells. Wheel notches unchanged. */
+    double cell = w->ime_rect.size.height > 0 ? w->ime_rect.size.height : 10.0 / 3.0;
+    double lines = [e hasPreciseScrollingDeltas] ? -dy / (3.0 * cell) : -dy * 1.5;
     if (lines != 0) w->h.scroll(w->h.ud, p.x, p.y, lines, aer_mac_mods([e modifierFlags]));
 }
 @end

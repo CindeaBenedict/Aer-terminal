@@ -23,7 +23,7 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
 - **Checked on hardware (owner-approved screen session):** ⌘C, full screen (fixed: Window menu),
   dark/light with `theme = system`, dead-key composition, pixel scrolling; comparison: aer 78.6 /
   Terminal.app 19.9 / iTerm2 10.2 MiB/s ascii, 38.6 / 17.7 / 2.0 unicode (MACOS-PORT.md §10.y).
-- **Open on hardware:** notification banner unseen (allowed and accepted without error; a Focus mode was on), real-trackpad scroll feel, Intel Macs.
+- **Open on hardware:** notification banner unseen (allowed and accepted without error; a Focus mode was on), scroll feel by a person on a physical trackpad (rate now 1:1 by construction), native Intel hardware (x86_64 build passes 16/16 under Rosetta).
 - **E22 (reader thread, D1) rejected:** built in full and measured on AC power; three variants were
   30–40 % slower on floods. The macOS PTY moves ~1 KiB per writer/reader round trip (Prop. 14),
   so flood throughput is bounded by the kernel round trip; the single-thread loop stays.
