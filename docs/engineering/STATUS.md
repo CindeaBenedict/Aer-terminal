@@ -23,7 +23,10 @@ Blocker B-MAC is **lifted**: the macOS port builds, passes and runs. Details and
 - **Checked on hardware (owner-approved screen session):** ⌘C, full screen (fixed: Window menu),
   dark/light with `theme = system`, dead-key composition, pixel scrolling; comparison: aer 78.6 /
   Terminal.app 19.9 / iTerm2 10.2 MiB/s ascii, 38.6 / 17.7 / 2.0 unicode (MACOS-PORT.md §10.y).
-- **Open on hardware:** native Intel hardware (x86_64 build passes 16/16 under Rosetta).
+- **Scope decision (owner, 2026-12-09):** the Mac target is Apple Silicon only; no Intel Mac is
+  available or required, and the owner considers Linux performance settled. Linux timing of E20
+  and native Intel measurements are closed as out of scope (x86_64 build still passes 16/16
+  under Rosetta; GCC Linux builds keep the pre-E20 blend loop).
 - **E22 (reader thread, D1) rejected:** built in full and measured on AC power; three variants were
   30–40 % slower on floods. The macOS PTY moves ~1 KiB per writer/reader round trip (Prop. 14),
   so flood throughput is bounded by the kernel round trip; the single-thread loop stays.
