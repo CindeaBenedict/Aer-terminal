@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aer — a small, fast native terminal</title>
+<meta name="description" content="aer is a small, fast native terminal for macOS (Apple Silicon) and Linux, written in C.">
+<link rel="icon" href="assets/favicon.png">
+<style>
+  :root {
+    --ink: #1c1d22; --graphite: #383943; --muted: #6b6e78; --line: #e3e4e8;
+    --paper: #f6f6f8; --card: #ffffff; --red: #da0f13;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #ececf0; --graphite: #c7cad2; --muted: #9a9daa; --line: #2c2d35;
+            --paper: #15161a; --card: #1d1e24; --red: #e1161a; }
+    .wordmark { filter: invert(1) hue-rotate(180deg); }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+         font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 56px 24px 40px; }
+  header { display: flex; align-items: center; gap: 20px; }
+  header img.icon { width: 72px; height: 72px; }
+  .wordmark { height: 56px; width: auto; }
+  h1 { font-size: 34px; line-height: 1.15; letter-spacing: -0.02em; margin: 40px 0 12px; max-width: 18em; }
+  .lede { color: var(--muted); font-size: 18px; max-width: 34em; margin: 0; }
+  .version { margin: 28px 0 12px; font-size: 14px; color: var(--muted); }
+  .version b { color: var(--ink); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
+  .card h2 { font-size: 20px; margin: 0 0 2px; }
+  .card p.req { color: var(--muted); font-size: 14px; margin: 0 0 18px; }
+  a.btn { display: inline-block; background: var(--ink); color: var(--paper); text-decoration: none;
+          font-weight: 600; padding: 11px 18px; border-radius: 10px; }
+  a.btn:hover { background: var(--red); color: #fff; }
+  a.btn:focus-visible, a:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+  .alt { display: block; margin-top: 12px; font-size: 14px; }
+  a { color: var(--ink); }
+  .dot { color: var(--red); }
+  section.notes { margin-top: 48px; }
+  section.notes h2 { font-size: 20px; margin: 32px 0 8px; }
+  ol, ul { padding-left: 22px; margin: 8px 0; }
+  li { margin: 4px 0; }
+  code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card);
+         border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+        overflow-x: auto; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img class="icon" src="assets/icon.png" alt="">
+    <img class="wordmark" src="assets/wordmark.png" alt="aer.">
+  </header>
+
+  <h1>A small, fast native terminal<span class="dot">.</span></h1>
+  <p class="lede">Written in C. No web view, no background services, no network requests.
+    The whole app is a download of a few hundred kilobytes.</p>
+
+  <p class="version" id="version">Latest test build: <b>loading…</b></p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>macOS</h2>
+      <p class="req">Apple Silicon (M1 or later) · macOS 11 or newer</p>
+      <a class="btn" id="mac-dmg" href="https://github.com/CindeaBenedict/Aer-terminal/releases">Download .dmg</a>
+      <a class="alt" id="mac-zip" href="https://github.com/CindeaBenedict/Aer-terminal/releases">or the .zip</a>
+    </div>
+    <div class="card">
+      <h2>Linux</h2>
+      <p class="req">x86_64 · Wayland desktop</p>
+      <a class="btn" id="linux-deb" href="https://github.com/CindeaBenedict/Aer-terminal/releases">Download .deb</a>
+      <a class="alt" id="linux-tar" href="https://github.com/CindeaBenedict/Aer-terminal/releases">or the portable .tar.gz</a>
+    </div>
+  </div>
+
+  <section class="notes">
+    <h2>Opening it on a Mac for the first time</h2>
+    <p>Test builds are not yet signed with an Apple Developer ID, so macOS blocks the first launch.</p>
+    <ol>
+      <li>Open the <code>.dmg</code> and drag <b>aer</b> onto <b>Applications</b>, then open it.</li>
+      <li>When macOS says it could not verify aer, click <b>Done</b>.</li>
+      <li>Open <b>System Settings → Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>.</li>
+    </ol>
+    <p>You only need to do this once.</p>
+
+    <h2>Installing on Linux</h2>
+    <pre>sudo apt install ./aer_*_amd64.deb</pre>
+    <p>Or unpack the <code>.tar.gz</code> and run <code>./install.sh</code> (installs to <code>~/.local</code>).</p>
+
+    <h2>Testing it</h2>
+    <p>Use it as your everyday terminal for a few days. Things worth trying: tabs and splits, the settings
+      tab (<code>⌘,</code> on Mac, <code>ctrl+,</code> on Linux), dark and light mode, pasting, resizing,
+      full screen, and programs like <code>vim</code>, <code>htop</code> or <code>git log</code>.</p>
+    <p><a class="btn" href="https://github.com/CindeaBenedict/Aer-terminal/issues/new?template=tester-report.md">Report a problem</a></p>
+  </section>
+
+  <footer>
+    aer is a test release. Checksums are listed in each release's <code>SHA256SUMS</code>.
+    · <a href="https://github.com/CindeaBenedict/Aer-terminal/releases">All releases</a>
+  </footer>
+</main>
+<script>
+  // Fill the buttons from the newest release (test builds are pre-releases, which /latest skips).
+  (async () => {
+    const v = document.getElementById("version");
+    try {
+      const r = await fetch("https://api.github.com/repos/CindeaBenedict/Aer-terminal/releases?per_page=1");
+      if (!r.ok) throw new Error(r.status);
+      const [rel] = await r.json();
+      if (!rel) throw new Error("none");
+      const pick = (suffix) => rel.assets.find((a) => a.name.endsWith(suffix));
+      const map = { "mac-dmg": "-macos-arm64.dmg", "mac-zip": "-macos-arm64.zip",
+                    "linux-deb": "_amd64.deb", "linux-tar": "-x86_64-linux.tar.gz" };
+      for (const [id, suffix] of Object.entries(map)) {
+        const a = pick(suffix);
+        if (a) document.getElementById(id).href = a.browser_download_url;
+      }
+      v.innerHTML = "Latest test build: <b></b> · " + new Date(rel.published_at).toLocaleDateString();
+      v.querySelector("b").textContent = rel.name || rel.tag_name;
+    } catch (e) {
+      v.innerHTML = 'Downloads are on the <a href="https://github.com/CindeaBenedict/Aer-terminal/releases">releases page</a>.';
+    }
+  })();
+</script>
+</body>
+</html>

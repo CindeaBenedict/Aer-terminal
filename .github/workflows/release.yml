@@ -1,0 +1,61 @@
+# Push a tag like v0.1.0 to build both platforms and publish a GitHub Release with the downloads.
+# The version in the file names comes from project(... VERSION) in CMakeLists.txt; keep the tag equal.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: # manual run: builds and keeps the files as workflow artifacts, no release
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04 # x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc cmake ninja-build pkg-config \
+            libfreetype-dev libfontconfig-dev libwayland-dev libxkbcommon-dev wayland-protocols \
+            ncurses-bin dpkg-dev fonts-dejavu-core
+      - run: packaging/linux/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            build/dist/linux/*.tar.gz
+            build/dist/linux/*.deb
+
+  macos:
+    runs-on: macos-14 # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install ninja
+      - run: packaging/macos/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            build/dist/macos/*.dmg
+            build/dist/macos/*.zip
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release (marked as a pre-release for testers)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "aer $GITHUB_REF_NAME" \
+            --generate-notes --prerelease *

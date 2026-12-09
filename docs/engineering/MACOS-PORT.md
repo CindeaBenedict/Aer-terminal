@@ -198,7 +198,7 @@ window size, font and shell, interleaved runs, confidence intervals, METHODOLOGY
    watch) with an epoll backend, used by the GUI and headless paths; xkbcommon removed from the
    shared code (in-tree keysyms and name table, tested against xkbcommon); `kVK_*` translation
    tables with tests.
-2. **Rough port (written here, built on a Mac):** kqueue loop backend, `src/mac/win_mac.m`
+2. **Rough port (written here, built on a Mac):** kqueue loop backend, `src/platform/macos/win_mac.m`
    (window, IOSurface presentation, keyboard/IME, mouse, scroll, clipboard, title, appearance),
    `src/font/font_ct.c`, CMake `APPLE` branch, app bundle.
 3. **On hardware:** build, run the test suite, then optimise each macOS part against this model:

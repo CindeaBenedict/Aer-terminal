@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate src/app/icon_data.h: the aer app icon as premultiplied BGRA bytes (SIZE x SIZE),
-area-averaged from the 256 px hicolor icon (itself made from logos/app_icon.png).
+area-averaged from the 256 px hicolor icon (itself made from data/logos/app_icon.png).
 Usage: python3 -I tools/gen_icon.py data/icons/hicolor/256x256/apps/dev.aer.terminal.png src/app/icon_data.h [SIZE]
 Only the Python standard library is used. The output is committed, so builds do not run Python."""
 import struct

@@ -9,3 +9,7 @@ leak-*
 timeout-*
 .claude/worktrees/
 __pycache__/
+
+# Release outputs and local previews
+/dist/
+.playwright-mcp/

@@ -13,7 +13,7 @@ if(CMAKE_BUILD_TYPE MATCHES "Rel")
 endif()
 target_link_libraries(aer_desktop PUBLIC aer_app PRIVATE aer_dbus aer_warnings)
 
-add_executable(test_dbus ${PROJECT_SOURCE_DIR}/tests/dbus/test_dbus.c)
+add_executable(test_dbus ${PROJECT_SOURCE_DIR}/tests/platform/linux/test_dbus.c)
 target_link_libraries(test_dbus PRIVATE aer_dbus aer_warnings)
 add_test(NAME dbus COMMAND test_dbus)
 # Live check against the real session bus (read-only GetId); skipped when no bus is reachable.

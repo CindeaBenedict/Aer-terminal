@@ -63,20 +63,20 @@ version, then optimise every macOS part until it is on par with Linux.
     signals and one file watch, on epoll+timerfd+signalfd+inotify for Linux and a single kqueue
     for macOS. The GUI and headless paths no longer call timerfd, signalfd or inotify themselves.
   - `14e4d94` M2-mac: in-tree keysyms and names (`src/app/keysym.{h,c}`); xkbcommon is now used
-    only by the Wayland backend. macOS key tables (`src/mac/mackeys.{h,c}`).
+    only by the Wayland backend. macOS key tables (`src/platform/macos/mackeys.{h,c}`).
   - `3491f3c` M3-mac:
-    - `desktop.h` interface (D-Bus implementation in `src/dbus/desktop_dbus.c`);
+    - `desktop.h` interface (D-Bus implementation in `src/platform/linux/dbus/desktop_dbus.c`);
     - shared glyph cache `src/font/gcache.h`;
     - `aer_win_state.native_controls` / `inset_left` (macOS traffic lights inside aer's bar);
     - macOS PTY spawn: fd list from `proc_pidinfo` instead of `close_range`, `LC_CTYPE=UTF-8`
       when no locale variable is set, `posix_openpt` without `O_CLOEXEC`.
   - Next commit, M4-mac rough port:
-    - `src/mac/win_mac.m`: AppKit window, IOSurface layer, one-shot pacing, kqueue as a
+    - `src/platform/macos/win_mac.m`: AppKit window, IOSurface layer, one-shot pacing, kqueue as a
       CFFileDescriptor in common modes, NSTextInputClient, pointer, scroll, pasteboard, title,
       appearance;
-    - `src/mac/desktop_mac.m` (appearance KVO, UserNotifications);
+    - `src/platform/macos/desktop_mac.m` (appearance KVO, UserNotifications);
     - `src/font/font_ct.c` (Core Text);
-    - CMake APPLE branches and `data/macos/Info.plist.in`;
+    - CMake APPLE branches and `packaging/macos/Info.plist.in`;
     - macOS key defaults via `AER_KD` (Command shortcuts);
     - `/proc` replacements (cwd, footprint, test fd dirs).
 - **Verified on Linux:**
@@ -163,7 +163,7 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
       by the two constant DCS replies; gate 6 builds 13/13, 0 warnings; fuzz_term 91 s / 423,124 runs clean.
   - **P1e minimal D-Bus client (nt-linux wrote it in worktree `agent-a162d5c375af2a2d5`; lead
     built, fixed, reviewed and integrated):**
-    - `src/dbus/`, no libdbus. Lazy, non-blocking, driven by the event loop. SASL EXTERNAL then
+    - `src/platform/linux/dbus/`, no libdbus. Lazy, non-blocking, driven by the event loop. SASL EXTERNAL then
       Hello; Notify (NO_REPLY_EXPECTED); portal `ReadOne`, falling back to `Read`; `AddMatch`
       for `SettingChanged`.
     - Bounds: 1 MiB messages, 64 KiB header fields, nesting depth 16, 8 pending and 8 queued
@@ -211,7 +211,7 @@ Supersedes the v1.0 freeze below (its R-phases stay valid evidence). Audit:
   - **P2a primary selection (lead, done):**
     - `zwp_primary_selection_v1` is bound when offered. The clipboard and primary share one
       selection table, plus the existing blob, bounded-send and paste machinery
-      (`src/wl/wayland.c`).
+      (`src/platform/linux/wayland/wayland.c`).
     - API: `aer_win_set_selection(w, AER_SEL_CLIPBOARD|PRIMARY, …)` and
       `aer_win_request_paste(w, which)`. A primary paste falls back to the clipboard when the
       compositor lacks the protocol (the previous middle-click behaviour).
@@ -445,7 +445,7 @@ R6 packaging, R7 public docs, R8 readiness report and proposed tag. Publishing n
     foot scroll 19.5 s is an outlier worth rechecking. Playback not checked in a player (no H.264 decoder on this
     machine; container structure verified). Not published.
 - **R6 packaging `dea465c`:**
-  - `tools/release/package.sh` builds `build/dist/`: a portable tarball with manifest-based
+  - `packaging/linux/package.sh` builds `build/dist/`: a portable tarball with manifest-based
     `install.sh`/`uninstall.sh` (per user `~/.local` by default), an `.deb` and `SHA256SUMS`.
   - Also added: generated `THIRD_PARTY_NOTICES.md` (Wayland protocol notices, Unicode License
     v3, run-time libraries), a **draft** proprietary `LICENSE` (owner must approve the final
@@ -757,7 +757,7 @@ R6 packaging, R7 public docs, R8 readiness report and proposed tag. Publishing n
   - **Idle PSS:** today about 5.10 MiB for aer, but the baseline commit 24fef90 measures 5.16 MiB on today's desktop. So 4.7 MiB was environment-dependent, not a code regression. **USS (private memory, environment-independent) is now tracked: aer 2,640 kB vs 24fef90 2,636 kB.** PSS is reported against same-session builds only.
 
 ## Task M1.4/independent-review (2026-12-06) — DONE except owner interactive check
-- Objective: independent review of untrusted-input paths for the M1 gate: PTY lifecycle (`src/pty`), VT parser/dispatch/grid (`src/core`), clipboard + paste + key input (`src/wl/wayland.c`, `src/app/gui.c`, `src/app/input*`).
+- Objective: independent review of untrusted-input paths for the M1 gate: PTY lifecycle (`src/pty`), VT parser/dispatch/grid (`src/core`), clipboard + paste + key input (`src/platform/linux/wayland/wayland.c`, `src/app/gui.c`, `src/app/input*`).
 - Base: c71748a. Reviewers: nt-security (read-only, threat/security review → `docs/security/REVIEW-M1.md` written by lead from its report); nt-qa (writer, worktree, new negative/regression tests only under `tests/` + `fuzz/`; no `src/` edits; findings reported, fixes done by lead).
 - Acceptance: findings with severity/file:line/evidence; nt-qa tests pass or fail with documented defects under gcc/clang debug + ASan/UBSan (`tools/aer-check.sh`, `CC=clang tools/aer-check.sh sanitize`); no unexecuted test reported as passed.
 - Stop: any change needing `src/`, root CMake or public header edits is returned as a proposal.

@@ -513,7 +513,7 @@ stays Prop. 14.
 
 ## E27 — unpaced first commit after a key (macOS) — ACCEPTED
 Bottleneck: key → commit p95/p99 ≈ one refresh, caused by pacing anchored at the last commit
-(MACOS-PORT Prop. 15 proves the visible cost equals the wait). Change (`src/mac/win_mac.m`):
+(MACOS-PORT Prop. 15 proves the visible cost equals the wait). Change (`src/platform/macos/win_mac.m`):
 `keyDown` sets `key_urgent`; `aer_win_frame_pending` returns false while it is set; a commit
 clears it. Shared code and Linux untouched. Workload: `docs/benchmarks/mac/latency-2026-12-09/`
 (`keys.c` posts 300 key events 3–28 ms apart to `cat` in raw mode; `klab.sh`, 6 interleaved

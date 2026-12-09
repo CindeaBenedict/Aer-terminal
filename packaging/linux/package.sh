@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the release and writes, under build/dist/:
+# Builds the Linux release and writes, under build/dist/linux/:
 #   aer-VERSION-x86_64-linux.tar.gz  portable folder with install.sh / uninstall.sh
 #   aer_VERSION_amd64.deb            Debian/Ubuntu package (installs to /usr)
 #   SHA256SUMS
@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 ver=$(sed -n 's/^project(aer VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-out=build/dist; b=$out/build; name="aer-$ver-x86_64-linux"
+out=build/dist/linux; b=$out/build; name="aer-$ver-x86_64-linux"
 rm -rf "$out"; mkdir -p "$out"
 CC="${CC:-gcc}" cmake -S . -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
   -DAER_WERROR=ON >/dev/null
@@ -15,12 +15,12 @@ cmake --build "$b" >/dev/null
 ctest --test-dir "$b" --no-tests=error >/dev/null
 DESTDIR="$PWD/$out/stage" cmake --install "$b" --strip >/dev/null
 s=$out/stage/usr
-python3 -I tools/release/notices.py /usr/share/wayland-protocols "$out/THIRD_PARTY_NOTICES.md"
+python3 -I packaging/common/notices.py /usr/share/wayland-protocols "$out/THIRD_PARTY_NOTICES.md"
 
 # Portable folder.
 p=$out/$name; mkdir -p "$p"
 cp -r "$s/bin" "$s/share" "$p/"
-cp tools/release/install.sh tools/release/uninstall.sh LICENSE "$out/THIRD_PARTY_NOTICES.md" "$p/"
+cp packaging/linux/install.sh packaging/linux/uninstall.sh LICENSE "$out/THIRD_PARTY_NOTICES.md" "$p/"
 for f in README.md RELEASE_NOTES.md; do [ -f "docs/release/$f" ] && cp "docs/release/$f" "$p/"; done
 tar -C "$out" --owner=0 --group=0 --numeric-owner --sort=name --mtime='2026-01-01 00:00Z' -czf "$out/$name.tar.gz" "$name"
 

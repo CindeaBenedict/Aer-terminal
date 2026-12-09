@@ -1,6 +1,6 @@
 /* Desktop services outside the window: notifications and the system dark/light preference.
- * Linux: session D-Bus (src/dbus/desktop_dbus.c). macOS: UserNotifications and AppKit
- * appearance (src/mac/desktop_mac.m). Created lazily, off the startup path. */
+ * Linux: session D-Bus (src/platform/linux/dbus/desktop_dbus.c). macOS: UserNotifications and AppKit
+ * appearance (src/platform/macos/desktop_mac.m). Created lazily, off the startup path. */
 #ifndef AER_DESKTOP_H
 #define AER_DESKTOP_H
 #include "loop.h"

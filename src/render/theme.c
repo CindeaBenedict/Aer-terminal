@@ -3,7 +3,7 @@
 #include <math.h>
 #include <string.h>
 
-/* aer palettes, derived from the brand assets (logos/): graphite (icon body #383943), silver
+/* aer palettes, derived from the brand assets (data/logos/): graphite (icon body #383943), silver
  * (glyph #a5a9b3..#c7cad2), frosted white, and Swiss red (wordmark dot #da0f13/#e1161a), which
  * is used sparingly as the accent. Original (not copied from any published theme). Tuned so every
  * ANSI foreground except black/bright-black meets WCAG AA (4.5:1) against the background;

@@ -47,13 +47,13 @@ add_subdirectory(src/config)
 add_subdirectory(src/render)
 add_subdirectory(src/layout)
 add_subdirectory(src/font)
-if(NOT APPLE) # Linux desktop: Wayland window, session D-Bus. macOS: src/mac.
-  add_subdirectory(src/wl)
-  add_subdirectory(src/dbus)
+if(NOT APPLE) # Linux desktop: Wayland window, session D-Bus. macOS: src/platform/macos.
+  add_subdirectory(src/platform/linux/wayland)
+  add_subdirectory(src/platform/linux/dbus)
 endif()
 add_subdirectory(src/pty)
 add_subdirectory(src/app)
-add_subdirectory(src/mac)
+add_subdirectory(src/platform/macos)
 
 include(GNUInstallDirs)
 if(APPLE)

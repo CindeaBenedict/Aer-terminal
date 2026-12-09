@@ -31,5 +31,5 @@ target_include_directories(aer_wl_proto PUBLIC ${gen_dir})
 target_link_libraries(aer_wl_proto PUBLIC PkgConfig::WL)
 
 add_library(aer_wl STATIC wayland.c)
-target_include_directories(aer_wl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(aer_wl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/app) # win.h: shared window interface
 target_link_libraries(aer_wl PUBLIC aer_render PRIVATE aer_wl_proto aer_warnings m)

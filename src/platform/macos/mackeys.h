@@ -1,6 +1,6 @@
 /* macOS keyboard translation: virtual key codes (kVK_*, layout independent, HIToolbox Events.h)
  * and NSEvent modifier flags -> the platform-neutral aer_key_event fields. Pure C, no Apple
- * headers, so it is built and tested on every platform (tests/app/test_mackeys.c). */
+ * headers, so it is built and tested on every platform (tests/platform/macos/test_mackeys.c). */
 #ifndef AER_MACKEYS_H
 #define AER_MACKEYS_H
 #include <stdint.h>
