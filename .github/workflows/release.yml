@@ -13,8 +13,11 @@ jobs:
   linux:
     runs-on: ubuntu-24.04 # x86_64
     steps:
-      # actions/checkout cannot fetch SHA-256 repositories; clone by hand.
-      - run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
+      # actions/checkout cannot fetch SHA-256 repositories; fetch the triggering commit by hand.
+      - run: |
+          git init -q --object-format=sha256 .
+          git -c http.extraheader="AUTHORIZATION: bearer ${{ github.token }}" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -34,8 +37,11 @@ jobs:
   macos:
     runs-on: macos-latest # Apple Silicon
     steps:
-      # actions/checkout cannot fetch SHA-256 repositories; clone by hand.
-      - run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
+      # actions/checkout cannot fetch SHA-256 repositories; fetch the triggering commit by hand.
+      - run: |
+          git init -q --object-format=sha256 .
+          git -c http.extraheader="AUTHORIZATION: bearer ${{ github.token }}" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - run: brew install ninja
       - run: packaging/macos/package.sh
       - if: failure()
