@@ -13,7 +13,8 @@ jobs:
   linux:
     runs-on: ubuntu-24.04 # x86_64
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch SHA-256 repositories; clone by hand.
+      - run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -21,7 +22,7 @@ jobs:
             libfreetype-dev libfontconfig-dev libwayland-dev libxkbcommon-dev wayland-protocols \
             ncurses-bin dpkg-dev fonts-dejavu-core
       - run: packaging/linux/package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: linux
           path: |
@@ -29,12 +30,13 @@ jobs:
             build/dist/linux/*.deb
 
   macos:
-    runs-on: macos-14 # Apple Silicon
+    runs-on: macos-latest # Apple Silicon
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch SHA-256 repositories; clone by hand.
+      - run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
       - run: brew install ninja
       - run: packaging/macos/package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: macos
           path: |
@@ -48,7 +50,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: dist
           merge-multiple: true
