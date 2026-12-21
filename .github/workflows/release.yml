@@ -22,6 +22,8 @@ jobs:
             libfreetype-dev libfontconfig-dev libwayland-dev libxkbcommon-dev wayland-protocols \
             ncurses-bin dpkg-dev fonts-dejavu-core
       - run: packaging/linux/package.sh
+      - if: failure()
+        run: ctest --test-dir build/dist/linux/build --rerun-failed --output-on-failure
       - uses: actions/upload-artifact@v5
         with:
           name: linux
@@ -36,6 +38,8 @@ jobs:
       - run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" .
       - run: brew install ninja
       - run: packaging/macos/package.sh
+      - if: failure()
+        run: ctest --test-dir build/dist/macos/build --rerun-failed --output-on-failure
       - uses: actions/upload-artifact@v5
         with:
           name: macos
