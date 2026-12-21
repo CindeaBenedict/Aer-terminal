@@ -670,6 +670,10 @@ aer_win *aer_win_open(const aer_win_handler *hd, const char *app_id, const char 
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         build_menu();
+        /* Dock icon from the bundle's aer.icns, not the LaunchServices cache (stale after an
+         * in-place reinstall); nil outside a bundle, which keeps the default. */
+        NSImage *icon = [[NSBundle mainBundle] imageForResource:@"aer"];
+        if (icon) [NSApp setApplicationIconImage:icon];
         [NSApp finishLaunching];
         NSWindowStyleMask sm = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                                NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
