@@ -11,7 +11,13 @@ endif()
 target_include_directories(aer_sui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(aer_sui PUBLIC aer_app aer_config aer_layout aer_render aer_font aer_core PRIVATE aer_warnings)
 
-add_executable(aer main.c gui.c)
+set(AER_ICNS ${PROJECT_SOURCE_DIR}/packaging/macos/aer.icns) # from data/logos/app_icon.png via sips + iconutil
+if(APPLE)
+  set_source_files_properties(${AER_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  add_executable(aer main.c gui.c ${AER_ICNS})
+else()
+  add_executable(aer main.c gui.c)
+endif()
 target_compile_definitions(aer PRIVATE AER_VERSION="${PROJECT_VERSION}")
 if(APPLE)
   # aer.app: the window and desktop libraries are defined in src/platform/macos (added after this directory).

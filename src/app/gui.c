@@ -1255,7 +1255,7 @@ static void render_frame(gui *g)
         if (f) {
             fprintf(f, "P6\n%d %d\n255\n", cv->w, cv->h);
             for (int i = 0; i < cv->w * cv->h; i++) {
-                uint32_t px = cv->px[i];
+                uint32_t px = cv->px[(size_t)(i / cv->w) * (size_t)cv->stride + (size_t)(i % cv->w)];
                 unsigned char rgb[3] = { (unsigned char)(px >> 16), (unsigned char)(px >> 8), (unsigned char)px };
                 fwrite(rgb, 1, 3, f);
             }
@@ -2390,7 +2390,12 @@ static bool mouse_report(pane *p, enum aer_ptr_ev ev, double lx, double ly, int 
 {
     gui *g = p->g;
     uint32_t modes = aer_term_modes(p->s.term);
-    if (!(modes & AER_MODE_MOUSE_TRACKING) || (mods & AER_MOD_SHIFT) || p->view_off) return false;
+    if (!(modes & AER_MODE_MOUSE_TRACKING) || (mods & AER_MOD_SHIFT) || p->view_off) {
+        /* The button is up even if the program no longer listens: a stale bit would hold ptr_pane,
+         * and every later click on the strip or sidebar would go to this pane. */
+        if (ev == AER_PTR_RELEASE) p->mouse_held &= ~(1u << button);
+        return false;
+    }
     if (chrome && !(ev == AER_PTR_RELEASE && p->mouse_held)) return false;
     const aer_metrics *m = aer_font_metrics(g->font);
     double s = g->wst.scale;
@@ -2923,6 +2928,12 @@ static void on_pointer(void *ud, enum aer_ptr_ev ev, double x, double y, int but
     if (!g->font || !g->ntabs) return;
     if (ev == AER_PTR_RELEASE && g->swallow_btn && button == g->swallow_btn) { g->swallow_btn = 0; return; }
     if (g->menu.open) { menu_pointer(g, ev, x, y, button); return; }
+    pane *q = g->ptr_pane;
+    if (ev == AER_PTR_PRESS && q && ((q->mouse_held & (1u << button)) || (button == AER_BTN_LEFT && q->selecting))) {
+        q->mouse_held &= ~(1u << button); /* that button's release was lost: start afresh */
+        q->selecting = false;
+        if (!q->mouse_held) g->ptr_pane = NULL;
+    }
     unsigned edge = edge_at(g, x, y);
     bool in_bar = !edge && y * g->wst.scale < g->bar_h;
     bool in_side = g->side_w && !edge && !in_bar && x * g->wst.scale >= g->dev_w - g->side_w;
